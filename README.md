@@ -3,8 +3,8 @@
 **Milestone 1 goal:** Identify all *rebar-related structures* mentioned on plan PDFs (slab/wall/footing/beam/column/etc.) and export a structured list.
 
 This repo implements:
-- **Option 2 (Region-first):** propose text regions using keyword hits + word bboxes, crop those regions, then call Claude Vision to extract structures
-- **Option 1 (Whole-page fallback):** if region extraction is insufficient, run a full-page sweep
+- (Region-first):** Proposing text regions using keyword hits + word bboxes, crop those regions, then call Claude Vision to extract structures
+- (Whole-page fallback):** if region extraction is insufficient, run a full-page sweep
 - Outputs:
   - `structures.csv`
   - `review_queue.csv`
@@ -18,7 +18,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Add API key (recommended)
+### Add API key
 # edit .env and paste:
 # ANTHROPIC_API_KEY=sk-ant-...
 ```
