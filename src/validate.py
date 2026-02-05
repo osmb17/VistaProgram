@@ -49,6 +49,13 @@ def clean_raw(raw: Dict[str,Any]) -> Dict[str,Any]:
 
     nr = bool(raw.get("needs_review", False))
     reason = _norm(raw.get("needs_review_reason")) or ""
+    # Milestone 1: keep evidence short
+    ev = _norm(raw.get("evidence_text"))
+    if ev and len(ev) > 80:
+        raw["evidence_text"] = ev[:80]
+        nr = True
+        reason = (reason + " evidence_too_long").strip()
+
     if raw["confidence"] < 0.6:
         nr = True
         reason = (reason + " low_confidence").strip()

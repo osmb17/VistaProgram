@@ -17,26 +17,62 @@ def _iou_xywh(a: Tuple[int,int,int,int], b: Tuple[int,int,int,int]) -> float:
     return inter / float(area_a + area_b - inter)
 
 def is_dup(a: StructureRecord, b: StructureRecord, iou_thr: float = 0.5) -> bool:
+    """
+    Conservative deduplication for Milestone 1:
+    - If both have bboxes: use IoU (spatial overlap)
+    - If no bbox: require matching element_type + location_ref + evidence_text
+    - Better to keep duplicates than lose distinct structures
+    """
     if a.page_number != b.page_number:
         return False
-    if a.element_type and b.element_type and a.element_type != b.element_type:
-        if a.element_type not in ("unknown","general_rebar") and b.element_type not in ("unknown","general_rebar"):
-            return False
+
+    # If both have bboxes, use IoU (most reliable)
     if a.bbox_xywh and b.bbox_xywh:
         return _iou_xywh(a.bbox_xywh, b.bbox_xywh) >= iou_thr
-    if a.element_label and b.element_label and a.element_label.upper() == b.element_label.upper():
-        return True
-    if a.location_ref and b.location_ref and a.location_ref.upper() == b.location_ref.upper() and (a.element_type == b.element_type):
-        return True
+
+    # No bbox: use strict fingerprint to avoid collapsing distinct structures
+    at = (a.element_type or "").strip().lower()
+    bt = (b.element_type or "").strip().lower()
+    if at != bt:
+        return False
+
+    aloc = (a.location_ref or "").strip().upper()
+    bloc = (b.location_ref or "").strip().upper()
+    if aloc and bloc and aloc != bloc:
+        return False
+
+    aev = (a.evidence_text or "").strip().upper()
+    bev = (b.evidence_text or "").strip().upper()
+
+    # If both have evidence, require exact match to call it a duplicate
+    if aev and bev:
+        return aev == bev
+
+    # If evidence missing, be conservative: do NOT treat as duplicate
     return False
 
 def merge_region_and_page(region_records: List[StructureRecord], page_records: List[StructureRecord]) -> List[StructureRecord]:
+    """
+    Merge region-based and whole-page records, deduplicating conservatively.
+    Preference: keep region records when duplicates exist.
+    """
+    # Handle empty cases explicitly
+    if not region_records:
+        return list(page_records)
+    if not page_records:
+        return list(region_records)
+
+    # Start with all region records (they have priority)
     merged = list(region_records)
+
+    # Add page records that don't duplicate region records
     for pr in page_records:
         if any(is_dup(pr, rr) for rr in merged):
             continue
         merged.append(pr)
-    final=[]
+
+    # Final deduplication pass (in case region records had internal duplicates)
+    final = []
     for r in merged:
         if any(is_dup(r, f) for f in final):
             continue

@@ -20,22 +20,21 @@ STRONG_KEYWORDS = {
 def _page_text(words: List[Dict[str,Any]]) -> str:
     return " ".join(str(w.get("text","")).upper() for w in words)
 
-def decide(page_is_scanned: bool, words: List[Dict[str,Any]], regions_count: int, region_results) -> FallbackDecision:
+def decide(page_is_scanned: bool, words: List[Dict[str,Any]], regions_count:int, region_results)-> FallbackDecision:
+    #keep keyword scan only for logging/audit
     text = _page_text(words)
     found = [kw for kw in STRONG_KEYWORDS if kw in text]
 
-    if regions_count == 0 and len(found) > 0:
-        return FallbackDecision(True, "No regions proposed but rebar keywords detected", found)
-
+    #No regions found -> whole-page
+    if regions_count == 0:
+        return FallbackDecision(True, "no_regions", found)
+    
+    #Regions found but extracted 0 structures -> whole_page
     if regions_count > 0 and len(region_results) == 0:
-        return FallbackDecision(True, "Regions proposed but no structures extracted", found)
-
-    if region_results:
-        avg_conf = sum(r.confidence for r in region_results) / len(region_results)
-        if avg_conf < 0.5:
-            return FallbackDecision(True, f"Low average confidence ({avg_conf:.2f})", found)
-
-    if page_is_scanned and len(found) > 5 and len(region_results) < 3:
-        return FallbackDecision(True, "Scanned page with many keywords but sparse extraction", found)
-
-    return FallbackDecision(False, "Region extraction appears complete", found)
+        return FallbackDecision(True, "regions_but_zero_strucutres", found)
+    
+    #Scanned page and OCR weak -> whole_page
+    if page_is_scanned and (not words or len(words)<50):
+        return FallbackDecision(True, "scanned_weak_ocr", found)
+    
+    return FallbackDecision(False, "region_ok", found)

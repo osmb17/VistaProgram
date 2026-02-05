@@ -29,10 +29,12 @@ def main():
     rp.add_argument("--dpi", type=int, default=300)
     rp.add_argument("--model", default="claude-3-5-sonnet-latest")
     rp.add_argument("--ocr", action="store_true")
+    rp.add_argument("--trial-tag", default=None, help="Optional tag for tracking trial runs in audit.json")
 
     args = ap.parse_args()
     if args.cmd == "run":
-        run(Path(args.pdf), Path(args.out), args.job_id, parse_pages(args.pages), dpi=args.dpi, model=args.model, ocr=args.ocr)
+        run(Path(args.pdf), Path(args.out), args.job_id, parse_pages(args.pages),
+            dpi=args.dpi, model=args.model, ocr=args.ocr, trial_tag=args.trial_tag)
 
 if __name__ == "__main__":
     main()

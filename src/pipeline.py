@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import List, Optional
 from PIL import Image
 from tqdm import tqdm
+import logging
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page
 from .region_propose import propose_regions
@@ -11,6 +12,14 @@ from .validate import attach
 from .fallback import decide
 from .merge import merge_region_and_page
 from .export import export_all
+from .detail_refs import extract_detail_links  # Milestone 2
+
+# Configure logger for pipeline debugging
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 
 def crop(img: Image.Image, bbox_xywh):
     #bbox_xywh is in page pixel coordinates: (x, y, width, height)
@@ -21,7 +30,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         pages: Optional[List[int]] = None,
         dpi: int = 300,
         model: str = "claude-3-5-sonnet-latest",
-        ocr: bool = False) -> None:
+        ocr: bool = False,
+        trial_tag: Optional[str] = None) -> None:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
@@ -29,54 +39,135 @@ def run(pdf: Path, out_dir: Path, job_id: str,
 
     extractor = ClaudeExtractor(model=model)
     all_records = []
+    all_links = []  # Milestone 2: detail/callout links
+
+    # Trial stats
+    fallback_count = 0
+    json_error_count = 0
 
     for p in tqdm(page_artifacts, desc="Pages"):
         if pages and p.page_number not in pages:
             continue
 
+        logger.info(f"=== Processing Page {p.page_number} ===")
         page_img = Image.open(p.image_path).convert("RGB")
 
-        #If OCR is enabled, override word boxes using Tesseract on the rendered page image.
-        #This is necessary for scanned PDFs where selectable PDF text does not exist.
+        # If OCR is enabled, override word boxes using Tesseract on the rendered page image.
+        # This is necessary for scanned PDFs where selectable PDF text does not exist.
         if ocr:
             try:
                 p.words = ocr_words_for_page(p.image_path)
                 p.is_scanned = True
-            except Exception:
-                #if OCR fails, still mark as scanned and continue with empty/partial words.
+            except Exception as e:
+                # If OCR fails, still mark as scanned and continue with empty/partial words.
+                logger.warning(f"Page {p.page_number}: OCR failed: {e}")
                 p.is_scanned = True  # proceed with empty words
 
-        #Propose candidate regions (bboxes) likely to contain rebar/structure info
-        #using keyword hits on word boxes like rebar terms, strucutre terms, bar sizes, etc...
-        regions = propose_regions(p.words, p.width, p.height, page_number=p.page_number)
+        logger.info(f"Page {p.page_number}: is_scanned={p.is_scanned}, ocr_flag={ocr}, words_count={len(p.words)}")
 
-        #Region extraction: crop each proposed region and ask claude to return
-        #Structured JSON records like: element_type, label, location, evidence_text, confidence
-        region_records=[]
+        # Propose candidate regions (bboxes) likely to contain rebar/structure info
+        # using keyword hits on word boxes like rebar terms, structure terms, bar sizes, etc.
+        regions = propose_regions(p.words, p.width, p.height, page_number=p.page_number)
+        logger.info(f"Page {p.page_number}: Proposed {len(regions)} regions")
+
+        # Region extraction: crop each proposed region and ask Claude to return structured JSON.
+        region_records = []
         for reg in regions:
             crop_img = crop(page_img, reg.bbox_xywh)
-            data = extractor.extract_region(crop_img)
+            logger.info(f"Page {p.page_number}: Extracting region {reg.region_id}, bbox={reg.bbox_xywh}")
+            data = extractor.extract_region(crop_img, region_id=reg.region_id)
 
-            #Convert raw JSON dicts -> validated StructureRecord objects (attach() also sets review flags)
+            structures_count = len(data.get("structures", []))
+            logger.info(f"Page {p.page_number}: Region {reg.region_id} returned {structures_count} structures")
+
+            # Convert raw JSON dicts -> validated StructureRecord objects
             for raw in data.get("structures", []):
                 region_records.append(
-                    attach(job_id, None, p.page_number, reg.region_id, reg.bbox_xywh, raw, extraction_source="region")
+                    attach(
+                        job_id,
+                        None,
+                        p.page_number,
+                        reg.region_id,
+                        reg.bbox_xywh,
+                        raw,
+                        extraction_source="region",
+                    )
                 )
 
-        #fallback: run whole page extraction if region extraction looks incomplete
-        #(e.g., zero regions, zero results, low confidence, scanned page with many keyword).
-        fb = decide(p.is_scanned, p.words, len(regions), region_records)
+        logger.info(f"Page {p.page_number}: Total region_records after extraction: {len(region_records)}")
 
-        page_records=[]
+        # Fallback: run whole-page extraction if region extraction looks incomplete.
+        fb = decide(p.is_scanned, p.words, len(regions), region_records)
+        logger.info(f"Page {p.page_number}: Fallback decision: run_whole_page={fb.run_whole_page}, reason={fb.reason}")
+
+        page_records = []
         if fb.run_whole_page:
-            data = extractor.extract_page(page_img)
+            fallback_count += 1
+            logger.info(f"Page {p.page_number}: Running whole-page extraction...")
+            data = extractor.extract_page(page_img, page_number=p.page_number)
+            structures_count = len(data.get("structures", []))
+            logger.info(f"Page {p.page_number}: Whole-page returned {structures_count} structures")
+
             for raw in data.get("structures", []):
                 page_records.append(
-                    attach(job_id, None, p.page_number, None, None, raw, extraction_source="whole_page")
+                    attach(
+                        job_id,
+                        None,
+                        p.page_number,
+                        None,
+                        None,
+                        raw,
+                        extraction_source="whole_page",
+                    )
                 )
 
-        #Merge + dedupe: keep region based records when duplicates exist, add only new whole page regions
-        all_records.extend(merge_region_and_page(region_records, page_records))
+        # Merge + dedupe: keep region-based records when duplicates exist, add only new whole-page records.
+        merged = merge_region_and_page(region_records, page_records)
+        logger.info(f"Page {p.page_number}: After merge: {len(merged)} records (from {len(region_records)} region + {len(page_records)} page)")
+        all_records.extend(merged)
+        logger.info(f"Page {p.page_number}: Cumulative all_records: {len(all_records)}")
 
-    # Export final results: structures.csv + review_queue.csv + audit.json
-    export_all(all_records, out_dir)
+        # Milestone 2: Extract detail/callout links for structures on this page
+        # Only run if we have structures to link
+        if merged:
+            logger.info(f"Page {p.page_number}: Extracting detail links for {len(merged)} structures...")
+            page_links = extract_detail_links(
+                structures=merged,
+                page_number=p.page_number,
+                words=p.words,
+                page_width=p.width,
+                page_height=p.height,
+                page_img_path=p.image_path,
+                extractor=extractor,
+                use_llm_fallback=False  # Set to True to enable LLM fallback
+            )
+            all_links.extend(page_links)
+            logger.info(f"Page {p.page_number}: Found {len(page_links)} detail links")
+
+    # Count JSON errors from log file
+    try:
+        with open("out_bad_json.txt", "r") as f:
+            json_error_count = f.read().count("=== JSON PARSE ERROR")
+    except FileNotFoundError:
+        json_error_count = 0
+
+    # Export final results once at the end (not per-page).
+    logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links ===")
+    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links)
+    logger.info(f"Results exported to {out_dir}")
+
+    # Trial summary
+    needs_review_count = sum(1 for r in all_records if r.needs_review)
+    links_review_count = sum(1 for link in all_links if link.needs_review)
+    print("\n" + "="*60)
+    print("TRIAL SUMMARY")
+    print("="*60)
+    print(f"Total structures:       {len(all_records)}")
+    print(f"Needs review:           {needs_review_count} ({100*needs_review_count/max(1,len(all_records)):.1f}%)")
+    print(f"Total detail links:     {len(all_links)}")
+    print(f"Links need review:      {links_review_count} ({100*links_review_count/max(1,len(all_links)):.1f}%)")
+    print(f"Fallback triggered:     {fallback_count} page(s)")
+    print(f"JSON parse errors:      {json_error_count}")
+    if trial_tag:
+        print(f"Trial tag:              {trial_tag}")
+    print("="*60 + "\n")
