@@ -13,6 +13,7 @@ from .fallback import decide
 from .merge import merge_region_and_page
 from .export import export_all
 from .detail_refs import extract_detail_links  # Milestone 2
+from .bar_takeoff import extract_bar_takeoff  # Milestone 3
 
 # Configure logger for pipeline debugging
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     extractor = ClaudeExtractor(model=model)
     all_records = []
     all_links = []  # Milestone 2: detail/callout links
+    all_bars = []   # Milestone 3: bar takeoff
 
     # Trial stats
     fallback_count = 0
@@ -144,6 +146,24 @@ def run(pdf: Path, out_dir: Path, job_id: str,
             all_links.extend(page_links)
             logger.info(f"Page {p.page_number}: Found {len(page_links)} detail links")
 
+        # Milestone 3: Extract bar takeoff (bar marks, quantities, lengths)
+        # Only run if we have structures to associate bars with
+        if merged:
+            logger.info(f"Page {p.page_number}: Extracting bar takeoff for {len(merged)} structures...")
+            page_bars = extract_bar_takeoff(
+                structures=merged,
+                page_number=p.page_number,
+                words=p.words,
+                page_width=p.width,
+                page_height=p.height,
+                page_img_path=p.image_path,
+                job_id=job_id,
+                extractor=extractor,
+                use_llm_fallback=False  # Set to True to enable LLM fallback
+            )
+            all_bars.extend(page_bars)
+            logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")
+
     # Count JSON errors from log file
     try:
         with open("out_bad_json.txt", "r") as f:
@@ -152,13 +172,14 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         json_error_count = 0
 
     # Export final results once at the end (not per-page).
-    logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links ===")
-    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links)
+    logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars ===")
+    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
     logger.info(f"Results exported to {out_dir}")
 
     # Trial summary
     needs_review_count = sum(1 for r in all_records if r.needs_review)
     links_review_count = sum(1 for link in all_links if link.needs_review)
+    bars_review_count = sum(1 for bar in all_bars if bar.needs_review)
     print("\n" + "="*60)
     print("TRIAL SUMMARY")
     print("="*60)
@@ -166,6 +187,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     print(f"Needs review:           {needs_review_count} ({100*needs_review_count/max(1,len(all_records)):.1f}%)")
     print(f"Total detail links:     {len(all_links)}")
     print(f"Links need review:      {links_review_count} ({100*links_review_count/max(1,len(all_links)):.1f}%)")
+    print(f"Total bars:             {len(all_bars)}")
+    print(f"Bars need review:       {bars_review_count} ({100*bars_review_count/max(1,len(all_bars)):.1f}%)")
     print(f"Fallback triggered:     {fallback_count} page(s)")
     print(f"JSON parse errors:      {json_error_count}")
     if trial_tag:

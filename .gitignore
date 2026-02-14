@@ -5,7 +5,7 @@ __pycache__/
 out/
 data/
 .DS_Store
-
+standards/
 .venv/
 __pycache__/
 *.pdf

@@ -3,14 +3,14 @@ from pathlib import Path
 from typing import List, Optional
 import pandas as pd
 import json
-from .schema import StructureRecord, DetailLink
+from .schema import StructureRecord, DetailLink, BarRecord
 
 COLUMNS = [
   "JobID","SheetNumber","PageNumber","ElementType","ElementLabel","LocationRef",
   "EvidenceText","BBox","Confidence","NeedsReview","NeedsReviewReason","ExtractionSource","RegionID"
 ]
 
-def export_all(records: List[StructureRecord], out_dir: Path, trial_tag: str = None, detail_links: Optional[List[DetailLink]] = None):
+def export_all(records: List[StructureRecord], out_dir: Path, trial_tag: str = None, detail_links: Optional[List[DetailLink]] = None, bar_records: Optional[List[BarRecord]] = None):
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Sort records for stable output ordering
@@ -56,6 +56,10 @@ def export_all(records: List[StructureRecord], out_dir: Path, trial_tag: str = N
     if detail_links:
         export_detail_links(detail_links, out_dir)
 
+    # Milestone 3: Export bar takeoff if provided
+    if bar_records:
+        export_bar_takeoff(bar_records, out_dir)
+
 
 # Milestone 2: Detail links export
 LINK_COLUMNS = [
@@ -95,3 +99,49 @@ def export_detail_links(links: List[DetailLink], out_dir: Path):
 
     df = pd.DataFrame(rows, columns=LINK_COLUMNS)
     df.to_csv(out_dir/"structure_links.csv", index=False)
+
+
+# Milestone 3: Bar takeoff export
+BAR_COLUMNS = [
+    "JobID", "PageNumber", "StructureKey", "StructureRef", "StructureLabel", "StructureDimensions",
+    "BarMark", "BarSize", "Quantity", "Length", "HookLeft", "HookRight",
+    "Spacing", "Location", "Description",
+    "EvidenceText", "BBox", "Confidence", "NeedsReview", "NeedsReviewReason"
+]
+
+def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
+    """Export Milestone 3 bar takeoff to barlist.csv"""
+    # Sort for stable output
+    bars = sorted(bars, key=lambda b: (
+        b.page_number,
+        b.structure_key or "",
+        b.bar_mark
+    ))
+
+    rows = []
+    for bar in bars:
+        rows.append({
+            "JobID": bar.job_id,
+            "PageNumber": bar.page_number,
+            "StructureKey": bar.structure_key,
+            "StructureRef": bar.structure_ref,
+            "StructureLabel": bar.structure_label,
+            "StructureDimensions": bar.structure_dimensions,
+            "BarMark": bar.bar_mark,
+            "BarSize": bar.bar_size,
+            "Quantity": bar.quantity,
+            "Length": bar.length,
+            "HookLeft": bar.hook_left,
+            "HookRight": bar.hook_right,
+            "Spacing": bar.spacing,
+            "Location": bar.location,
+            "Description": bar.description,
+            "EvidenceText": bar.evidence_text,
+            "BBox": None if bar.bbox_xywh is None else ",".join(map(str, bar.bbox_xywh)),
+            "Confidence": bar.confidence,
+            "NeedsReview": bar.needs_review,
+            "NeedsReviewReason": bar.needs_review_reason
+        })
+
+    df = pd.DataFrame(rows, columns=BAR_COLUMNS)
+    df.to_csv(out_dir/"barlist.csv", index=False)

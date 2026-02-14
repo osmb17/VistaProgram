@@ -68,3 +68,39 @@ class DetailLink(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     needs_review: bool = False
     needs_review_reason: Optional[str] = None
+
+
+# Milestone 3: Bar takeoff schema
+class BarRecord(BaseModel):
+    """
+    Milestone 3: Represents a single rebar item extracted from a bar schedule or drawing.
+    Each record represents one bar mark with its quantity, length, and location.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str
+    page_number: int
+    structure_key: Optional[str] = None  # Link to parent structure if known
+
+    # Structure context (copied from parent structure)
+    structure_ref: Optional[str] = None  # e.g., "1/S3", "Detail 1/S3"
+    structure_label: Optional[str] = None  # e.g., "Concrete pad"
+    structure_dimensions: Optional[str] = None  # e.g., "8ft 6in x 4ft 1in"
+
+    # Bar-specific fields
+    bar_mark: str  # e.g., "400", "401", "A004", "mk 400"
+    bar_size: Optional[str] = None  # e.g., "#4", "#5", "6mm"
+    quantity: Optional[str] = None  # e.g., "8-0", "3-7" (can be pieces or length)
+    length: Optional[str] = None  # e.g., "0-10", "2-0" (feet-inches or metric)
+    spacing: Optional[str] = None  # e.g., "@12oc", "@12\" O.C.", "@300mm"
+    hook_left: Optional[str] = None  # e.g., "0-10", "2-0", "none"
+    hook_right: Optional[str] = None  # e.g., "0-10", "2-0", "none"
+    location: Optional[str] = None  # e.g., "mat and footing", "top mat", "walls"
+    description: Optional[str] = None  # Full bar description
+
+    evidence_text: str  # Short snippet proving this bar exists
+    bbox_xywh: Optional[Tuple[int,int,int,int]] = None  # Bar location in page pixels
+
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    needs_review: bool = False
+    needs_review_reason: Optional[str] = None
