@@ -58,7 +58,7 @@ def extract_rebar_data_with_vision(
         result = extractor._call(
             BAR_TAKEOFF_PROMPT,
             page_img,
-            max_tokens=3000,
+            max_tokens=4000,  # Increased for multi-structure pages
             context=f"bar_takeoff_page_{page_number}"
         )
         logger.info(f"Page {page_number}: Extracted {len(result.get('structures', []))} structures with rebar data")

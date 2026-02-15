@@ -209,6 +209,12 @@ def generate_bar_list_entry(
     width_str = dimensions.get('width', '0-0')
     footing_ext_str = dimensions.get('footing_extension')
 
+    # Handle None values from Claude Vision
+    if length_str is None:
+        length_str = '0-0'
+    if width_str is None:
+        width_str = '0-0'
+
     length_inches = parse_dimension(length_str)
     width_inches = parse_dimension(width_str)
     footing_ext_inches = parse_dimension(footing_ext_str) if footing_ext_str else 0
@@ -221,6 +227,12 @@ def generate_bar_list_entry(
     location = rebar_callout.get('location', 'mat')
     bar_type = rebar_callout.get('bar_type', 'grid')
     hook_info = rebar_callout.get('hook_type')
+
+    # Handle None values for string fields
+    if spacing_direction is None:
+        spacing_direction = 'each way'
+    if location is None:
+        location = 'mat'
 
     hook_left, hook_right = _get_hook_lengths(location, hook_info)
 

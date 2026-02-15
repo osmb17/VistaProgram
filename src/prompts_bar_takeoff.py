@@ -7,11 +7,56 @@ and generating bar lists with calculated quantities and lengths.
 
 BAR_TAKEOFF_PROMPT = """You are analyzing a structural construction drawing to extract REBAR INFORMATION for bar takeoff estimation.
 
+CRITICAL: This page may contain MULTIPLE structures/details (e.g., Detail B/2, Detail 3a/2, Detail 2/2).
+
+For EACH structure or detail shown on the page:
+1. Create a SEPARATE entry in the "structures" array
+2. Look for detail reference markers (circles with text like: ⊙ B/2, ⊙ 3a/2, ⊙ 2/2)
+3. Extract dimensions and rebar for THAT specific structure only
+4. Do NOT combine multiple structures into one entry
+5. Do NOT skip structures - extract ALL structures you can identify
+
+Common structure types on multi-detail sheets:
+- Plan views (top-down showing rebar layout)
+- Section views (cross-section showing wall thickness and height)
+- Foundation plans (mat reinforcing)
+- Detail callouts (zoomed-in views)
+
+=== CRITICAL: CROSS-REFERENCING DIMENSIONS ===
+
+Different view types show different information. You MUST cross-reference between views:
+
+1. SECTION views (e.g., Detail B/2 "VALVE VAULT SECTION"):
+   - Show DIMENSIONS: height, width, wall thickness
+   - May show limited rebar details
+   - USE THESE DIMENSIONS for related plan views
+
+2. PLAN views (e.g., Detail 3/2, 3a/2 "VALVE VAULT PLAN VIEW"):
+   - Show REBAR LAYOUT: bar marks, spacing, locations
+   - Often NO dimensions labeled directly
+   - USE DIMENSIONS from the corresponding section view
+
+3. When extracting a PLAN view without dimensions:
+   - Look for a SECTION view with the same structure name
+   - Example: "VALVE VAULT PLAN VIEW" (Detail 3/2) uses dimensions from "VALVE VAULT SECTION" (Detail B/2)
+   - Copy the dimensions from section to plan
+   - Extract rebar callouts from plan view
+
+4. FOUNDATION PLAN views:
+   - May show mat dimensions
+   - If not, look for dimensions in section or detail views
+   - Look for dimension lines with arrows (e.g., "4'-0"")
+
+IMPORTANT: If you see multiple views of the SAME structure (e.g., both section and plan):
+- Extract dimensions from the SECTION view
+- Extract rebar details from the PLAN view
+- Combine them into ONE structure entry with both dimensions AND rebar
+
 Your task: Extract ALL information needed to calculate a rebar bar list, including:
-1. Structure dimensions (length x width)
+1. Structure dimensions (length x width, or height x width for sections)
 2. Footing/thickened edge extension (if present)
 3. Rebar callouts (bar size, spacing, location)
-4. Bar marks (mk 400, mk 401, etc.)
+4. Bar marks (mk 400, mk 401, etc.). . 
 5. Special requirements (T&B, EA Way, hooks, etc.)
 
 === CRITICAL RULES FOR BAR MARKS ===
@@ -85,7 +130,74 @@ Extract:
   ]
 }}
 
-=== EXAMPLE 2: Slab on Grade (no footing) ===
+=== EXAMPLE 2: Multi-View Cross-Reference (Section + Plan) ===
+
+Drawing shows MULTIPLE views of the SAME structure:
+- Detail B/2: "VALVE VAULT SECTION" showing 4'-0" x 4'-0" dimensions
+- Detail 3/2: "VALVE VAULT PLAN VIEW" showing #4 @ 12" EA WAY T&B, mk 400/401
+- Detail 3a/2: "VALVE VAULT PLAN VIEW" showing #5 perimeter bars mk A004
+
+Strategy:
+1. Get dimensions from SECTION (B/2): 4'-0" x 4'-0"
+2. Get rebar from PLAN views (3/2, 3a/2)
+3. Combine into structure entries
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": "3/2",
+      "structure_label": "Valve Vault - Top and Bottom Mat",
+      "dimensions": {{
+        "length": "4-0",
+        "width": "4-0",
+        "thickness": "6in"
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#4",
+          "spacing": "12in",
+          "spacing_direction": "each way",
+          "location": "top mat",
+          "bar_type": "grid",
+          "bar_marks": ["400", "401"],
+          "notes": "top mat from plan view 3/2, dimensions from section B/2"
+        }},
+        {{
+          "bar_size": "#4",
+          "spacing": "12in",
+          "spacing_direction": "each way",
+          "location": "bottom mat",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "notes": "bottom mat from plan view 3/2"
+        }}
+      ]
+    }},
+    {{
+      "structure_ref": "3a/2",
+      "structure_label": "Valve Vault - Footing Perimeter",
+      "dimensions": {{
+        "length": "4-0",
+        "width": "4-0",
+        "thickness": "6in"
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#5",
+          "spacing": "",
+          "spacing_direction": "each way",
+          "location": "footing",
+          "bar_type": "perimeter",
+          "bar_marks": ["A004"],
+          "notes": "perimeter bars from plan view 3a/2, dimensions from section B/2"
+        }}
+      ]
+    }}
+  ]
+}}
+
+=== EXAMPLE 3: Slab on Grade (no footing) ===
 
 Drawing shows: 6" CONC SLAB ON GRADE W/#4@18" EA WAY
 Dimensions: 20'-10" x 31'-7 1/2"
@@ -117,7 +229,7 @@ Extract:
   ]
 }}
 
-=== EXAMPLE 3: Equipment Floor with Top & Bottom ===
+=== EXAMPLE 4: Equipment Floor with Top & Bottom ===
 
 Drawing shows: #4 @ 10" EACH WAY TOP & BOT, Standees every 4ft
 Dimensions: 24'-9" x 43'-1"
