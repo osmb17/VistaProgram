@@ -1,31 +1,277 @@
+"""
+Keywords for rebar/reinforced-concrete detection.
+
+This list drives region-proposal (keyword hit on OCR word boxes) and is used
+by the noise filter to confirm a page is relevant before running LLM extraction.
+
+Organized by category so additions are easy to audit.
+"""
+
 RAW_KEYWORDS = [
-  "REBAR","REINFORCING","REINFORCEMENT","REINF","R/F","STEEL","BAR","DEFORMED BAR",
-  "EPOXY COATED","GALVANIZED","ASTM A615","ASTM A706","GRADE 60","GRADE 75",
-  "#3","#4","#5","#6","#7","#8","#9","#10","#11",
-  "NO.3","NO.4","NO.5","NO.6","NO.7","NO.8","NO.9","NO.10","NO.11",
-  "FOOTING","FTG","STRIP FOOTING","SPREAD FOOTING","CONTINUOUS FOOTING","PILE CAP","MAT FOUNDATION","GRADE BEAM",
-  "WALL","RETAINING WALL","STEM WALL","SHEAR WALL","HEADWALL","PARAPET","BARRIER WALL","BOX CULVERT",
-  "COLUMN","COL.","COL","PIER","PEDESTAL",
-  "SLAB","SLAB ON GRADE","SOG","SUSPENDED SLAB",
-  "BEAM","GIRDER",
-  "T&B","EACH WAY","EW","E.W.","CONTINUOUS","CONT.","@","O.C.","ON CENTER",
-  "LAP","LAP SPLICE","SPLICE","LD","DEVELOPMENT LENGTH","HOOK","STANDARD HOOK",
-  "DOWEL","STARTER BAR","TOP MAT","BOTTOM MAT",
-  "BAR SCHEDULE","REBAR SCHEDULE","BENDING SCHEDULE","BAR LIST"
+    # ── Reinforcement material labels ─────────────────────────────────────────
+    "REBAR","REINFORCING","REINFORCEMENT","REINF","REINF.","R/F","RF",
+    "STEEL","BAR","DEFORMED BAR","REINFORCING BAR","REINFORCING STEEL",
+    "EPOXY COATED","GALVANIZED","ASTM A615","ASTM A706","GRADE 60","GRADE 75",
+
+    # ── Bar sizes ─────────────────────────────────────────────────────────────
+    "#3","#4","#5","#6","#7","#8","#9","#10","#11",
+    "NO.3","NO.4","NO.5","NO.6","NO.7","NO.8","NO.9","NO.10","NO.11",
+    "NO. 3","NO. 4","NO. 5","NO. 6","NO. 7","NO. 8","NO. 9","NO. 10","NO. 11",
+
+    # ── Footings / foundations ────────────────────────────────────────────────
+    "FOOTING","FTG","FTNG",
+    "STRIP FOOTING","SPREAD FOOTING","CONTINUOUS FOOTING",
+    "PILE CAP","MAT FOUNDATION","GRADE BEAM","GRADEBEAM",
+    "MAT SLAB","MAT REINF","FOUNDATION",
+
+    # ── Walls ─────────────────────────────────────────────────────────────────
+    "WALL","RETAINING WALL","STEM WALL","SHEAR WALL",
+    "HEADWALL","HEAD WALL",
+    "CUTOFF WALL","CUT-OFF WALL","CUT OFF WALL",
+    "WINGWALL","WING WALL","WARPED WINGWALL","WARPED WING WALL","FLARED WINGWALL",
+    "BARRIER WALL","CONCRETE BARRIER","MEDIAN BARRIER",
+    "PARAPET","PARAPET WALL",
+    "ABUTMENT","PIER WALL",
+
+    # ── Slabs ─────────────────────────────────────────────────────────────────
+    "SLAB","SLAB ON GRADE","SOG","SUSPENDED SLAB","SLAB ON GRADE","FLAT SLAB",
+    "TOP SLAB","BOTTOM SLAB","DECK SLAB","APPROACH SLAB","CONCRETE SLAB",
+    "CONCRETE PAD","EQUIPMENT PAD","EQUIPMENT SLAB","SLAB FOR EQUIPMENT",
+    "NEW CONCRETE","MATERIAL CONCRETE","STRUCTURAL CONCRETE",
+    "STEPS IN SLAB","SLAB STEP","EDGE OF SLAB","EDGE OF SOG",
+    "THICKENED EDGE","THICKENED SLAB",
+
+    # ── Beams / girders ───────────────────────────────────────────────────────
+    "BEAM","GIRDER","GRADE BEAM","SPANDREL",
+
+    # ── Columns / piers / pedestals ───────────────────────────────────────────
+    "COLUMN","COL.","COL","PIER","PEDESTAL","PILE","DRILLED SHAFT",
+
+    # ── Culverts / box structures ─────────────────────────────────────────────
+    "BOX CULVERT","RCB","REINFORCED CONCRETE BOX","RCB CULVERT","RCB BARREL",
+    "BOX SECTION","CONCRETE BOX","CONCRETE CULVERT","MULTI-CELL BOX",
+    "HEADWALL","ENDWALL","END WALL","WINGWALL",
+
+    # ── Drainage inlets / junction structures ─────────────────────────────────
+    "INLET","DRAINAGE INLET","CURB INLET","GRATE INLET","COMBINATION INLET",
+    "JUNCTION BOX","JUNCTION STRUCTURE","J-BOX","MANHOLE","MH",
+    "CATCH BASIN","CB","DROP INLET","AREA DRAIN","YARD INLET",
+    "VALVE VAULT","VAULT","METER VAULT","UTILITY VAULT","WET WELL",
+
+    # ── Curbs ─────────────────────────────────────────────────────────────────
+    "CURB","CURB AND GUTTER","C&G","CONCRETE CURB","VERTICAL CURB","BARRIER CURB",
+    "ROLLOVER CURB","MOUNTABLE CURB","EXTRUDED CURB","CURB TRANSITION",
+
+    # ── Stairs / steps ───────────────────────────────────────────────────────
+    "STAIR","STAIRS","STEPS","CONCRETE STEPS","REINFORCED STAIRS","STAIRWAY",
+
+    # ── Miscellaneous RC items ────────────────────────────────────────────────
+    "CAGE","REBAR CAGE","REINFORCING CAGE","CAST IN PLACE","CIP",
+    "EMBED","EMBEDMENT","EMBEDDED PLATE","ANCHOR DOWEL",
+    "CONCRETE BASE","CONCRETE PEDESTAL","CONCRETE SEAT",
+    "EQUIPMENT PAD","EQUIPMENT BASE",
+
+    # ── Bar configuration / layout callouts ───────────────────────────────────
+    "T&B","TOP & BOT","TOP & BOTTOM","TOP AND BOTTOM",
+    "EACH WAY","EW","E.W.","EA WAY","EA. WAY",
+    "CONTINUOUS","CONT.","CONT","@","O.C.","ON CENTER",
+    "SINGLE CURTAIN","DOUBLE CURTAIN","SINGLE MAT","DOUBLE MAT",
+    "TOP MAT","BOTTOM MAT","TOP OF WALL","BOTTOM OF WALL","BOW","TOW",
+    "TRANSVERSE","TRANSV","TRANS.","LONGITUDINAL","LONG.","HORIZ.","VERT.",
+    "HORIZONTAL","VERTICAL","BF","FF","BF/FF","NEAR FACE","FAR FACE",
+
+    # ── Splices / development / hooks ─────────────────────────────────────────
+    "LAP","LAP SPLICE","SPLICE","DEVELOPMENT LENGTH","LD","DEV. LENGTH",
+    "HOOK","STANDARD HOOK","STD HOOK","90 DEG HOOK","180 DEG HOOK",
+    "DOWEL","STARTER BAR","STARTER DOWEL",
+
+    # ── Bar shapes ────────────────────────────────────────────────────────────
+    "U BAR","U-BAR","Z BAR","Z-BAR","L BAR","L-BAR","BENT BAR",
+    "HAIRPIN","STANDEE","SUPPORT BAR","SUPPORT PIN","CHAIR",
+
+    # ── Joints / construction lines ───────────────────────────────────────────
+    "CONSTRUCTION JOINT","CONTROL JOINT","EXPANSION JOINT","CJ","EJ",
+
+    # ── Bar schedules / barlists (page-level detection) ───────────────────────
+    "BAR SCHEDULE","REBAR SCHEDULE","BENDING SCHEDULE","BAR LIST",
+    "BAR MARK","MARK","MK","BEND SCHEDULE",
+
+    # ── Clear cover / spacing notes ───────────────────────────────────────────
+    "CLEAR COVER","CLR COVER","CLR","COVER","CLEAR",
+    "MINIMUM REINFORCEMENT","MIN REINF","MIN. REINF",
 ]
+
+# ── Non-rebar pages: tokens that indicate a sheet is irrelevant ───────────────
+# Used by pipeline Step 2 to skip pages before running LLM extraction.
+IGNORE_PAGE_TOKENS = [
+    # Demolition / earthwork
+    "DEMOLITION","DEMO PLAN","REMOVE EXISTING",
+    # Signage / striping / traffic
+    "SIGN","STRIPING","MARKING","PAVEMENT MARKING","TRAFFIC SIGNAL",
+    # Dust / erosion
+    "DUST CONTROL","EROSION CONTROL","BMP",
+    # Fire protection / alarm
+    "FIRE PROTECTION","FIRE ALARM","FIRE SPRINKLER","SUPPRESSION",
+    # Mechanical / plumbing / HVAC
+    "MECHANICAL","PLUMBING","HVAC","DUCTWORK","DIFFUSER","PIPING SCHEDULE",
+    # Electrical
+    "ELECTRICAL","CONDUIT SCHEDULE","LIGHTING FIXTURE","PANEL SCHEDULE","WIRING DIAGRAM",
+    # Architectural finishes
+    "FLOORING","TILE","STUCCO","DRYWALL","GYPSUM BOARD","PAINT","FINISH SCHEDULE",
+    # Roofing / waterproofing
+    "ROOFING","WATERPROOFING","FLASHING","INSULATION","VAPOR BARRIER","MEMBRANE",
+    # Doors / windows / glazing
+    "DOOR SCHEDULE","WINDOW SCHEDULE","STOREFRONT","GLAZING",
+    # Landscaping / irrigation / utilities
+    "LANDSCAPING","IRRIGATION","UTILITIES","WATER SEWER","GAS PLAN",
+    # Structural steel (non-RC)
+    "STRUCTURAL STEEL","STEEL FRAMING","HSS","WIDE FLANGE","W-SHAPE",
+    # Admin / title
+    "SHEET INDEX","VICINITY MAP","LEGEND","REVISION BLOCK","TITLE BLOCK",
+    "SPECIFICATION INDEX","GENERAL NOTES ONLY",
+]
+
 
 def normalize_token(t: str) -> str:
     return t.strip().upper()
+
 
 def is_bar_size_token(t: str) -> bool:
     import re
     t = normalize_token(t).replace(" ", "")
     return bool(re.fullmatch(r"(#|NO\.)\d{1,2}", t))
 
+
 def token_is_keyword(t: str) -> bool:
     t = normalize_token(t)
     if is_bar_size_token(t):
         return True
     cleaned = "".join(ch for ch in t if ch.isalnum() or ch in ["#",".","/","@"," "]).strip()
-    keyset = set("".join(ch for ch in k.upper() if ch.isalnum() or ch in ["#",".","/","@"," "]).strip() for k in RAW_KEYWORDS)
+    keyset = set(
+        "".join(ch for ch in k.upper() if ch.isalnum() or ch in ["#",".","/","@"," "]).strip()
+        for k in RAW_KEYWORDS
+    )
     return cleaned in keyset
+
+
+def page_is_rebar_relevant(words: list) -> bool:
+    """
+    Quick pre-filter: return True if a page has at least one RAW_KEYWORDS hit.
+    Used by pipeline Step 2 to skip non-RC sheets before running LLM.
+    """
+    for w in words:
+        text = normalize_token(w.get("text", ""))
+        if token_is_keyword(text):
+            return True
+    return False
+
+
+def page_is_ignorable(words: list) -> bool:
+    """
+    Return True if the page is dominated by non-rebar content.
+    Only fires when the page has NO rebar keywords but HAS ignore tokens.
+    Used for fast skip of demolition/MEP/arch/signage sheets.
+    """
+    ignore_set = {normalize_token(k) for k in IGNORE_PAGE_TOKENS}
+    word_texts = {normalize_token(w.get("text", "")) for w in words}
+    has_rebar = page_is_rebar_relevant(words)
+    if has_rebar:
+        return False  # Never skip a page that has rebar keywords
+    hits = ignore_set & word_texts
+    return len(hits) >= 2  # Must hit at least 2 ignore tokens before skipping
+
+
+def route_page_for_rebar(words: list, sparse_word_threshold: int = 40, min_ignore_hits: int = 2) -> dict:
+    """
+    Route a page for full-plan automation with explicit, auditable decisions.
+
+    Returns a dict:
+    - action: "process" | "skip_noise" | "skip_low_signal"
+    - reason: short deterministic reason string
+    - word_count: total extracted words
+    - rebar_hits_count: count of rebar keyword hits
+    - ignore_hits_count: count of ignore keyword hits
+    - rebar_hits_sample: first rebar hits for debug visibility
+    - ignore_hits_sample: first ignore hits for debug visibility
+
+    Why this exists:
+    - Multi-page plan files need deterministic page triage before expensive LLM calls.
+    - We want visibility into *why* a page was processed or skipped.
+    - Sparse-text pages should usually be processed (not skipped) because keyword
+      matching is unreliable there.
+    """
+    word_count = len(words or [])
+    token_texts = [normalize_token(w.get("text", "")) for w in (words or []) if w.get("text")]
+    token_set = set(token_texts)
+    page_text = " ".join(token_texts)
+
+    # Rebar hits: exact token-level keyword checks (includes bar-size logic).
+    rebar_hits = []
+    for t in token_texts:
+        if token_is_keyword(t):
+            rebar_hits.append(t)
+    rebar_hits = sorted(set(rebar_hits))
+
+    # Ignore hits: support both phrase-level and token-level matches.
+    ignore_hits = set()
+    for raw in IGNORE_PAGE_TOKENS:
+        tok = normalize_token(raw)
+        if " " in tok:
+            # Phrase token (e.g. "TITLE BLOCK") should match page text.
+            if tok in page_text:
+                ignore_hits.add(tok)
+        else:
+            if tok in token_set:
+                ignore_hits.add(tok)
+    ignore_hits = sorted(ignore_hits)
+
+    rebar_hits_count = len(rebar_hits)
+    ignore_hits_count = len(ignore_hits)
+
+    # Decision tree:
+    # 1) Any rebar signal => process
+    # 2) No rebar + sparse text => process (allow fallback extraction to recover)
+    # 3) No rebar + strong ignore signal => skip_noise
+    # 4) No rebar + enough text but no focus signal => skip_low_signal
+    if rebar_hits_count > 0:
+        return {
+            "action": "process",
+            "reason": "rebar_keyword_hits",
+            "word_count": word_count,
+            "rebar_hits_count": rebar_hits_count,
+            "ignore_hits_count": ignore_hits_count,
+            "rebar_hits_sample": rebar_hits[:12],
+            "ignore_hits_sample": ignore_hits[:12],
+        }
+
+    if word_count < max(1, int(sparse_word_threshold)):
+        return {
+            "action": "process",
+            "reason": "sparse_text_bypass",
+            "word_count": word_count,
+            "rebar_hits_count": rebar_hits_count,
+            "ignore_hits_count": ignore_hits_count,
+            "rebar_hits_sample": rebar_hits[:12],
+            "ignore_hits_sample": ignore_hits[:12],
+        }
+
+    if ignore_hits_count >= max(1, int(min_ignore_hits)):
+        return {
+            "action": "skip_noise",
+            "reason": "ignore_keyword_hits",
+            "word_count": word_count,
+            "rebar_hits_count": rebar_hits_count,
+            "ignore_hits_count": ignore_hits_count,
+            "rebar_hits_sample": rebar_hits[:12],
+            "ignore_hits_sample": ignore_hits[:12],
+        }
+
+    return {
+        "action": "skip_low_signal",
+        "reason": "no_rebar_keywords",
+        "word_count": word_count,
+        "rebar_hits_count": rebar_hits_count,
+        "ignore_hits_count": ignore_hits_count,
+        "rebar_hits_sample": rebar_hits[:12],
+        "ignore_hits_sample": ignore_hits[:12],
+    }

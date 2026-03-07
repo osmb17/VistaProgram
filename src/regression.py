@@ -25,7 +25,11 @@ logger = logging.getLogger(__name__)
 # - They are robust against row order changes and many formatting changes.
 # - They let us quickly detect regressions in core estimating behavior.
 # - They are intentionally simple so we can run hundreds of PDFs quickly.
-QTY_SIZE_PATTERN = re.compile(r"(\d+)\s*[F]?\s*#\s*(\d{1,2})\b", re.IGNORECASE)
+# Match patterns like "5 #5", "12 #4", "77 f#4" on the SAME line.
+# We intentionally use [ \t]* (not \s*) to prevent cross-line matches such as
+# "4-8\n#5" (bar-length followed by bar-size on the next line) which would
+# produce spurious (8, '#5') hits.
+QTY_SIZE_PATTERN = re.compile(r"(\d+)[ \t]*[F]?[ \t]*#[ \t]*(\d{1,2})\b", re.IGNORECASE)
 MARK_PATTERN = re.compile(r"\b(?:MK|MARK)\s*([A-Z]?\d{3,4})\b", re.IGNORECASE)
 
 
@@ -129,6 +133,86 @@ def _load_manifest_pairs(manifest_csv: Path) -> List[Pair]:
     return pairs
 
 
+def _is_infra_connection_failure(error_tail: str) -> bool:
+    """
+    Classify non-model infrastructure failures from traceback text.
+
+    Purpose:
+    - Detect repeated network/API transport issues where continuing the run
+      is unlikely to succeed.
+    - Abort early to save runtime and avoid spending credits on doomed retries.
+    """
+    t = str(error_tail or "").lower()
+    tokens = [
+        "apiconnectionerror",
+        "connecterror",
+        "nodename nor servname",
+        "name or service not known",
+        "temporary failure in name resolution",
+        "failed to resolve",
+    ]
+    return any(tok in t for tok in tokens)
+
+
+def _read_dropped_noise_stats(case_out: Path) -> Dict[str, object]:
+    """
+    Read deterministic structure-drop diagnostics from a case output folder.
+
+    Source:
+    - <case_out>/debug/dropped_structures.csv (written by pipeline filter)
+
+    Returns stable counters so regression reports can track:
+    - how much noise we filtered
+    - which noise classes are most common
+    """
+    p = case_out / "debug" / "dropped_structures.csv"
+    stats = {
+        "dropped_structures_total": 0,
+        "dropped_noise_schedule_table": 0,
+        "dropped_noise_pipe_penetration_detail": 0,
+        "dropped_noise_wall_corner_detail": 0,
+        "dropped_noise_unknown_non_estimating": 0,
+        "dropped_other": 0,
+        "dropped_reasons": "",
+    }
+    if not p.exists():
+        return stats
+
+    reason_counter: Counter = Counter()
+    try:
+        with open(p, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                reason = str(row.get("DropReason") or "").strip()
+                if not reason:
+                    reason = "unknown_reason"
+                reason_counter[reason] += 1
+    except Exception:
+        # Keep regression robust even if diagnostics file is malformed.
+        return stats
+
+    total = sum(reason_counter.values())
+    stats["dropped_structures_total"] = int(total)
+    stats["dropped_noise_schedule_table"] = int(reason_counter.get("noise_schedule_table", 0))
+    stats["dropped_noise_pipe_penetration_detail"] = int(reason_counter.get("noise_pipe_penetration_detail", 0))
+    stats["dropped_noise_wall_corner_detail"] = int(reason_counter.get("noise_wall_corner_detail", 0))
+    stats["dropped_noise_unknown_non_estimating"] = int(reason_counter.get("noise_unknown_non_estimating", 0))
+
+    known = {
+        "noise_schedule_table",
+        "noise_pipe_penetration_detail",
+        "noise_wall_corner_detail",
+        "noise_unknown_non_estimating",
+    }
+    stats["dropped_other"] = int(sum(v for k, v in reason_counter.items() if k not in known))
+
+    # Human-readable compact reason rollup for quick triage.
+    # Example: "noise_wall_corner_detail:3;noise_pipe_penetration_detail:2"
+    stats["dropped_reasons"] = ";".join(
+        f"{k}:{reason_counter[k]}" for k in sorted(reason_counter.keys())
+    )
+    return stats
+
+
 def run_regression(
     gold_dir: Path,
     out_dir: Path,
@@ -154,6 +238,8 @@ def run_regression(
 
     logger.info("Regression start: %d confirmed pair(s)", len(pairs))
     rows: List[Dict[str, object]] = []
+    consecutive_infra_failures = 0
+    infra_abort_threshold = 2
 
     # Ensure retry configuration is always sane.
     case_retries = max(1, int(case_retries))
@@ -234,6 +320,21 @@ def run_regression(
         _, pred_items, exp_items, qty_prec, qty_rec, qty_f1 = _counter_prf(pred_counter, exp_counter)
         _, pred_mark_count, exp_mark_count, mark_prec, mark_rec, mark_f1 = _set_prf(pred_marks, exp_marks)
 
+        # Regression guardrail: if gold extractor finds no qty/size signatures and
+        # no marks, the pair cannot be scored meaningfully.
+        #
+        # Why we keep the case:
+        # - We still want runtime visibility (pipeline success/failure, outputs).
+        # - We do NOT want this case to drag macro/micro metrics to 0 artificially.
+        #
+        # This is common when a manifest row points to a layout PDF without a bar
+        # list table, or when the expected PDF formatting is not parseable by the
+        # lightweight regex evaluator.
+        has_gold_signatures = (exp_items > 0) or (exp_mark_count > 0)
+        if status == "ok" and not has_gold_signatures:
+            status = "no_gold_signatures"
+        drop_stats = _read_dropped_noise_stats(case_out)
+
         row = {
             "input_pdf": pair.input_pdf,
             "expected_pdf": pair.expected_pdf,
@@ -250,9 +351,36 @@ def run_regression(
             "mark_precision": round(mark_prec, 4),
             "mark_recall": round(mark_rec, 4),
             "mark_f1": round(mark_f1, 4),
+            "scored_for_accuracy": bool(status == "ok" and has_gold_signatures),
+            "dropped_structures_total": drop_stats["dropped_structures_total"],
+            "dropped_noise_schedule_table": drop_stats["dropped_noise_schedule_table"],
+            "dropped_noise_pipe_penetration_detail": drop_stats["dropped_noise_pipe_penetration_detail"],
+            "dropped_noise_wall_corner_detail": drop_stats["dropped_noise_wall_corner_detail"],
+            "dropped_noise_unknown_non_estimating": drop_stats["dropped_noise_unknown_non_estimating"],
+            "dropped_other": drop_stats["dropped_other"],
+            "dropped_reasons": drop_stats["dropped_reasons"],
             "error_tail": error_tail,
         }
         rows.append(row)
+
+        # Early abort guard for infrastructure outages:
+        # - If two cases in a row fail due connectivity, the service/network is
+        #   likely down for this environment.
+        # - Stop immediately to preserve credits and let operator retry later.
+        if status not in {"ok", "no_gold_signatures"} and _is_infra_connection_failure(error_tail):
+            consecutive_infra_failures += 1
+        else:
+            consecutive_infra_failures = 0
+
+        if consecutive_infra_failures >= infra_abort_threshold:
+            logger.error(
+                "Aborting regression early after %d consecutive infrastructure failures. "
+                "Likely DNS/API connectivity issue; retry when network is stable.",
+                consecutive_infra_failures,
+            )
+            # Persist progress immediately before breaking.
+            pd.DataFrame(rows).to_csv(out_dir / "accuracy_report.csv", index=False)
+            break
 
         # Write incremental progress so long benchmarks are recoverable/debuggable.
         pd.DataFrame(rows).to_csv(out_dir / "accuracy_report.csv", index=False)
@@ -268,11 +396,21 @@ def run_regression(
 
     report_df = pd.DataFrame(rows)
 
-    # Aggregate macro metrics across rows.
+    # Aggregate metrics across rows that are truly scoreable.
+    #
+    # Scoreable row definition:
+    # - status == "ok"
+    # - expected side has at least one extracted signature (qty/size or mark)
+    #
+    # This keeps the benchmark honest: runtime/infra issues are still counted in
+    # status columns, but accuracy math only uses cases with evaluatable gold.
     if len(report_df) == 0:
         summary = {
             "pairs_tested": 0,
+            "pairs_scored": 0,
+            "mark_scored_cases": 0,
             "status_ok": 0,
+            "status_no_gold_signatures": 0,
             "status_failed": 0,
             "macro_qty_size_precision": 0.0,
             "macro_qty_size_recall": 0.0,
@@ -281,12 +419,25 @@ def run_regression(
             "micro_qty_size_precision": 0.0,
             "micro_qty_size_recall": 0.0,
             "micro_qty_size_f1": 0.0,
+            "dropped_structures_total": 0,
+            "dropped_noise_schedule_table": 0,
+            "dropped_noise_pipe_penetration_detail": 0,
+            "dropped_noise_wall_corner_detail": 0,
+            "dropped_noise_unknown_non_estimating": 0,
+            "dropped_other": 0,
+            "avg_dropped_structures_per_case": 0.0,
         }
     else:
+        if "scored_for_accuracy" in report_df.columns:
+            scored_mask = report_df["scored_for_accuracy"] == True  # noqa: E712
+        else:
+            scored_mask = report_df["status"] == "ok"
+        scored_df = report_df[(report_df["status"] == "ok") & scored_mask]
+
         tp_sum = 0.0
         pred_sum = 0
         exp_sum = 0
-        for _, r in report_df.iterrows():
+        for _, r in scored_df.iterrows():
             # Recover TP using recall * expected_count for micro aggregate.
             tp_sum += float(r["qty_size_recall"]) * int(r["exp_qty_size_items"])
             pred_sum += int(r["pred_qty_size_items"])
@@ -296,17 +447,37 @@ def run_regression(
         micro_rec = tp_sum / exp_sum if exp_sum else 0.0
         micro_f1 = (2 * micro_prec * micro_rec / (micro_prec + micro_rec)) if (micro_prec + micro_rec) else 0.0
 
+        # Mark F1 is only meaningful for cases where at least one side has marks.
+        # When both pred_marks=0 and exp_marks=0, the F1 is vacuously 0.0 from
+        # the prf function (0/0), but these cases should not be scored as failures
+        # — they are simply "no marks expected and none produced", which is correct.
+        # We exclude them from the macro average so the metric reflects only cases
+        # where mark extraction was actually attempted or expected.
+        mark_scored_df = scored_df[
+            (scored_df["pred_marks"] > 0) | (scored_df["exp_marks"] > 0)
+        ]
+
         summary = {
             "pairs_tested": int(len(report_df)),
+            "pairs_scored": int(len(scored_df)),
+            "mark_scored_cases": int(len(mark_scored_df)),
             "status_ok": int((report_df["status"] == "ok").sum()),
-            "status_failed": int((report_df["status"] != "ok").sum()),
-            "macro_qty_size_precision": round(float(report_df["qty_size_precision"].mean()), 4),
-            "macro_qty_size_recall": round(float(report_df["qty_size_recall"].mean()), 4),
-            "macro_qty_size_f1": round(float(report_df["qty_size_f1"].mean()), 4),
-            "macro_mark_f1": round(float(report_df["mark_f1"].mean()), 4),
+            "status_no_gold_signatures": int((report_df["status"] == "no_gold_signatures").sum()),
+            "status_failed": int((~report_df["status"].isin(["ok", "no_gold_signatures"])).sum()),
+            "macro_qty_size_precision": round(float(scored_df["qty_size_precision"].mean()), 4) if len(scored_df) else 0.0,
+            "macro_qty_size_recall": round(float(scored_df["qty_size_recall"].mean()), 4) if len(scored_df) else 0.0,
+            "macro_qty_size_f1": round(float(scored_df["qty_size_f1"].mean()), 4) if len(scored_df) else 0.0,
+            "macro_mark_f1": round(float(mark_scored_df["mark_f1"].mean()), 4) if len(mark_scored_df) else 0.0,
             "micro_qty_size_precision": round(micro_prec, 4),
             "micro_qty_size_recall": round(micro_rec, 4),
             "micro_qty_size_f1": round(micro_f1, 4),
+            "dropped_structures_total": int(report_df["dropped_structures_total"].sum()),
+            "dropped_noise_schedule_table": int(report_df["dropped_noise_schedule_table"].sum()),
+            "dropped_noise_pipe_penetration_detail": int(report_df["dropped_noise_pipe_penetration_detail"].sum()),
+            "dropped_noise_wall_corner_detail": int(report_df["dropped_noise_wall_corner_detail"].sum()),
+            "dropped_noise_unknown_non_estimating": int(report_df["dropped_noise_unknown_non_estimating"].sum()),
+            "dropped_other": int(report_df["dropped_other"].sum()),
+            "avg_dropped_structures_per_case": round(float(report_df["dropped_structures_total"].mean()), 4),
         }
 
     pd.DataFrame([summary]).to_csv(out_dir / "summary.csv", index=False)

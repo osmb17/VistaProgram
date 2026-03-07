@@ -1,6 +1,4 @@
 """
-Milestone 3: AI Rebar Estimator - Generate bar lists from structural drawings
-
 This module uses Claude Vision to extract rebar information from structural drawings,
 then calculates bar quantities and lengths using engineering formulas.
 
@@ -28,6 +26,110 @@ from .prompts_bar_takeoff import BAR_TAKEOFF_PROMPT
 from .rebar_calculator import generate_full_barlist
 
 logger = logging.getLogger(__name__)
+
+
+def _norm_text(*parts: Any) -> str:
+    """
+    Normalize mixed fields into one uppercase text blob for rule checks.
+
+    Why this helper exists:
+    - Claude output can place important clues in different fields
+      (structure_label, notes, evidence_text, etc.).
+    - A single normalization path keeps filtering deterministic and easy to audit.
+    """
+    return " ".join(str(p or "") for p in parts).upper()
+
+
+def _drop_reason_for_bar_takeoff_structure(struct: Dict[str, Any]) -> Optional[str]:
+    """
+    Decide whether a structure extracted by the bar-takeoff prompt should be skipped.
+
+    Scope:
+    - This only affects bar generation (Milestone 3).
+    - It does NOT delete structure inventory rows produced by Milestone 1.
+
+    Why this exists:
+    - Some pages include bar schedules/tables and non-estimating details
+      (pipe penetrations, wall-corner snippets) that should not generate bars.
+    - If we send these into the calculator, we create noisy bar rows that are
+      marked for review but still lower useful precision.
+    """
+    element_type = str(struct.get("element_type") or "").strip().lower()
+    label = struct.get("structure_label")
+    ref = struct.get("structure_ref")
+    notes = struct.get("notes")
+    evidence = struct.get("evidence_text")
+    text = _norm_text(element_type, label, ref, notes, evidence)
+
+    # 1) Table/schedule noise (not a physical concrete element to quantify).
+    schedule_tokens = [
+        "BAR LIST", "BAR SCHEDULE", "REBAR SCHEDULE", "BENDING SCHEDULE", "BBS", "BEND SCHEDULE", "SCHEDULE TABLE"
+    ]
+    if any(tok in text for tok in schedule_tokens):
+        return "noise_schedule_table"
+
+    # 2) Penetration details are important drawings, but not top-level slab/wall
+    #    quantities for this stage of bar takeoff.
+    penetration_tokens = ["PIPE PENETRATION", "CONDUIT PENETRATION", "SLEEVE", "PENETRATION DETAIL"]
+    if any(tok in text for tok in penetration_tokens):
+        return "noise_pipe_penetration_detail"
+
+    # 3) Wall corner snippets frequently appear as local detailing callouts and
+    #    currently produce poor bar rows under slab-focused formulas.
+    wall_corner_tokens = ["WALL CORNER", "STRUCTURAL WALL CORNER", "AT SIDE WALL", "SIDE WALL DETAIL"]
+    if any(tok in text for tok in wall_corner_tokens):
+        return "noise_wall_corner_detail"
+
+    # 4) General/unknown structures with no rebar callouts should never emit bars.
+    #    This prevents empty placeholders from reaching the calculator.
+    callouts = struct.get("rebar_callouts")
+    if element_type in {"general_rebar", "unknown"} and not callouts:
+        return "unknown_without_rebar_callouts"
+
+    return None
+
+
+def _filter_structures_for_bar_takeoff(extracted_data: Dict[str, Any], page_number: int) -> Dict[str, Any]:
+    """
+    Return a copy of extracted_data with non-estimating structures removed.
+
+    Logging behavior:
+    - We log each dropped structure with a deterministic reason.
+    - This gives a clear breadcrumb trail when users inspect run logs.
+    """
+    raw_structures = extracted_data.get("structures", []) or []
+    kept: List[Dict[str, Any]] = []
+    dropped = 0
+
+    for idx, struct in enumerate(raw_structures, start=1):
+        reason = _drop_reason_for_bar_takeoff_structure(struct)
+        if reason:
+            dropped += 1
+            logger.info(
+                "Page %s: Dropping bar-takeoff structure %s/%s (%s): label=%s ref=%s type=%s",
+                page_number,
+                idx,
+                len(raw_structures),
+                reason,
+                struct.get("structure_label"),
+                struct.get("structure_ref"),
+                struct.get("element_type"),
+            )
+            continue
+        kept.append(struct)
+
+    if dropped:
+        logger.info(
+            "Page %s: Bar-takeoff prefilter dropped %s of %s extracted structure(s)",
+            page_number,
+            dropped,
+            len(raw_structures),
+        )
+
+    # Preserve original payload keys, only swap structures list.
+    out = dict(extracted_data)
+    out["structures"] = kept
+    return out
 
 
 def extract_rebar_data_with_vision(
@@ -71,6 +173,20 @@ def extract_rebar_data_with_vision(
         return {"structures": []}
 
 
+def _parse_row_bbox(raw) -> list | None:
+    """Parse the LLM-returned row_bbox into [x, y, w, h] pixel list, or None."""
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, (list, tuple)) and len(raw) == 4:
+            vals = [float(v) for v in raw]
+            if all(v >= 0 for v in vals) and vals[2] > 0 and vals[3] > 0:
+                return [int(v) for v in vals]
+        return None
+    except Exception:
+        return None
+
+
 def convert_barlist_to_records(
     barlist: List[Dict[str, Any]],
     job_id: str,
@@ -90,7 +206,7 @@ def convert_barlist_to_records(
     records = []
 
     # -------------------------------------------------------------------------
-    # Review guardrails (Milestone hardening)
+    # Review guardrails 
     # -------------------------------------------------------------------------
     # Why this block exists:
     # - We want "review_queue.csv" to catch uncertainty instead of silently
@@ -119,6 +235,19 @@ def convert_barlist_to_records(
         s = str(v or "").strip().lower()
         # Keep this permissive: most extracted spacing uses "in", "ft", or "oc".
         return bool(s) and any(tok in s for tok in ["in", "ft", "oc", "o.c", "@"])
+
+    def _looks_like_cut_length(v: Any) -> bool:
+        s = str(v or "").strip().lower()
+        # Accept 8-0, 1-0.5 style, plus verbose ft/in text.
+        if not s:
+            return False
+        if "-" in s:
+            return True
+        return ("ft" in s) or ("in" in s)
+
+    def _looks_like_shape(v: Any) -> bool:
+        s = str(v or "").strip().lower()
+        return s in {"straight", "hooked", "dowel", "support", "u_bar", "right_angle"}
 
     def _dims_are_suspicious(dims_text: Any) -> bool:
         t = str(dims_text or "").strip().lower()
@@ -158,6 +287,9 @@ def convert_barlist_to_records(
             spacing = bar.get('spacing', '')
             location = bar.get('location', '')
             description = bar.get('description', '')
+            cut_length = bar.get('cut_length', length)
+            bar_shape = bar.get('bar_shape', '')
+            bend_type = bar.get('bend_type', '')
 
             if _is_blank(structure_ref):
                 needs_review = True
@@ -179,6 +311,15 @@ def convert_barlist_to_records(
             if (not is_perimeter_like) and (not _looks_like_spacing(spacing)):
                 needs_review = True
                 review_reasons.append("missing_or_bad_spacing")
+            if not _looks_like_cut_length(cut_length):
+                needs_review = True
+                review_reasons.append("missing_or_bad_cut_length")
+            if not _looks_like_shape(bar_shape):
+                needs_review = True
+                review_reasons.append("missing_or_bad_bar_shape")
+            if _is_blank(bend_type):
+                needs_review = True
+                review_reasons.append("missing_bend_type")
 
             # Evidence quality: if both location and description are empty,
             # the row is hard to audit manually.
@@ -193,20 +334,44 @@ def convert_barlist_to_records(
                 job_id=job_id,
                 page_number=page_number,
                 structure_key=f"page_{page_number}",
+                # Structure context
                 structure_ref=structure_ref,
                 structure_label=structure_label,
                 structure_dimensions=structure_dims,
+                # Traceability (Step 3/9) — pulled from bar row if rebar_calculator injected them
+                plan_view_ref=bar.get('plan_view_ref'),
+                governing_detail_ref=bar.get('governing_detail_ref'),
+                section_ref=bar.get('section_ref'),
+                source_details=bar.get('source_details'),
+                # Bar identity
                 bar_mark=bar_mark,
                 bar_size=bar_size,
                 quantity=str(qty),
-                length=length,
-                hook_left=bar.get('hook_left', 'none'),
-                hook_right=bar.get('hook_right', 'none'),
                 spacing=spacing,
                 location=location,
                 description=description,
+                # Bend chart (Step 6)
+                bar_shape=bar_shape,
+                bend_type=bend_type,
+                bend_chart_type=bar.get('bend_chart_type'),
+                dim_a=bar.get('dim_a'),
+                dim_b=bar.get('dim_b'),
+                dim_c=bar.get('dim_c'),
+                dim_g=bar.get('dim_g'),
+                hook_left=bar.get('hook_left', 'none'),
+                hook_right=bar.get('hook_right', 'none'),
+                # Cut lengths (Step 7)
+                length=length,
+                estimated_cut_length=bar.get('estimated_cut_length'),
+                fabricator_cut_length=bar.get('fabricator_cut_length'),
+                jip_deduction=bar.get('jip_deduction'),
+                # Backward-compat aliases
+                cut_length=cut_length,
+                cut_length_raw=bar.get('cut_length_raw'),
+                cut_length_final=bar.get('cut_length_final'),
+                # QC
                 evidence_text=f"{qty} {bar_size} {location}",
-                bbox_xywh=None,
+                bbox_xywh=_parse_row_bbox(bar.get('row_bbox') or bar.get('bbox_xywh')),
                 confidence=0.85 if not needs_review else 0.5,
                 needs_review=needs_review,
                 needs_review_reason=" ".join(review_reasons) if review_reasons else None
@@ -228,7 +393,7 @@ def extract_bar_takeoff(
     use_llm_fallback: bool = False
 ) -> List[BarRecord]:
     """
-    Milestone 3: AI Rebar Estimator - Generate bar list from structural drawings.
+     AI Rebar Estimator - Generate bar list from structural drawings.
 
     New approach (replaces regex-based extraction):
     1. Use Claude Vision to extract dimensions, rebar callouts, bar marks
@@ -263,6 +428,7 @@ def extract_bar_takeoff(
 
     # Step 2: Extract rebar data with Claude Vision
     extracted_data = extract_rebar_data_with_vision(page_img, extractor, page_number)
+    extracted_data = _filter_structures_for_bar_takeoff(extracted_data, page_number)
 
     if not extracted_data.get('structures'):
         logger.info(f"Page {page_number}: No structures with rebar data found")

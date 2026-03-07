@@ -1,9 +1,17 @@
 from __future__ import annotations
 import argparse
+import os
+import socket
+import sys
 from pathlib import Path
 from typing import List, Optional
+import csv
+
+from dotenv import load_dotenv
+
 from .pipeline import run
 from .regression import run_regression
+from .webapp import run_server
 
 def parse_pages(s: str) -> Optional[List[int]]:
     if not s:
@@ -18,8 +26,201 @@ def parse_pages(s: str) -> Optional[List[int]]:
             out.append(int(part))
     return sorted(set(out))
 
+def _run_preflight(model: str) -> None:
+    """
+    Preflight check: verify API key, DNS, and model reachability.
+
+    Designed to run before a long regression or batch job so failures are caught
+    immediately rather than after dozens of wasted API calls.
+
+    Exit codes:
+    - 0: all checks passed
+    - 1: one or more checks failed
+    """
+    ok = True
+
+    # --- Check 1: API key present ---
+    load_dotenv()
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if api_key and api_key.startswith("sk-ant-"):
+        print("  [PASS] ANTHROPIC_API_KEY present and looks valid")
+    elif api_key:
+        print("  [WARN] ANTHROPIC_API_KEY is set but does not start with 'sk-ant-' — check key format")
+    else:
+        print("  [FAIL] ANTHROPIC_API_KEY is not set (check .env or environment)")
+        ok = False
+
+    # --- Check 2: DNS resolution for api.anthropic.com ---
+    host = "api.anthropic.com"
+    try:
+        socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        print(f"  [PASS] DNS resolution OK for {host}")
+    except socket.gaierror as e:
+        print(f"  [FAIL] DNS resolution failed for {host}: {e}")
+        ok = False
+
+    # --- Check 3: Model reachability (minimal API call) ---
+    if ok:  # Only try if key + DNS are fine
+        try:
+            import anthropic as _anthropic
+            client = _anthropic.Anthropic(api_key=api_key)
+            resp = client.messages.create(
+                model=model,
+                max_tokens=8,
+                messages=[{"role": "user", "content": "Reply with: ok"}],
+            )
+            reply = (resp.content[0].text or "").strip().lower()
+            print(f"  [PASS] Model '{model}' reachable — response: '{reply}'")
+        except Exception as e:
+            print(f"  [FAIL] Model call failed: {type(e).__name__}: {e}")
+            ok = False
+    else:
+        print(f"  [SKIP] Model reachability check skipped (fix key/DNS first)")
+
+    print()
+    if ok:
+        print("Preflight PASSED. Ready to run.")
+        sys.exit(0)
+    else:
+        print("Preflight FAILED. Fix the issues above before running.")
+        sys.exit(1)
+
+
+def _stitch_jobs(job_dirs: list, out_dir: Path, job_id: str = "") -> None:
+    """
+    Combine multiple pipeline output directories into one combined barlist HTML.
+
+    Each job directory must contain:
+      - barlist.csv      (bar records)
+      - pages/           (rendered page PNGs)
+
+    Page numbers are re-indexed so they don't collide across jobs.
+    The combined HTML is written to <out_dir>/barlist_interactive.html.
+    """
+    import shutil
+    from .export_html_barlist import export_html_barlist
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    combined_pages = out_dir / "pages"
+    combined_pages.mkdir(exist_ok=True)
+
+    all_bars = []
+    page_offset = 0  # shift page numbers to avoid collisions across jobs
+
+    for jdir in job_dirs:
+        jdir = Path(jdir)
+        csv_path = jdir / "barlist.csv"
+        pages_dir = jdir / "pages"
+
+        if not csv_path.exists():
+            print(f"  [WARN] No barlist.csv in {jdir} — skipping")
+            continue
+
+        # Find max page number used in this job's pages dir
+        job_page_nums = []
+        if pages_dir.exists():
+            for img in sorted(pages_dir.glob("page_*.png")):
+                try:
+                    pnum = int(img.stem.split("_")[1])
+                    job_page_nums.append(pnum)
+                except Exception:
+                    pass
+
+        # Copy page images with offset applied
+        for img in sorted(pages_dir.glob("page_*.png")) if pages_dir.exists() else []:
+            try:
+                pnum = int(img.stem.split("_")[1])
+                new_name = f"page_{page_offset + pnum:03d}.png"
+                shutil.copy2(img, combined_pages / new_name)
+            except Exception:
+                pass
+
+        # Read CSV rows and adjust page numbers
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                try:
+                    row["PageNumber"] = str(int(row.get("PageNumber") or 1) + page_offset)
+                except Exception:
+                    pass
+                all_bars.append(row)
+
+        max_page = max(job_page_nums) if job_page_nums else 1
+        page_offset += max_page
+        print(f"  ✓  {jdir.name}  ({len([r for r in all_bars])} bars total so far)")
+
+    if not all_bars:
+        print("  [ERROR] No bar records found across all job directories.")
+        return
+
+    # Build FakeBar objects (same as generate_barlists.py uses)
+    class FakeBar:
+        def __init__(self, row):
+            def g(k, d=None):
+                v = row.get(k, "").strip(); return v if v else d
+            self.job_id = g("JobID", "")
+            self.page_number = int(g("PageNumber") or 1)
+            self.structure_key = g("StructureKey")
+            self.structure_ref = g("StructureRef")
+            self.structure_label = g("StructureLabel")
+            self.structure_dimensions = g("StructureDimensions")
+            self.plan_view_ref = g("PlanViewRef")
+            self.governing_detail_ref = g("GoverningDetailRef")
+            self.section_ref = g("SectionRef")
+            self.source_details = g("SourceDetails")
+            self.bar_mark = g("BarMark", "")
+            self.bar_size = g("BarSize")
+            try: self.quantity = int(float(g("Quantity") or 0))
+            except: self.quantity = None
+            self.bar_shape = g("BarShape")
+            self.bend_type = g("BendType")
+            self.bend_chart_type = g("BendChartType")
+            self.dim_a = g("DimA"); self.dim_b = g("DimB")
+            self.dim_c = g("DimC"); self.dim_g = g("DimG")
+            self.hook_left = g("HookLeft"); self.hook_right = g("HookRight")
+            self.spacing = g("Spacing")
+            self.location = g("Location"); self.description = g("Description")
+            self.length = g("Length")
+            self.estimated_cut_length = g("EstimatedCutLength") or g("CutLengthRaw")
+            self.fabricator_cut_length = g("FabricatorCutLength") or g("CutLengthFinal")
+            self.cut_length = g("CutLength"); self.cut_length_raw = g("CutLengthRaw")
+            self.cut_length_final = g("CutLengthFinal"); self.jip_deduction = g("JipDeduction")
+            self.evidence_text = g("EvidenceText")
+            try: self.confidence = float(g("Confidence") or 1.0)
+            except: self.confidence = 1.0
+            self.needs_review = g("NeedsReview", "").lower() in ("true", "1", "yes")
+            self.needs_review_reason = g("NeedsReviewReason")
+            bbox_str = g("BBox")
+            if bbox_str:
+                try:
+                    parts = [float(x) for x in bbox_str.split(",")]
+                    self.bbox_xywh = parts if len(parts) == 4 else None
+                except: self.bbox_xywh = None
+            else:
+                self.bbox_xywh = None
+
+    bars = [FakeBar(r) for r in all_bars]
+    label = job_id or " + ".join(d.name for d in job_dirs[:3])
+    out_path = export_html_barlist(
+        bar_records=bars,
+        out_dir=out_dir,
+        job_id=label,
+        pdf_name=label,
+    )
+    if out_path:
+        print(f"\n  Combined barlist → {out_path}  ({out_path.stat().st_size // 1024} KB)")
+    else:
+        print("  [ERROR] export_html_barlist returned None — check logs")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Vista Steel Milestone 1 – Dual-mode structure extraction")
+    # Load .env as the very first thing so all subcommands see the key.
+    # This is defensive: llm_claude.py also calls load_dotenv() at import time,
+    # but that relies on CWD being the project root. Calling it here is explicit
+    # and guaranteed to run before any subprocess or pipeline import.
+    load_dotenv()
+
+    ap = argparse.ArgumentParser(description="Cnstruct Milestone 1 – Dual-mode structure extraction")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     rp = sub.add_parser("run", help="Run pipeline on a PDF")
@@ -42,7 +243,26 @@ def main():
     rg.add_argument("--case-retries", type=int, default=2, help="Retries per case for transient failures")
     rg.add_argument("--retry-backoff-seconds", type=float, default=3.0, help="Backoff between case retries")
 
+    wb = sub.add_parser("web", help="Run local web UI for upload/run/review")
+    wb.add_argument("--host", default="127.0.0.1")
+    wb.add_argument("--port", type=int, default=8080)
+    wb.add_argument("--out-root", default="out/web_jobs")
+    wb.add_argument("--model", default="claude-sonnet-4-5-20250929")
+    wb.add_argument("--dpi", type=int, default=300)
+
+    pf = sub.add_parser("preflight", help="Check API key, DNS, and model reachability before a run")
+    pf.add_argument("--model", default="claude-sonnet-4-5-20250929", help="Model to test reachability for")
+
+    st = sub.add_parser("stitch", help="Combine multiple job output folders into one barlist HTML")
+    st.add_argument("--jobs", nargs="+", required=True, help="Two or more job output directories to combine")
+    st.add_argument("--out", required=True, help="Output directory for the combined barlist HTML")
+    st.add_argument("--job-id", default="", help="Label for the combined job (e.g. job name or plan set name)")
+
     args = ap.parse_args()
+    if args.cmd == "preflight":
+        print(f"Running preflight checks (model: {args.model}) …\n")
+        _run_preflight(args.model)
+        return  # sys.exit() is called inside _run_preflight
     if args.cmd == "run":
         run(Path(args.pdf), Path(args.out), args.job_id, parse_pages(args.pages),
             dpi=args.dpi, model=args.model, ocr=args.ocr, trial_tag=args.trial_tag)
@@ -58,6 +278,54 @@ def main():
             case_retries=args.case_retries,
             retry_backoff_seconds=args.retry_backoff_seconds,
         )
+        _print_regression_noise_summary(Path(args.out))
+    elif args.cmd == "web":
+        run_server(
+            host=args.host,
+            port=args.port,
+            out_root=Path(args.out_root),
+            model_default=args.model,
+            dpi_default=args.dpi,
+        )
+    elif args.cmd == "stitch":
+        _stitch_jobs([Path(j) for j in args.jobs], Path(args.out), args.job_id)
+
+
+def _print_regression_noise_summary(out_dir: Path) -> None:
+    """
+    Print a compact dropped-noise summary after regression completes.
+
+    Why this helper exists:
+    - Users should not need to open CSV files to see if prefilters are active.
+    - A short console summary makes iteration loops faster during tuning.
+    """
+    summary_path = out_dir / "summary.csv"
+    if not summary_path.exists():
+        return
+
+    try:
+        with open(summary_path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        if not rows:
+            return
+        s = rows[0]
+    except Exception:
+        # Non-fatal: never fail CLI due to summary-print formatting.
+        return
+
+    def _val(key: str, default: str = "0") -> str:
+        v = s.get(key, default)
+        return str(v if v is not None else default)
+
+    print("\nDropped-Noise Summary")
+    print("---------------------")
+    print(f"Total dropped structures:         {_val('dropped_structures_total')}")
+    print(f"Schedule/table drops:             {_val('dropped_noise_schedule_table')}")
+    print(f"Pipe penetration drops:           {_val('dropped_noise_pipe_penetration_detail')}")
+    print(f"Wall corner detail drops:         {_val('dropped_noise_wall_corner_detail')}")
+    print(f"Unknown non-estimating drops:     {_val('dropped_noise_unknown_non_estimating')}")
+    print(f"Other drops:                      {_val('dropped_other')}")
+    print(f"Avg dropped per case:             {_val('avg_dropped_structures_per_case')}")
 
 if __name__ == "__main__":
     main()

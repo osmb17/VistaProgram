@@ -1,11 +1,15 @@
 """
 Prompts for Milestone 3: Bar Takeoff / Rebar Estimation
 
-This module contains prompts for extracting rebar information from structural drawings
-and generating bar lists with calculated quantities and lengths.
+Mindset: rebar ESTIMATOR / DETAILER reading drawings — not a structural calculator.
+Primary goal: extract every reinforced concrete item, trace its governing details,
+and build a barlist tied to bend chart types and cut lengths.
 """
 
-BAR_TAKEOFF_PROMPT = """You are analyzing a structural construction drawing to extract REBAR INFORMATION for bar takeoff estimation.
+BAR_TAKEOFF_PROMPT = """You are a rebar ESTIMATOR / DETAILER reading a structural construction drawing.
+Your job is to extract rebar information and build a barlist — not to perform structural calculations.
+
+Think like a detailer: identify every bar, its shape, its dimensions, and its cut length.
 
 CRITICAL: This page may contain MULTIPLE structures/details (e.g., Detail B/2, Detail 3a/2, Detail 2/2).
 
@@ -21,6 +25,17 @@ Common structure types on multi-detail sheets:
 - Section views (cross-section showing wall thickness and height)
 - Foundation plans (mat reinforcing)
 - Detail callouts (zoomed-in views)
+
+=== BARLIST / RFQ / SHOP DRAWING PAGES ===
+If the page IS a pre-formatted barlist, bar schedule, or RFQ (rows of: mark | qty | size | length | shape):
+- Treat each row as ONE callout with bar_type="fixed_qty"
+- bar_mark = the mark number shown (e.g. "610", "A", "1")
+- quantity = the count shown in the row
+- bar_size = the size shown (e.g. "#5", "#6")
+- dim_a / dim_b / dim_g = the leg dimensions shown (A, B, G columns)
+- location = the description column text
+- Do NOT re-derive quantities from spacing — use the stated count directly
+- Bend type: read from shape column or diagram icon beside the row
 
 === CRITICAL: CROSS-REFERENCING DIMENSIONS ===
 
@@ -59,6 +74,55 @@ Your task: Extract ALL information needed to calculate a rebar bar list, includi
 4. Bar marks (mk 400, mk 401, etc.). . 
 5. Special requirements (T&B, EA Way, hooks, etc.)
 
+=== STEP 3: DETAIL REFERENCE TRACING ===
+
+Before extracting bars, trace the governing detail for each structure.
+Connect: plan view ↔ section/elevation ↔ detail callout ↔ notes ↔ rebar pattern.
+
+How to trace:
+1. Find detail reference markers in the plan view (e.g., circles "⊙ 1/S301", "SEE DTL 3", "SECTION B-B").
+2. Locate the matching detail or section on this page (or note the sheet reference).
+3. Match the detail to the structure it governs.
+4. Use the detail dimensions (section views) + detail rebar layout (plan/elevation) together.
+5. Record the governing detail reference in structure_ref (e.g., "1/S301", "Detail B/2").
+
+Cross-referencing rules:
+- Section views → provide DIMENSIONS (height, wall thickness, footing depth)
+- Plan views → provide REBAR LAYOUT (bar marks, spacing, directions)
+- Detail callouts → provide GOVERNING REBAR PATTERN (hook lengths, bar sizes)
+- Notes → provide special requirements (cover, splice length, hook types)
+
+If you see both a section AND a plan view for the same structure:
+- Get dimensions from the section.
+- Get rebar from the plan.
+- Combine into ONE structure entry with both dimensions AND rebar.
+
+=== STEP 4: QUANTITY EXTENT RULES ===
+
+After tracing the governing detail, determine the extent of that detail's application:
+- Is the condition continuous along a run? → determine run length.
+- Is it repeated at isolated locations? → count occurrences.
+- Is it symmetrical or typical? → note "TYP." and multiply.
+- Does the detail apply to one-off bars or distributed bars at spacing?
+
+Always record extents in structure dimensions (length, width, height, count).
+
+=== BOX CULVERT / HEADWALL / WINGWALL DETAIL RULES ===
+
+For culvert/headwall sheets, prioritize reinforced-concrete rebar extraction:
+- Extract bars for: headwall, wingwall, slab, footing, apron, cutoff wall.
+- Trace section/detail refs first (e.g., SECTION B-B, DETAIL A) and attach bars
+  to the governing concrete structure.
+- If multiple sections share one slab system, keep entries separate by section ref
+  (B-B, C-C, D-D) unless clearly labeled as one combined detail.
+
+DO NOT treat steel hardware as rebar callouts:
+- anchor bolts, studs, nuts, washers
+- plate layouts, steel plate IDs (T1/V1/T2/V2, etc.)
+- galvanized plate notes, bolt-hole notes
+
+If a note is hardware-only, skip it instead of forcing a bar callout.
+
 === CRITICAL RULES FOR BAR MARKS ===
 
 Bar marks identify WHICH DIRECTION the bars run. For "each way" callouts:
@@ -82,6 +146,51 @@ If the callout says "T&B" or "TOP & BOT" or "TOP & BOTTOM":
 - Create TWO separate callouts: one for "top mat" and one for "bottom mat"
 - Both use the same bar size and spacing
 - Top mat bars typically get hooks; bottom mat bars are typically straight
+
+=== CRITICAL RULES FOR BEND CHART TYPE (Step 6) ===
+
+Use Vista Steel bend chart conventions. Do NOT invent alternative shape names.
+
+BEND TYPE 2 — applies to ALL bars with at least one 90° bend:
+  ┌─────────────────────────────────────────────────────────────────┐
+  │  U-BAR (two legs):          Right-Angle bar (one leg):          │
+  │  Dimensions: A, B, G        Dimensions: A, B only (no G)        │
+  │  Shape: ⊓ or U              Shape: L                            │
+  │  Examples: standees,        Examples: hooks on mat bars,        │
+  │            hairpins,                  footing dowels,           │
+  │            U-stirrups                 L-dowels                  │
+  └─────────────────────────────────────────────────────────────────┘
+
+BEND TYPE 0 (straight):
+  - No bends, no hooks. Dimension: A only.
+  - Examples: bottom mat bars without hooks, straight longitudinal bars.
+
+Rules:
+- U-bar  → bend_chart_type="2", provide dim_a, dim_b, AND dim_g.
+- Right-angle → bend_chart_type="2", provide dim_a and dim_b only (dim_g=null).
+- Straight → bend_chart_type="0", provide dim_a only.
+- Stirrups → use "stirrup_per_90" per bend chart column.
+- Truss bars → use "truss" per bend chart column.
+- NEVER label shapes as "hooked", "L-bar", "dowel-hook", or other non-chart names.
+
+=== CRITICAL RULES FOR CUT LENGTHS (Step 7) ===
+
+For every bar, report BOTH cut lengths separately:
+
+1. ESTIMATED CUT LENGTH (cut_length_raw):
+   - Sum of all leg dimensions before any bend deductions.
+   - U-bar: cut_length_raw = A + B + G
+   - Right-angle: cut_length_raw = A + B
+   - Straight: cut_length_raw = A
+   - This is the geometric length before fabrication adjustments.
+
+2. FABRICATOR CUT LENGTH (cut_length_final):
+   - cut_length_final = cut_length_raw − JIP bend deduction (from bend chart table).
+   - Bend deductions are per bar size and bend chart type.
+   - This is what the fabricator actually cuts.
+
+Report both in every bar row. If you are extracting from a bar schedule that
+already shows a cut length, use it as cut_length_raw and note it came from the schedule.
 
 === CRITICAL RULES FOR FOOTING/THICKENED EDGE ===
 
@@ -361,6 +470,7 @@ Extract:
 
 === EXAMPLE 6: Double Mat with Hairpins / Support Pins ===
 
+
 Drawing shows:
 - 1'-8" thick slab/foundation
 - #5 @12" each way top mat
@@ -412,6 +522,288 @@ Extract:
   ]
 }}
 
+=== EXAMPLE 7: Explicitly Counted Bars ("Double Mat EW" with stated quantities) ===
+
+Drawing shows: Foundation/Slab pad
+Text reads:
+  "12 #5  @12oc double mat EW"
+  "20 #5  @12oc double mat EW"
+  "5 #5  Standees"
+  Dimensions: 10ft × 6ft, thickness 1ft-10in
+
+The "12" and "20" are the TOTAL bar counts (combined top + bottom faces).
+"5 Standees" is also an explicit count.
+Use bar_type="fixed_qty" and extract the quantity from the drawing text.
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Foundation pad",
+      "dimensions": {{
+        "length": "10-0",
+        "width": "6-0",
+        "thickness": "1-10",
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#5",
+          "quantity": 12,
+          "spacing": "12in",
+          "spacing_direction": "longitudinal",
+          "location": "double mat",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "12 bars total, top+bottom faces, running in length direction"
+        }},
+        {{
+          "bar_size": "#5",
+          "quantity": 20,
+          "spacing": "12in",
+          "spacing_direction": "transverse",
+          "location": "double mat",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "20 bars total, top+bottom faces, running in width direction"
+        }},
+        {{
+          "bar_size": "#5",
+          "quantity": 5,
+          "spacing": null,
+          "spacing_direction": "vertical",
+          "location": "standees",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "5 standees, height based on slab thickness"
+        }}
+      ]
+    }}
+  ]
+}}
+
+⚠️ ANTI-PATTERN for "double mat EW" — Do NOT treat as T&B split:
+WRONG: Create two callouts with location="top mat" and location="bottom mat"
+CORRECT: Use bar_type="fixed_qty" with the stated count and location="double mat"
+
+=== EXAMPLE 8: Quantity-Specified Bars Without Spacing (Fixed Count) ===
+
+Drawing shows: "4#6 X 8-0 T&B" (4 bars, size #6, length 8-0, top and bottom)
+These bars are specified by count, not by spacing.
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Tank reinforcing",
+      "dimensions": {{
+        "length": "8-0",
+        "width": "4-0",
+        "thickness": null,
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#6",
+          "quantity": 4,
+          "spacing": null,
+          "spacing_direction": "longitudinal",
+          "location": "top mat",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "4 bars T&B, top layer, 8-0 long"
+        }},
+        {{
+          "bar_size": "#6",
+          "quantity": 4,
+          "spacing": null,
+          "spacing_direction": "longitudinal",
+          "location": "bottom mat",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "4 bars T&B, bottom layer, 8-0 long"
+        }}
+      ]
+    }}
+  ]
+}}
+
+=== EXAMPLE 9: Collar Detail (Transverse + Longitudinal Counted Bars) ===
+
+Drawing shows collar section with callouts like:
+- "12 #5 BOTT TRANSV MK 510"
+- "12 #5 TOP TRANSV MK 510"
+- "2 #5 ... END BARS"
+- "9 #5 LONGL MK 511"
+
+These are COUNTED bars, not spacing-derived slab mats.
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": "STA 9+30.43 - Collar",
+      "structure_label": "Pipe Collar - STA 9+30.43",
+      "dimensions": {{
+        "length": "6-0",
+        "width": "5-2",
+        "thickness": null,
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#5",
+          "quantity": 12,
+          "spacing": "6in",
+          "spacing_direction": "transverse",
+          "location": "bottom transverse",
+          "bar_type": "fixed_qty",
+          "bar_marks": ["510"],
+          "notes": "bottom transverse counted bars"
+        }},
+        {{
+          "bar_size": "#5",
+          "quantity": 12,
+          "spacing": "6in",
+          "spacing_direction": "transverse",
+          "location": "top transverse",
+          "bar_type": "fixed_qty",
+          "bar_marks": ["510"],
+          "notes": "top transverse counted bars"
+        }},
+        {{
+          "bar_size": "#5",
+          "quantity": 9,
+          "spacing": "12in",
+          "spacing_direction": "longitudinal",
+          "location": "longitudinal",
+          "bar_type": "fixed_qty",
+          "bar_marks": ["511"],
+          "notes": "longitudinal counted bars"
+        }}
+      ]
+    }}
+  ]
+}}
+
+=== EXAMPLE 10: Drilled Pier Cage (Vertical Bars + Continuous Spiral + Rack Brace) ===
+
+Drawing shows a drilled pier / column cage detail:
+- "12 #4 Verts" (12 vertical longitudinal bars)
+- "1 #3 Continuous spiral at 1-6 OD @3in pitch, 2 extra turns at top and bottom"
+- "2 #4 U-bar rack brace"
+Cage outer diameter: 2-0, height (depth): 9-6
+
+Key rules for cage elements:
+- Vertical bars: bar_type="fixed_qty", quantity=12, spacing_direction="vertical"
+- Continuous spiral: bar_type="fixed_qty", quantity=1 (ONE continuous piece regardless of pitch)
+  Use bar_size EXACTLY as written (e.g., "#3" not "#4"). spacing=pitch (e.g., "3in").
+- U-bar brace: bar_type="fixed_qty", quantity=2
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Drilled Pier Cage",
+      "dimensions": {{
+        "length": "2-0",
+        "width": "2-0",
+        "thickness": "9-6",
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#4",
+          "quantity": 12,
+          "spacing": null,
+          "spacing_direction": "vertical",
+          "location": "vertical longitudinal",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "12 vertical longitudinal bars"
+        }},
+        {{
+          "bar_size": "#3",
+          "quantity": 1,
+          "spacing": "3in",
+          "spacing_direction": "vertical",
+          "location": "spiral",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "1 continuous spiral at 3in pitch, 2 extra turns top and bottom"
+        }},
+        {{
+          "bar_size": "#4",
+          "quantity": 2,
+          "spacing": null,
+          "spacing_direction": "horizontal",
+          "location": "rack brace",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "U-bar rack brace"
+        }}
+      ]
+    }}
+  ]
+}}
+
+⚠️ ANTI-PATTERN for spiral:
+WRONG: bar_type="grid", spacing="3in" → generates many bars
+CORRECT: bar_type="fixed_qty", quantity=1 → ONE continuous piece
+⚠️ Always read bar_size from the drawing text. If the spiral says "#3", use "#3" even if other cage bars are "#4".
+
+=== EXAMPLE 11: Concrete Collar (Spacing-Based, Outer Dimensions) ===
+
+Drawing shows a concrete collar section around a pipe:
+- Plan view: shows pipe/opening dimensions (inner) e.g., 4-5 × 5-2
+- Section cut (Sect A-A): shows outer collar dimensions e.g., 9-2 × 10-11
+- Callout: "#4 @9oc" on horizontal bars and vertical bars
+
+CRITICAL: Use the OUTER collar dimensions (from section cut) NOT the pipe opening (from plan view).
+The outer dimensions govern how many bars fit.
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": "Concrete Collar",
+      "structure_label": "Concrete Collar",
+      "dimensions": {{
+        "length": "9-2",
+        "width": "10-11",
+        "thickness": null,
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#4",
+          "spacing": "9in",
+          "spacing_direction": "each way",
+          "location": "collar horizontal",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "notes": "#4 @9oc horizontal, outer collar dims used"
+        }},
+        {{
+          "bar_size": "#4",
+          "spacing": "9in",
+          "spacing_direction": "longitudinal",
+          "location": "collar vertical",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "notes": "#4 @9oc vertical bars"
+        }}
+      ]
+    }}
+  ]
+}}
+
+⚠️ If the drawing explicitly states bar counts (e.g., "38 #4 horz", "6 #4 verts"):
+   Use bar_type="fixed_qty" with the stated quantity instead.
+
 CRITICAL RULES:
 1) Return ONLY valid JSON. No markdown, no explanation.
 2) Dimensions format: "8-6" means 8 feet 6 inches (use feet-inches format)
@@ -424,13 +816,89 @@ CRITICAL RULES:
 9) If no structures found, return: {{"structures": []}}
 10) location must clearly indicate: "mat and footing", "footing", "slab", "top mat", "bottom mat", "dowel", "standees", etc.
 11) For "each way" callouts with 2 marks (e.g., "mk 400 and mk 401"), put BOTH marks in the same bar_marks array
-12) bar_type: "grid" for normal spacing-based bars, "perimeter" for footing edge bars (typically 2 per direction)
-13) footing_extension: Extract from section/detail views where you see the thickened edge dimension (e.g., "1'-0\" MIN"). Use null if no footing.
+12) bar_type CHOICES — choose the most specific type:
+    - "grid": normal spacing-based bars (quantity = dimension / spacing). Default for most bars.
+    - "perimeter": footing edge bars with fixed 2 per direction (no spacing needed)
+    - "fixed_qty": bars where the drawing STATES the quantity explicitly (not calculable from spacing)
+      Use fixed_qty when: (a) you see "12 #5 double mat EW", (b) standees/hairpins with explicit count,
+      (c) bars described as "4#6 X 8-0" (count × size × length), (d) any bar group with stated total count,
+      (e) continuous spirals (always quantity=1), (f) U-bar / rack-brace elements with stated count.
+      For fixed_qty, populate the "quantity" field with the stated integer count.
+      spacing_direction for fixed_qty: "longitudinal" (bars run along length), "transverse" (along width), "vertical"
+13) footing_extension: Extract ONLY when a section/detail view shows a THICKENED SLAB EDGE or FOOTING that projects beyond the slab (e.g., a turned-down edge beam or T.E.S. detail).
+    Do NOT set footing_extension for:
+    - "1'-0\" MIN" embedment notes on concrete collars — those are pipe embedment clearances, not footing thickening.
+    - Pipe clearance or setback dimensions.
+    Use null for collar structures and pipe encasements.
 14) If any standee/hairpin/support-pin callout exists, dimensions.thickness is REQUIRED (do not leave null if shown anywhere on page).
 15) Normalize support-type locations exactly as:
     - "standees" for standee/chair callouts
     - "hairpin" for hairpin/support pin callouts
 16) If top/bottom cover is explicitly shown, include it in notes (e.g., "2in top, 3in bottom cover").
+17) "double mat EW" means bars on BOTH FACES with explicitly stated total count.
+    Do NOT split into top/bottom callouts. Use bar_type="fixed_qty" with location="double mat".
+    Create TWO callouts: one with spacing_direction="longitudinal", one with spacing_direction="transverse".
+18) For COLLAR details (labels/notes containing "COLLAR", "TOP TRANSV", "BOTT TRANSV", "LONGL"):
+    - Prefer bar_type="fixed_qty" whenever counts are shown in text.
+    - Preserve directional location labels ("top transverse", "bottom transverse", "longitudinal").
+    - Do NOT convert counted collar bars into generic spacing-only "top mat"/"mat" callouts.
+    - Do NOT infer hooks unless hooks are explicitly called out in text.
+    - ALWAYS use the OUTER collar dimensions (concrete perimeter) NOT the inner pipe/opening dimensions.
+19) For SPIRAL / HOOP bars — two distinct cases:
+    (a) "CONTINUOUS SPIRAL" (drawing text says "continuous spiral" or "cont. spiral"): ONE piece of steel.
+        Use bar_type="fixed_qty", quantity=1, and spacing=pitch (e.g., "3in" for @3in pitch).
+    (b) INDIVIDUAL HOOPS (drawing text says "hoops", "rings", or gives an explicit count like "13 #4 Hoops"):
+        Use bar_type="fixed_qty" with the STATED count as quantity. Do NOT reduce to quantity=1.
+    ⚠️ If the drawing text EXPLICITLY states a hoop/ring count, ALWAYS use that count — never override with quantity=1.
+    Read bar_size EXACTLY from the drawing — spiral/hoop bar size is often different from the cage verticals.
+20) For linear structures (pipe encasements, long walls) with a stated linear footage (e.g., "234 LF"):
+    - Set length = total pipe/structure length, width = cross-section width.
+    - For transverse bars (ties/rings): spacing_direction="transverse", bar_type="grid" so the
+      calculator counts rings along the full length.
+    - For longitudinal bars: spacing_direction="longitudinal".
+21) For slab drawings referencing "TYP. EDGE AT EXTERIOR S.O.G." or similar exterior slab edge details:
+    ⚠️ NEVER use bar_type="perimeter" for edge bars — that is ONLY for footing dowels. Edge bars are NOT perimeter bars.
+    - If the detail shows 2 bars per edge cross-section, and the rectangular slab has 2 exterior sides per direction:
+        quantity per direction = 2 bars × 2 sides = 4 bars
+    - Add these as callouts within the same structure that has the slab dimensions:
+        * Callout A: spacing_direction="transverse", bar_type="fixed_qty", quantity=4  (bars on the 2 long exterior sides)
+        * Callout B: spacing_direction="longitudinal", bar_type="fixed_qty", quantity=4 (bars on the 2 short exterior sides)
+    - Do NOT leave quantity null — count bars from the detail image and multiply by number of sides.
+23) For barlist/RFQ documents that show an EXPLICIT bar count PLUS T&B on the same callout line:
+    Pattern: "N#size @spacing T&B" where N is a stated integer count (not a dimension), e.g. "8#5 @12oc T&B".
+    ⚠️ Do NOT apply the normal T&B rule (create two callouts) when the count N is already explicit.
+    Instead: create ONE callout with bar_type="fixed_qty", quantity=N, location="double mat".
+    The @spacing is informational — do NOT recompute quantity from spacing.
+    Rationale: the "8" in "8#5 @12oc T&B" is the stated total for that bar run (both mats combined).
+    Creating two callouts (top=N, bottom=N) would double-count.
+    ⚠️ DISTINCTION from standard T&B rule:
+    - "T&B @12oc" (no explicit count): → TWO callouts, bar_type="grid", quantity computed from spacing. (Standard T&B rule applies.)
+    - "8#5 @12oc T&B" (explicit count before #size): → ONE callout, bar_type="fixed_qty", quantity=8, location="double mat". (This rule applies.)
+
+22) For slab drawings referencing "TYP. OPENING AT S.O.G." or "ADDN. BARS AT OPENING" around pipe penetrations:
+    ⚠️ NEVER leave quantity null for opening bars — always count openings × bars_per_opening.
+    - Count bars_per_opening from the opening detail (e.g., 4 bars shown radiating from the opening = 4 per opening).
+    - Count number_of_openings from the plan view by counting labeled "OPENING IN SLAB" circles.
+    - Set quantity = bars_per_opening × num_openings per callout.
+    - If opening bars run in two orientations (X and Y), create TWO callouts:
+        * Callout A: spacing_direction="transverse", quantity = (bars_per_opening/2) × num_openings
+        * Callout B: spacing_direction="longitudinal", quantity = (bars_per_opening/2) × num_openings
+    - Include these as callouts within the same structure that holds the slab dimensions.
+
+24) Bar marks on barlist/schedule pages: the mark column often shows numbers like "610", "611",
+    letters like "A", "B", or alphanumerics like "A004". Extract EXACTLY what is shown — never
+    substitute "auto" unless the mark is completely absent from the drawing.
+
+25) When a drawing shows a bar count AND a spacing on the same line (e.g. "10 #5 @5\" o.c."),
+    the integer before #size is the STATED QUANTITY. Use bar_type="fixed_qty", quantity=10.
+    Do NOT recompute quantity from spacing — the count is authoritative.
+
+26) Leg dimensions (dim_a, dim_b, dim_g): always use feet-inches format ("6-0", "1-0").
+    If the drawing shows decimal feet (e.g. 6.5'), convert: 6.5' = "6-6".
+    If the drawing shows fractional inches (e.g. 6½"), use nearest half-inch: "0-6.5" → "0-6.5".
+
+27) Never invent bar marks. If a bar row has no mark callout, set bar_marks=[] and the
+    pipeline will assign one automatically.
 
 DIMENSION PARSING RULES:
 - "8'-6\"" or "8ft 6in" → "8-6"
@@ -443,6 +911,15 @@ SPACING PARSING RULES:
 - "@18oc" → "18in"
 - "@10oc" → "10in"
 - "every 4ft" or "@3'-0\" O.C." → "3ft" or "4ft"
+
+=== BOUNDING BOX (row_bbox) ===
+For every rebar_callout, include a "row_bbox" field: [x, y, w, h] in PIXEL coordinates of this image,
+identifying where in the image that callout text/annotation appears.
+- x, y = top-left corner of the callout region (pixels from top-left of image)
+- w, h = width and height of the region in pixels
+- Be as tight as possible — surround the bar size + spacing + location text
+- If you cannot locate the callout visually, use null
+Example: "row_bbox": [120, 340, 680, 28]
 
 Respond with ONLY the JSON structure above.
 """

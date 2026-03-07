@@ -15,6 +15,9 @@ from .merge import merge_region_and_page
 from .export import export_all
 from .detail_refs import extract_detail_links  # Milestone 2
 from .bar_takeoff import extract_bar_takeoff  # Milestone 3
+from .keywords import route_page_for_rebar  # Step 2 page routing
+from .cross_page_resolver import resolve_cross_page_links   # Step 3: cross-sheet tracing
+from .region_splitter import split_page_into_regions, crop_region_to_file, translate_bar_bboxes  # Step 4: multi-drawing page split
 
 # Configure logger for pipeline debugging
 logger = logging.getLogger(__name__)
@@ -122,6 +125,43 @@ def _filter_structures_for_export(records, debug_dir: Path):
         kept.append(r)
     return kept, dropped
 
+
+def _append_page_routing_debug(debug_dir: Path, page_number: int, route: dict) -> None:
+    """
+    Persist per-page routing decisions for full-plan debugging.
+
+    This file is intentionally simple CSV so estimators can review why each page
+    was processed or skipped without opening Python logs.
+    """
+    p = debug_dir / "page_routing.csv"
+    header = [
+        "PageNumber",
+        "Action",
+        "Reason",
+        "WordCount",
+        "RebarHitsCount",
+        "IgnoreHitsCount",
+        "RebarHitsSample",
+        "IgnoreHitsSample",
+    ]
+    row = [
+        page_number,
+        route.get("action", ""),
+        route.get("reason", ""),
+        route.get("word_count", 0),
+        route.get("rebar_hits_count", 0),
+        route.get("ignore_hits_count", 0),
+        "|".join(route.get("rebar_hits_sample", []) or []),
+        "|".join(route.get("ignore_hits_sample", []) or []),
+    ]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not p.exists()
+    with open(p, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if write_header:
+            w.writerow(header)
+        w.writerow(row)
+
 def run(pdf: Path, out_dir: Path, job_id: str,
         pages: Optional[List[int]] = None,
         dpi: int = 300,
@@ -130,6 +170,15 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         trial_tag: Optional[str] = None) -> None:
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Reset per-run routing debug so reusing the same out_dir does not append
+    # stale rows from previous attempts.
+    page_routing_csv = out_dir / "debug" / "page_routing.csv"
+    if page_routing_csv.exists():
+        try:
+            page_routing_csv.unlink()
+        except Exception as e:
+            logger.warning("Could not reset page routing debug file %s: %s", page_routing_csv, e)
+
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
 
@@ -138,8 +187,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # debugging much faster (no hunting across temp folders).
     extractor = ClaudeExtractor(model=model, debug_dir=out_dir / "debug")
     all_records = []
-    all_links = []  # Milestone 2: detail/callout links
-    all_bars = []   # Milestone 3: bar takeoff
+    all_links = []   # Milestone 2: detail/callout links
+    all_bars = []    # Milestone 3: bar takeoff
+    all_page_words: dict = {}  # Step 3: {page_number: words} for cross-page resolver
 
     # Trial stats
     fallback_count = 0
@@ -185,6 +235,40 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     logger.warning(f"Page {p.page_number}: auto-OCR fallback failed: {e}")
 
         logger.info(f"Page {p.page_number}: is_scanned={p.is_scanned}, ocr_flag={ocr}, words_count={len(p.words)}")
+
+        # Store words for cross-page resolver (Step 3) — collect even for
+        # skipped pages so the anchor index is as complete as possible.
+        all_page_words[p.page_number] = p.words
+
+        # ── Step 2: Page routing for full-plan files ────────────────────────
+        # Route each page as process/skip with explicit reasons.
+        # This behaves like a detailer's first pass: lock onto likely rebar
+        # sheets and avoid spending LLM budget on obvious non-rebar pages.
+        route = route_page_for_rebar(
+            p.words,
+            sparse_word_threshold=AUTO_OCR_MIN_WORDS,
+            min_ignore_hits=2,
+        )
+        _append_page_routing_debug(out_dir / "debug", p.page_number, route)
+        if route.get("action") != "process":
+            logger.info(
+                "Page %s: SKIPPED by Step 2 routing (%s; reason=%s; words=%s; rebar_hits=%s; ignore_hits=%s)",
+                p.page_number,
+                route.get("action"),
+                route.get("reason"),
+                route.get("word_count"),
+                route.get("rebar_hits_count"),
+                route.get("ignore_hits_count"),
+            )
+            continue
+        logger.info(
+            "Page %s: Step 2 routing => process (%s; words=%s; rebar_hits=%s; ignore_hits=%s)",
+            p.page_number,
+            route.get("reason"),
+            route.get("word_count"),
+            route.get("rebar_hits_count"),
+            route.get("ignore_hits_count"),
+        )
 
         # Propose candidate regions (bboxes) likely to contain rebar/structure info
         # using keyword hits on word boxes like rebar terms, structure terms, bar sizes, etc.
@@ -277,17 +361,66 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         # Only run if we have structures to associate bars with
         if merged:
             logger.info(f"Page {p.page_number}: Extracting bar takeoff for {len(merged)} structures...")
-            page_bars = extract_bar_takeoff(
-                structures=merged,
-                page_number=p.page_number,
-                words=p.words,
-                page_width=p.width,
-                page_height=p.height,
-                page_img_path=p.image_path,
-                job_id=job_id,
-                extractor=extractor,
-                use_llm_fallback=False  # Set to True to enable LLM fallback
+
+            # ── Step 4: Multi-drawing page split ────────────────────────────
+            # Try to detect distinct drawing sub-regions on this page so that
+            # each detail/section/plan is extracted independently.  This avoids
+            # bars from one drawing being attributed to a neighbouring detail.
+            # Stage 1: OpenCV projection profile (fast, zero API cost).
+            # Stage 2: Claude visual map pass (fallback when Stage 1 can't split).
+            drawing_regions = split_page_into_regions(
+                p.image_path, extractor, p.page_number, out_dir
             )
+            logger.info(
+                "Page %d: region splitter found %d drawing region(s)",
+                p.page_number, len(drawing_regions)
+            )
+
+            if len(drawing_regions) <= 1:
+                # Single drawing (or whole page) — run bar takeoff on full page image as before.
+                page_bars = extract_bar_takeoff(
+                    structures=merged,
+                    page_number=p.page_number,
+                    words=p.words,
+                    page_width=p.width,
+                    page_height=p.height,
+                    page_img_path=p.image_path,
+                    job_id=job_id,
+                    extractor=extractor,
+                    use_llm_fallback=False,
+                )
+            else:
+                # Multiple distinct drawings — crop and extract each independently,
+                # then translate crop-relative bboxes back to full-page coords.
+                logger.info(
+                    "Page %d: running per-region bar takeoff across %d regions",
+                    p.page_number, len(drawing_regions)
+                )
+                page_bars = []
+                for r_idx, drawing_region in enumerate(drawing_regions):
+                    crop_path = crop_region_to_file(
+                        p.image_path, drawing_region, out_dir, p.page_number, r_idx
+                    )
+                    region_bars = extract_bar_takeoff(
+                        structures=merged,
+                        page_number=p.page_number,
+                        words=p.words,
+                        # Use the crop dimensions so bar coords make sense
+                        page_width=drawing_region.bbox[2],
+                        page_height=drawing_region.bbox[3],
+                        page_img_path=crop_path,
+                        job_id=job_id,
+                        extractor=extractor,
+                        use_llm_fallback=False,
+                    )
+                    # Shift bar bboxes from crop coords → full-page coords
+                    translate_bar_bboxes(region_bars, drawing_region)
+                    page_bars.extend(region_bars)
+                    logger.info(
+                        "Page %d region %d (%s): %d bars extracted",
+                        p.page_number, r_idx, drawing_region.label or "unlabelled", len(region_bars)
+                    )
+
             all_bars.extend(page_bars)
             logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")
 
@@ -298,8 +431,28 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     except FileNotFoundError:
         json_error_count = 0
 
+    # ── Step 3: Cross-page detail reference resolution ─────────────────────
+    # Match plan-view detail callouts (e.g., "1/S301") found by Milestone 2
+    # to the actual detail pages across the full plan set.
+    # Outputs: cross_page_links.csv + unresolved_refs.csv
+    cross_links = []
+    if all_links and all_page_words:
+        logger.info("Running cross-page detail resolver on %d links across %d pages...",
+                    len(all_links), len(all_page_words))
+        try:
+            cross_links = resolve_cross_page_links(
+                all_links=all_links,
+                page_words=all_page_words,
+                job_id=job_id,
+                out_dir=out_dir,
+            )
+        except Exception as e:
+            logger.warning("Cross-page resolver failed (non-fatal): %s", e)
+    else:
+        logger.info("Skipping cross-page resolver: no links or no page words available.")
+
     # Export final results once at the end (not per-page).
-    logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars ===")
+    logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
     logger.info(f"Results exported to {out_dir}")
 
@@ -316,6 +469,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     print(f"Links need review:      {links_review_count} ({100*links_review_count/max(1,len(all_links)):.1f}%)")
     print(f"Total bars:             {len(all_bars)}")
     print(f"Bars need review:       {bars_review_count} ({100*bars_review_count/max(1,len(all_bars)):.1f}%)")
+    cross_resolved = sum(1 for cl in cross_links if cl.resolved)
+    print(f"Cross-page links:       {len(cross_links)} found, {cross_resolved} resolved")
     print(f"Fallback triggered:     {fallback_count} page(s)")
     print(f"JSON parse errors:      {json_error_count}")
     if trial_tag:

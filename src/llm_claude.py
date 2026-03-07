@@ -33,10 +33,81 @@ def _shrink_if_needed(img: Image.Image, max_dim: int = 7900) -> Image.Image:
 
 
 def _b64_png(img: Image.Image) -> str:
+    """
+    Backwards-compatible helper retained for older callers.
+    """
     img = _shrink_if_needed(img)
     buf = BytesIO()
     img.save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def _encode_image_for_api(
+    img: Image.Image,
+    max_bytes: int = 5 * 1024 * 1024 - 8192,
+) -> tuple[str, str, int]:
+    """
+    Encode an image for Anthropic messages API with hard size guardrails.
+
+    Returns:
+    - media_type: "image/png" or "image/jpeg"
+    - b64_data: base64-encoded bytes
+    - raw_size_bytes: encoded raw image byte size before base64
+
+    Why this exists:
+    - Some rendered plan pages exceed Anthropic's 5MB image limit.
+    - A hard limit prevents deterministic run failures like:
+      "image exceeds 5 MB maximum".
+    """
+    # Start with downscaled PNG for best OCR fidelity.
+    work = _shrink_if_needed(img)
+
+    def _try_png(im: Image.Image) -> Optional[tuple[str, str, int]]:
+        b = BytesIO()
+        im.save(b, format="PNG")
+        raw = b.getvalue()
+        if len(raw) <= max_bytes:
+            return ("image/png", base64.b64encode(raw).decode("utf-8"), len(raw))
+        return None
+
+    png = _try_png(work)
+    # Keep a safety buffer below Anthropic's 5MB limit to avoid edge-case rejects.
+    # If PNG is close to the limit, use JPEG instead.
+    if png is not None and png[2] <= 4_000_000:
+        return png
+
+    # If PNG is too large, switch to JPEG with progressive quality + downscale.
+    # Keep deterministic sequence for repeatability.
+    if work.mode not in ("RGB", "L"):
+        work = work.convert("RGB")
+
+    jpeg_qualities = [85, 75, 65, 55, 45]
+    scale = 1.0
+    for _ in range(5):
+        if scale < 0.999:
+            new_w = max(256, int(work.size[0] * scale))
+            new_h = max(256, int(work.size[1] * scale))
+            resized = work.resize((new_w, new_h), Image.LANCZOS)
+        else:
+            resized = work
+
+        for q in jpeg_qualities:
+            b = BytesIO()
+            resized.save(b, format="JPEG", quality=q, optimize=True)
+            raw = b.getvalue()
+            if len(raw) <= max_bytes:
+                return ("image/jpeg", base64.b64encode(raw).decode("utf-8"), len(raw))
+        scale *= 0.85
+
+    # Final fallback: highly compressed JPEG to guarantee request fits.
+    final = work.resize(
+        (max(256, int(work.size[0] * 0.5)), max(256, int(work.size[1] * 0.5))),
+        Image.LANCZOS,
+    )
+    b = BytesIO()
+    final.save(b, format="JPEG", quality=35, optimize=True)
+    raw = b.getvalue()
+    return ("image/jpeg", base64.b64encode(raw).decode("utf-8"), len(raw))
 
 
 def _clean_json_text(t: str) -> str:
@@ -50,6 +121,60 @@ def _clean_json_text(t: str) -> str:
     return t.strip()
 
 
+def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
+    """
+    Recover first JSON object from mixed model output.
+
+    Typical failure this fixes:
+    - model returns valid JSON and then appends explanation prose
+    - strict json.loads() fails with "Extra data"
+    """
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _end = decoder.raw_decode(text[i:])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return None
+
+
+def _is_likely_dns_or_network_resolution_error(err: Exception) -> bool:
+    """
+    Detect infrastructure-level connectivity failures that retries cannot fix.
+
+    Why this exists:
+    - We observed repeated Anthropic APIConnectionError failures such as:
+      "nodename nor servname provided, or not known"
+    - Retrying these errors multiple times only wastes runtime and credits.
+    - A fast deterministic check lets callers fail quickly with a clear signal.
+    """
+    # Walk error chain because Anthropic often wraps low-level httpx/httpcore
+    # errors as a generic "Connection error." top-level message.
+    chain_text_parts = []
+    cur: Optional[BaseException] = err
+    visited = 0
+    while cur is not None and visited < 8:
+        chain_text_parts.append(str(cur))
+        chain_text_parts.append(repr(cur))
+        cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+        visited += 1
+    text = " | ".join(chain_text_parts).lower()
+    hard_fail_tokens = [
+        "nodename nor servname",
+        "name or service not known",
+        "temporary failure in name resolution",
+        "failed to resolve",
+        "dns",
+    ]
+    return any(tok in text for tok in hard_fail_tokens)
+
+
 class ClaudeExtractor:
     def __init__(
         self,
@@ -60,10 +185,79 @@ class ClaudeExtractor:
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
             raise RuntimeError("ANTHROPIC_API_KEY is not set (env or .env).")
-        self.client = anthropic.Anthropic(api_key=self.api_key)
+        # Keep SDK retries explicit and low so we can apply our own deterministic
+        # backoff policy below. This avoids compounding hidden retries with our
+        # wrapper retries, which can otherwise produce long wait spikes.
+        client_retries = int(os.getenv("VISTA_ANTHROPIC_CLIENT_RETRIES", "0"))
+        self.client = anthropic.Anthropic(api_key=self.api_key, max_retries=max(0, client_retries))
         self.model = model
         self.debug_dir = Path(debug_dir) if debug_dir else None
         self._call_counter = 0
+        # Global per-extractor pacing:
+        # - min_request_interval_s smooths normal traffic to reduce burst 429s.
+        # - cooldown_until_s applies adaptive cool-off after actual 429 responses.
+        # Both are deterministic and safe for batch regressions.
+        self._min_request_interval_s = max(0.0, float(os.getenv("VISTA_MIN_REQUEST_INTERVAL_SECONDS", "0.65")))
+        self._next_allowed_request_ts = 0.0
+        self._cooldown_until_ts = 0.0
+        self._rate_limit_hits = 0
+        self._last_rate_limit_ts = 0.0
+
+    def _extract_retry_after_seconds(self, err: Exception) -> Optional[float]:
+        """
+        Try to read Retry-After from API error response headers.
+
+        Returns None when unavailable/invalid.
+        """
+        resp = getattr(err, "response", None)
+        headers = getattr(resp, "headers", None)
+        if not headers:
+            return None
+        raw = headers.get("retry-after") if hasattr(headers, "get") else None
+        if raw is None:
+            return None
+        try:
+            val = float(raw)
+            if val >= 0:
+                return val
+        except Exception:
+            return None
+        return None
+
+    def _apply_request_pacing(self, context: str) -> None:
+        """
+        Apply deterministic pacing before each API call.
+
+        Why this helps:
+        - Batch runs can emit back-to-back calls with no spacing.
+        - Small spacing usually reduces 429 bursts significantly while keeping
+          throughput acceptable.
+        """
+        now = time.time()
+        wait_s = max(0.0, self._next_allowed_request_ts - now, self._cooldown_until_ts - now)
+        if wait_s > 0:
+            logger.info("%s: pacing sleep %.2fs before Claude call.", context, wait_s)
+            time.sleep(wait_s)
+        # Reserve the next slot immediately to avoid micro-bursts.
+        self._next_allowed_request_ts = max(time.time(), self._next_allowed_request_ts) + self._min_request_interval_s
+
+    def _record_rate_limit_and_get_backoff(self, err: Exception, attempt: int) -> float:
+        """
+        Compute adaptive backoff after 429/rate-limit errors.
+        """
+        now = time.time()
+        if (now - self._last_rate_limit_ts) <= 120:
+            self._rate_limit_hits += 1
+        else:
+            self._rate_limit_hits = 1
+        self._last_rate_limit_ts = now
+
+        retry_after = self._extract_retry_after_seconds(err)
+        # Progressive cool-off so repeated 429s quickly de-burst subsequent calls.
+        adaptive = min(45.0, 2.0 + (self._rate_limit_hits * 2.0) + (attempt - 1) * 2.0)
+        sleep_s = max(retry_after or 0.0, adaptive)
+        self._cooldown_until_ts = max(self._cooldown_until_ts, now + sleep_s)
+        return sleep_s
 
     def _safe_name(self, s: str) -> str:
         # Keep file names portable and deterministic for easy grep/diff.
@@ -113,7 +307,7 @@ class ClaudeExtractor:
                 f.write(line)
 
     def _call(self, prompt: str, image: Image.Image, max_tokens: int, context: str = "") -> Dict[str, Any]:
-        img = _b64_png(image)
+        media_type, img, img_bytes = _encode_image_for_api(image)
         slug = self._call_slug(context)
         # Save request metadata (not base64 image bytes to keep files small).
         self._write_debug_file(
@@ -125,6 +319,8 @@ class ClaudeExtractor:
                     "max_tokens": max_tokens,
                     "temperature": 0.0,
                     "image_size": {"w": image.size[0], "h": image.size[1]},
+                    "image_media_type": media_type,
+                    "image_bytes": img_bytes,
                     "prompt_chars": len(prompt),
                     "prompt_preview": prompt[:2000],
                 },
@@ -143,6 +339,7 @@ class ClaudeExtractor:
 
         for attempt in range(1, max_attempts + 1):
             try:
+                self._apply_request_pacing(context)
                 resp = self.client.messages.create(
                     model=self.model,
                     max_tokens=max_tokens,
@@ -155,7 +352,7 @@ class ClaudeExtractor:
                                     "type": "image",
                                     "source": {
                                         "type": "base64",
-                                        "media_type": "image/png",
+                                        "media_type": media_type,
                                         "data": img,
                                     },
                                 },
@@ -176,6 +373,28 @@ class ClaudeExtractor:
                         "error_message": str(e)[:400],
                     }
                 )
+                # Fast-fail on DNS/name-resolution errors:
+                # repeated retries are non-productive until environment/network is fixed.
+                if isinstance(e, anthropic.APIConnectionError) and _is_likely_dns_or_network_resolution_error(e):
+                    self._write_debug_file(
+                        f"calls/{slug}/error.json",
+                        json.dumps(
+                            {
+                                "context": context,
+                                "attempt": attempt,
+                                "error_type": type(e).__name__,
+                                "error_message": str(e),
+                                "fail_fast_reason": "dns_or_name_resolution_error",
+                            },
+                            indent=2,
+                        ),
+                    )
+                    logger.error(
+                        "%s: fail-fast on APIConnectionError (likely DNS/name resolution): %s",
+                        context,
+                        str(e)[:220],
+                    )
+                    raise
                 # Final attempt: re-raise so caller can surface a real failure.
                 if attempt == max_attempts:
                     self._write_debug_file(
@@ -191,7 +410,10 @@ class ClaudeExtractor:
                         ),
                     )
                     raise
-                sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
+                if isinstance(e, anthropic.RateLimitError):
+                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
+                else:
+                    sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
                 logger.warning(
                     "%s: transient Claude error (%s) on attempt %d/%d. Retrying in %.1fs.",
                     context,
@@ -213,6 +435,18 @@ class ClaudeExtractor:
                 )
                 # Status 5xx is typically retryable; other status codes are not.
                 status = int(getattr(e, "status_code", 0) or 0)
+                if status == 429 and attempt < max_attempts:
+                    last_err = e
+                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
+                    logger.warning(
+                        "%s: Claude 429 on attempt %d/%d. Retrying in %.1fs.",
+                        context,
+                        attempt,
+                        max_attempts,
+                        sleep_s,
+                    )
+                    time.sleep(sleep_s)
+                    continue
                 if 500 <= status < 600 and attempt < max_attempts:
                     last_err = e
                     sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
@@ -268,7 +502,30 @@ class ClaudeExtractor:
             )
             return data
         except json.JSONDecodeError as e:
-            # Save the bad output for debugging with timestamp and context
+            recovered = _try_extract_first_json_object(txt)
+            if recovered is not None:
+                self._append_error_csv(
+                    {
+                        "timestamp": datetime.now().isoformat(),
+                        "context": context,
+                        "stage": "json_parse_recovered",
+                        "error_type": "JSONDecodeErrorRecovered",
+                        "error_message": str(e)[:400],
+                    }
+                )
+                self._write_debug_file(
+                    f"calls/{slug}/response_parsed.json",
+                    json.dumps(recovered, indent=2),
+                )
+                logger.warning(
+                    "%s: JSON parse had trailing text; recovered first JSON object.",
+                    context,
+                )
+                return recovered
+
+            # Save the bad output for debugging with timestamp and context.
+            # Write to the job's debug dir so bad-JSON files are co-located with
+            # the rest of the run artifacts and don't litter the CWD.
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             error_msg = f"\n\n=== JSON PARSE ERROR {timestamp} ===\n"
             error_msg += f"Context: {context}\n"
@@ -278,7 +535,13 @@ class ClaudeExtractor:
             error_msg += f"Last 500 chars: {txt[-500:]}\n"
             error_msg += "=== END ERROR ===\n"
 
-            with open("out_bad_json.txt", "a", encoding="utf-8") as f:
+            bad_json_path = (
+                self.debug_dir / "bad_json.txt"
+                if self.debug_dir is not None
+                else Path("out_bad_json.txt")
+            )
+            bad_json_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(bad_json_path, "a", encoding="utf-8") as f:
                 f.write(error_msg)
 
             self._append_error_csv(
