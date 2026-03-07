@@ -67,6 +67,15 @@ Bar marks identify WHICH DIRECTION the bars run. For "each way" callouts:
 - mk 401 = bars running in the WIDTH direction
 - Do NOT create separate callouts for each mark when they are part of the same "each way" group
 
+⚠️ ANTI-PATTERN — Do NOT split "each way" into 2 callouts:
+WRONG:
+  callout 1: bar_size=#5, spacing=10in, spacing_direction="each way", notes="5 bars @ 9-8 length"
+  callout 2: bar_size=#5, spacing=10in, spacing_direction="each way", notes="12 bars @ 3-10 length"
+CORRECT — ONE callout covers both directions:
+  callout 1: bar_size=#5, spacing=10in, spacing_direction="each way"
+The calculator automatically computes quantities for BOTH directions from the ONE callout.
+Only create TWO callouts if the bar_size OR spacing is DIFFERENT for each direction.
+
 === CRITICAL RULES FOR T&B (TOP & BOTTOM) ===
 
 If the callout says "T&B" or "TOP & BOT" or "TOP & BOTTOM":
@@ -86,6 +95,26 @@ If the structure has a thickened edge (footing) around its perimeter:
 Each rebar callout must include "bar_type":
 - "grid": Normal spacing-based bars (quantity = dimension / spacing). This is the default.
 - "perimeter": Bars around the perimeter of a footing/thickened edge. These are typically 2 bars per direction (one each side). Use this for footing-only bars that wrap the thickened edge.
+
+=== CRITICAL RULES FOR DOUBLE-MAT SUPPORT (STANDEES / HAIRPINS / SUPPORT PINS) ===
+
+Support callouts are often separate from mat bars and must be extracted explicitly.
+
+If you see terms like:
+- "STANDEE", "STANDEES", "CHAIR", "CHAIRS"
+- "HAIRPIN", "HAIRPINS", "SUPPORT PIN", "SUPPORT PINS"
+
+Then:
+1) Create a separate callout entry for the support item
+2) location must preserve support type:
+   - "standees" for standee/chair
+   - "hairpin" for hairpin/support pin
+3) Keep bar_size and spacing from the support callout itself
+4) CRITICAL: include slab/foundation thickness in dimensions.thickness for that structure
+   - If a section gives 1'-8", set "thickness": "1-8"
+   - If a section gives 20", set "thickness": "20in"
+5) If top/bottom cover is explicitly called out (e.g., 2" top, 3" bottom), include this in notes text
+   so downstream logic can use it.
 
 === EXAMPLE 1: Concrete Pad with Mat and Footing ===
 
@@ -279,7 +308,7 @@ Extract:
   ]
 }}
 
-=== EXAMPLE 4: Foundation with T&B and Dowels ===
+=== EXAMPLE 5: Foundation with T&B and Dowels ===
 
 Drawing shows: VFD Panel Foundation 9'-6" x 4'
 - #5 @ 12" OC T&B (main reinforcing)
@@ -330,6 +359,59 @@ Extract:
   ]
 }}
 
+=== EXAMPLE 6: Double Mat with Hairpins / Support Pins ===
+
+Drawing shows:
+- 1'-8" thick slab/foundation
+- #5 @12" each way top mat
+- #5 @12" each way bottom mat
+- #5 support pins (hairpins) @12" each way
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Fuel Tank Foundation",
+      "dimensions": {{
+        "length": "8-2",
+        "width": "4-0",
+        "thickness": "1-8",
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#5",
+          "spacing": "12in",
+          "spacing_direction": "each way",
+          "location": "top mat",
+          "bar_type": "grid",
+          "bar_marks": ["515"],
+          "notes": "top mat"
+        }},
+        {{
+          "bar_size": "#5",
+          "spacing": "12in",
+          "spacing_direction": "each way",
+          "location": "bottom mat",
+          "bar_type": "grid",
+          "bar_marks": ["516"],
+          "notes": "bottom mat"
+        }},
+        {{
+          "bar_size": "#5",
+          "spacing": "12in",
+          "spacing_direction": "each way",
+          "location": "hairpin",
+          "bar_type": "grid",
+          "bar_marks": ["517"],
+          "notes": "support pins/hairpins between mats, 3in top and 3in bottom cover"
+        }}
+      ]
+    }}
+  ]
+}}
+
 CRITICAL RULES:
 1) Return ONLY valid JSON. No markdown, no explanation.
 2) Dimensions format: "8-6" means 8 feet 6 inches (use feet-inches format)
@@ -344,6 +426,11 @@ CRITICAL RULES:
 11) For "each way" callouts with 2 marks (e.g., "mk 400 and mk 401"), put BOTH marks in the same bar_marks array
 12) bar_type: "grid" for normal spacing-based bars, "perimeter" for footing edge bars (typically 2 per direction)
 13) footing_extension: Extract from section/detail views where you see the thickened edge dimension (e.g., "1'-0\" MIN"). Use null if no footing.
+14) If any standee/hairpin/support-pin callout exists, dimensions.thickness is REQUIRED (do not leave null if shown anywhere on page).
+15) Normalize support-type locations exactly as:
+    - "standees" for standee/chair callouts
+    - "hairpin" for hairpin/support pin callouts
+16) If top/bottom cover is explicitly shown, include it in notes (e.g., "2in top, 3in bottom cover").
 
 DIMENSION PARSING RULES:
 - "8'-6\"" or "8ft 6in" → "8-6"

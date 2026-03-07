@@ -89,6 +89,47 @@ def convert_barlist_to_records(
     """
     records = []
 
+    # -------------------------------------------------------------------------
+    # Review guardrails (Milestone hardening)
+    # -------------------------------------------------------------------------
+    # Why this block exists:
+    # - We want "review_queue.csv" to catch uncertainty instead of silently
+    #   accepting weak rows as high-confidence bars.
+    # - Barlist rows can look structurally valid but still be low-trust when key
+    #   signals are missing (dims/ref/spacing/mark normalization).
+    #
+    # These checks are intentionally conservative: they do NOT drop rows; they
+    # only lower confidence and add explicit review reasons.
+    # -------------------------------------------------------------------------
+    def _is_blank(v: Any) -> bool:
+        return v is None or str(v).strip() == "" or str(v).strip().lower() == "nan"
+
+    def _is_zero_length(length_text: Any) -> bool:
+        t = str(length_text or "").strip().lower().replace(" ", "")
+        return t in {"", "0", "0-0", "0-00"}
+
+    def _looks_like_bar_size(v: Any) -> bool:
+        s = str(v or "").strip().upper().replace(" ", "")
+        # Accept common imperial tokens (#4, #5...) and simple metric fallback.
+        return bool(s) and (
+            s.startswith("#") or s.endswith("MM")
+        )
+
+    def _looks_like_spacing(v: Any) -> bool:
+        s = str(v or "").strip().lower()
+        # Keep this permissive: most extracted spacing uses "in", "ft", or "oc".
+        return bool(s) and any(tok in s for tok in ["in", "ft", "oc", "o.c", "@"])
+
+    def _dims_are_suspicious(dims_text: Any) -> bool:
+        t = str(dims_text or "").strip().lower()
+        # Flag known placeholders/degenerate dimensions that often indicate
+        # extraction failure ("0ft 0in x 0ft 0in", etc.).
+        if not t:
+            return True
+        if "0ft 0in x 0ft 0in" in t or "0-0" in t:
+            return True
+        return False
+
     for entry in barlist:
         structure_ref = entry.get('structure_ref')
         structure_label = entry.get('structure_label')
@@ -97,7 +138,8 @@ def convert_barlist_to_records(
         bars = entry.get('bars', [])
 
         for bar in bars:
-            # Flag for review if quantity is 0 or length is 0-0
+            # Baseline integrity checks:
+            # flag clearly invalid geometric output first.
             needs_review = False
             review_reasons = []
             qty = bar.get('quantity', 0)
@@ -105,9 +147,47 @@ def convert_barlist_to_records(
             if qty == 0:
                 needs_review = True
                 review_reasons.append("zero_quantity")
-            if length == '0-0':
+            if _is_zero_length(length):
                 needs_review = True
                 review_reasons.append("zero_length")
+
+            # Context-quality checks:
+            # these catch uncertain rows that otherwise look numerically valid.
+            bar_mark = bar.get('bar_mark', '')
+            bar_size = bar.get('bar_size', '#4')
+            spacing = bar.get('spacing', '')
+            location = bar.get('location', '')
+            description = bar.get('description', '')
+
+            if _is_blank(structure_ref):
+                needs_review = True
+                review_reasons.append("missing_structure_ref")
+            if _dims_are_suspicious(structure_dims):
+                needs_review = True
+                review_reasons.append("missing_or_bad_structure_dims")
+            if _is_blank(bar_mark) or str(bar_mark).strip().upper() == "AUTO":
+                needs_review = True
+                review_reasons.append("placeholder_bar_mark")
+            if not _looks_like_bar_size(bar_size):
+                needs_review = True
+                review_reasons.append("invalid_bar_size_token")
+
+            # Spacing is expected for most non-perimeter bars.
+            # We infer perimeter-like rows from description/location text.
+            text_ctx = f"{location} {description}".lower()
+            is_perimeter_like = "perimeter" in text_ctx or "footing" in text_ctx
+            if (not is_perimeter_like) and (not _looks_like_spacing(spacing)):
+                needs_review = True
+                review_reasons.append("missing_or_bad_spacing")
+
+            # Evidence quality: if both location and description are empty,
+            # the row is hard to audit manually.
+            if _is_blank(location) and _is_blank(description):
+                needs_review = True
+                review_reasons.append("missing_location_and_description")
+
+            # Keep reasons stable + deduplicated for cleaner downstream analysis.
+            review_reasons = sorted(set(review_reasons))
 
             record = BarRecord(
                 job_id=job_id,
@@ -116,16 +196,16 @@ def convert_barlist_to_records(
                 structure_ref=structure_ref,
                 structure_label=structure_label,
                 structure_dimensions=structure_dims,
-                bar_mark=bar.get('bar_mark', ''),
-                bar_size=bar.get('bar_size', '#4'),
+                bar_mark=bar_mark,
+                bar_size=bar_size,
                 quantity=str(qty),
                 length=length,
                 hook_left=bar.get('hook_left', 'none'),
                 hook_right=bar.get('hook_right', 'none'),
-                spacing=bar.get('spacing', ''),
-                location=bar.get('location', ''),
-                description=bar.get('description', ''),
-                evidence_text=f"{qty} {bar.get('bar_size', '')} {bar.get('location', '')}",
+                spacing=spacing,
+                location=location,
+                description=description,
+                evidence_text=f"{qty} {bar_size} {location}",
                 bbox_xywh=None,
                 confidence=0.85 if not needs_review else 0.5,
                 needs_review=needs_review,

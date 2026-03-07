@@ -505,7 +505,7 @@ def extract_detail_links(
             ref_bbox = None
             if ref.get('bbox'):
                 bx0, by0, bx1, by1 = ref['bbox']
-                ref_bbox = (bx0, by0, bx1 - bx0, by1 - by0)
+                ref_bbox = (int(bx0), int(by0), int(bx1 - bx0), int(by1 - by0))
 
             link = DetailLink(
                 job_id=struct.job_id,
