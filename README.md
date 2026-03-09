@@ -4,19 +4,6 @@ Extracts rebar schedules from structural drawing PDFs using Claude Vision. Uploa
 
 ---
 
-## What it produces
-
-| File | Description |
-|------|-------------|
-| `barlist_interactive.html` | **Main output.** Two-panel viewer: table on the left, drawing on the right. Click any row to highlight its source location. |
-| `barlist.csv` | Raw barlist — importable into Excel, estimating software, etc. |
-| `structures.csv` | Per-structure breakdown of all extracted callouts. |
-| `review_queue.csv` | Bars flagged for manual review (LLM uncertainty, unusual callouts). |
-| `audit.json` | Full LLM response trace for debugging. |
-| `pages/page_NNN.png` | Rendered page images used by the interactive viewer. |
-
----
-
 ## Setup (one-time, Mac)
 
 ```bash
@@ -41,16 +28,14 @@ This checks your API key, DNS, and model reachability before you waste time on a
 
 ---
 
-## Running — three ways
-
-### 1. Web app (easiest — drag & drop)
+## ▶ Running the app (start here)
 
 ```bash
 source .venv/bin/activate
 python -m src.cli web
 ```
 
-Open **http://127.0.0.1:8080** in your browser or click on the link terminal gives you.
+Open **http://127.0.0.1:8080** in your browser.
 
 - Drag & drop (or click to upload) any structural drawing PDF
 - Hit **Run Estimation** — the job starts immediately in the background
@@ -70,7 +55,34 @@ python -m src.cli web \
 
 ---
 
-### 2. CLI — single PDF
+## What it produces
+
+| File | Description |
+|------|-------------|
+| `barlist_interactive.html` | **Main output.** Two-panel viewer: table on the left, drawing on the right. Click any row to highlight its source location. |
+| `barlist.csv` | Raw barlist — importable into Excel, estimating software, etc. |
+| `structures.csv` | Per-structure breakdown of all extracted callouts. |
+| `review_queue.csv` | Bars flagged for manual review (LLM uncertainty, unusual callouts). |
+| `audit.json` | Full LLM response trace for debugging. |
+| `pages/page_NNN.png` | Rendered page images used by the interactive viewer. |
+
+### Interactive Barlist viewer
+
+The `barlist_interactive.html` file is self-contained (no server needed — open directly in a browser).
+
+- **Left panel:** Full barlist table with Mark, Qty, Size, Bend type, dimensions (A/B/G), Spacing, Location, and Cut lengths
+- **Right panel:** The original drawing page, rendered at full quality
+- **Click any row** to jump to that bar's callout in the drawing — a black highlight box pulses around the exact text the LLM read
+- **Keyboard nav:** Arrow Up/Down to step through bars one by one
+- **Zoom:** `+` / `−` buttons or Ctrl+scroll
+- **Multi-page drawings:** Page switcher buttons appear automatically when the drawing spans multiple pages
+- **Structure groups:** Bars are grouped by structure (slab, footing, wall, etc.) with a gray divider row
+
+---
+
+## CLI — single PDF (no web UI)
+
+If you prefer the terminal over the browser:
 
 ```bash
 source .venv/bin/activate
@@ -92,7 +104,7 @@ python -m src.cli run \
   --job-id "scan_job" \
   --ocr
 
-# Different DPI (default 300 — increase for dense drawings)
+# Higher DPI for dense drawings (default is 300)
 python -m src.cli run \
   --pdf drawing.pdf --out ./out/job1 --job-id job1 \
   --dpi 400
@@ -105,7 +117,7 @@ python -m src.cli run \
 
 ---
 
-### 3. Stitch — combine multiple jobs into one barlist
+## Stitch — combine multiple jobs into one barlist
 
 Useful when a plan set spans multiple PDFs or you ran pages in batches.
 
@@ -166,38 +178,40 @@ export VISTA_PROMPT_PROFILE=stable
 
 ---
 
-## Output walkthrough — Interactive Barlist
+## Project structure
 
-The `barlist_interactive.html` file is self-contained (no server needed — open directly in a browser).
-
-- **Left panel:** Full barlist table with Mark, Qty, Size, Bend type, dimensions (A/B/G), Spacing, Location, and Cut lengths
-- **Right panel:** The original drawing page, rendered at full quality
-- **Click any row** to jump to that bar's callout in the drawing — a black highlight box pulses around the exact text the LLM read
-- **Keyboard nav:** Arrow Up/Down to step through bars one by one
-- **Zoom:** `+` / `−` buttons or Ctrl+scroll
-- **Multi-page drawings:** Page switcher buttons appear automatically when the drawing spans multiple pages
-- **Structure groups:** Bars are grouped by structure (slab, footing, wall, etc.) with a gray divider row
+```
+src/
+  cli.py                  # Entry point — all subcommands
+  webapp.py               # Local web UI (drag & drop, async jobs, status polling)
+  pipeline.py             # Main extraction pipeline
+  rebar_calculator.py     # Bar quantity/length calculations
+  prompts_bar_takeoff.py  # LLM prompts for bar extraction
+  export_html_barlist.py  # Interactive barlist HTML generator
+  regression.py           # Regression benchmark runner
+  cnstruct_api.py         # FastAPI production backend (see Advanced section)
+  cnstruct_worker.py      # RQ background worker
+  cnstruct_queue.py       # Queue abstraction (Redis or in-process)
+  cnstruct_store.py       # SQLite metadata store
+  keywords.py             # Region-proposal keyword list
+  region_propose.py       # Text-region cropping logic
+  llm_claude.py           # Anthropic API wrapper
+  schema.py               # Output data models
+data/
+  gold/
+    simple_examples/      # Regression test cases (simple)
+    extended_examples/    # Regression test cases (complex)
+out/                      # All job outputs (gitignored)
+run_regression.sh         # Convenience wrapper for regression runs
+```
 
 ---
 
-## Production API (optional — for large plan sets)
+## Advanced: Production API (Redis + FastAPI)
 
-The FastAPI backend adds a Redis job queue and SQLite metadata store, suitable for concurrent multi-user use or processing large 100-page plan sets.
+> **You almost certainly don't need this.** The web app (`python -m src.cli web`) handles everything including background jobs and multiple concurrent uploads. Only consider this if you're deploying to a server for multi-user access.
 
-### Quick start (local mode — no Redis needed)
-
-```bash
-source .venv/bin/activate
-python -m src.cli api \
-  --host 127.0.0.1 \
-  --port 8081 \
-  --out-root out/cnstruct_jobs \
-  --db out/cnstruct/cnstruct.db \
-  --redis-url local://inproc \
-  --queue-name cnstruct
-```
-
-### With Redis (production mode)
+The FastAPI backend adds a Redis job queue and SQLite metadata store. It runs on **port 8081** (not 8080).
 
 ```bash
 # Terminal 1 — start Redis
@@ -220,42 +234,4 @@ python -m src.cli api \
 
 Open **http://127.0.0.1:8081**
 
-### API endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/v1/jobs/upload` | Upload a PDF (multipart form) |
-| `GET` | `/api/v1/jobs/{job_id}` | Poll job status |
-| `GET` | `/api/v1/jobs/{job_id}/artifacts` | List output files |
-| `GET` | `/api/v1/jobs/{job_id}/download/{name}` | Download a specific file |
-| `POST` | `/api/v1/chat` | Ask questions about an extracted barlist |
-| `POST` | `/api/v1/addendum/diff` | Diff two job outputs for plan revision changes |
-
----
-
-## Project structure
-
-```
-src/
-  cli.py                  # Entry point — all subcommands
-  webapp.py               # Local web UI (drag & drop, async jobs, status polling)
-  pipeline.py             # Main extraction pipeline
-  rebar_calculator.py     # Bar quantity/length calculations
-  prompts_bar_takeoff.py  # LLM prompts for bar extraction
-  export_html_barlist.py  # Interactive barlist HTML generator
-  regression.py           # Regression benchmark runner
-  cnstruct_api.py         # FastAPI production backend
-  cnstruct_worker.py      # RQ background worker
-  cnstruct_queue.py       # Queue abstraction (Redis or in-process)
-  cnstruct_store.py       # SQLite metadata store
-  keywords.py             # Region-proposal keyword list
-  region_propose.py       # Text-region cropping logic
-  llm_claude.py           # Anthropic API wrapper
-  schema.py               # Output data models
-data/
-  gold/
-    simple_examples/      # Regression test cases (simple)
-    extended_examples/    # Regression test cases (complex)
-out/                      # All job outputs (gitignored)
-run_regression.sh         # Convenience wrapper for regression runs
-```
+API endpoints: `POST /api/v1/jobs/upload`, `GET /api/v1/jobs/{job_id}`, `GET /api/v1/jobs/{job_id}/artifacts`, `GET /api/v1/jobs/{job_id}/download/{name}`, `POST /api/v1/chat`, `POST /api/v1/addendum/diff`

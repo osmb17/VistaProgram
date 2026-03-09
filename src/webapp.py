@@ -126,14 +126,15 @@ class VistaWebHandler(BaseHTTPRequestHandler):
 
         # We require a PDF upload every run to keep the flow explicit.
         pdf_field = form["pdf"] if "pdf" in form else None
-        if not pdf_field or not getattr(pdf_field, "file", None):
+        if pdf_field is None or not getattr(pdf_field, "file", None):
             self._send_text(HTTPStatus.BAD_REQUEST, "Missing uploaded PDF")
             return
 
         model = (form.getvalue("model", self.cfg.model_default) or self.cfg.model_default).strip()
         pages_raw = (form.getvalue("pages", "") or "").strip()
         dpi_raw = (form.getvalue("dpi", str(self.cfg.dpi_default)) or str(self.cfg.dpi_default)).strip()
-        ocr_enabled = bool(form.getvalue("ocr"))
+        ocr_val = form.getvalue("ocr")
+        ocr_enabled = ocr_val is not None and ocr_val not in ("", "false", "0")
 
         try:
             dpi = int(dpi_raw)
