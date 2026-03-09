@@ -11,6 +11,12 @@ TAG="${1:-$(date +%b%d | tr '[:upper:]' '[:lower:]')}"
 MODEL="claude-sonnet-4-5-20250929"
 RETRIES=2
 BACKOFF=3.0
+PROMPT_PROFILE="${VISTA_PROMPT_PROFILE:-stable}"
+REGION_SPLIT="${VISTA_ENABLE_REGION_SPLIT:-0}"
+# Keep historical comparability by default (confirmed-only manifest rows).
+# Override when you explicitly want broader coverage:
+#   EXT_PAIR_STATUS=confirmed,candidate ./run_regression.sh mar06
+EXT_PAIR_STATUS="${EXT_PAIR_STATUS:-confirmed}"
 
 SIMPLE_OUT="out/regress_${TAG}_simple"
 EXTENDED_OUT="out/regress_${TAG}_extended"
@@ -18,10 +24,17 @@ EXTENDED_OUT="out/regress_${TAG}_extended"
 echo "========================================"
 echo " Vista Rebar Regression — tag: $TAG"
 echo " Model: $MODEL"
+echo " Prompt profile: $PROMPT_PROFILE"
+echo " Region split: $REGION_SPLIT"
+echo " Extended pair_status: $EXT_PAIR_STATUS"
 echo " Simple out:   $SIMPLE_OUT"
 echo " Extended out: $EXTENDED_OUT"
 echo "========================================"
 echo ""
+
+# Accuracy guardrails for deterministic baseline behavior.
+export VISTA_PROMPT_PROFILE="$PROMPT_PROFILE"
+export VISTA_ENABLE_REGION_SPLIT="$REGION_SPLIT"
 
 # --- Preflight ---
 echo "Running preflight check..."
@@ -55,11 +68,12 @@ except Exception as e:
 
 echo ""
 
-# --- Extended examples (7 pairs) ---
-echo "------- EXTENDED EXAMPLES (7 pairs) -------"
+# --- Extended examples ---
+echo "------- EXTENDED EXAMPLES ($EXT_PAIR_STATUS) -------"
 python -m src.cli regress \
   --gold-dir "data/gold/extended_examples" \
   --out "$EXTENDED_OUT" \
+  --pair-status "$EXT_PAIR_STATUS" \
   --model "$MODEL" \
   --case-retries "$RETRIES" \
   --retry-backoff-seconds "$BACKOFF"

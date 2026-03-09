@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional, Dict, Any
 import os
 import json
+import re
 import base64
 from io import BytesIO
 import logging
@@ -13,10 +14,23 @@ from pathlib import Path
 from PIL import Image
 import anthropic
 from dotenv import load_dotenv
-
-from . import prompts
+import importlib
 
 load_dotenv()
+
+# Prompt profile switch:
+# - stable (default): proven high-accuracy structure prompts
+# - latest: current experimental prompt set
+#
+# This lets us preserve new prompt work without forcing it onto accuracy-critical
+# runs. Use env var VISTA_PROMPT_PROFILE=latest to opt into newer behavior.
+_prompt_profile = str(os.getenv("VISTA_PROMPT_PROFILE", "stable")).strip().lower()
+_prompt_module_name = ".prompts_stable" if _prompt_profile in {"stable", "accuracy", "baseline"} else ".prompts"
+try:
+    prompts = importlib.import_module(_prompt_module_name, package=__package__)
+except Exception:
+    # Safety fallback: never break extraction due to profile import issues.
+    prompts = importlib.import_module(".prompts", package=__package__)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +124,22 @@ def _encode_image_for_api(
     return ("image/jpeg", base64.b64encode(raw).decode("utf-8"), len(raw))
 
 
+def _fix_unescaped_inch_symbols(t: str) -> str:
+    """
+    Escape unescaped inch-mark characters (") that appear inside JSON string values.
+
+    The LLM occasionally uses ASCII double-quote as an inches symbol, e.g.:
+        "structure_ref": "TYP. BOLLARD FOOTING 1'-1" / 17"
+
+    That unescaped " immediately closes the JSON string and breaks json.loads().
+
+    Safe heuristic: replace  digit + " + (space/letter/slash)  with  digit + \" + same.
+    This targets patterns like  1" CLR, 1'-1" / 17, 2" cover  while NOT touching
+    string-closing quotes that are followed by  ,  }  ]  :  or end-of-line.
+    """
+    return re.sub(r'(\d)"(?=\s*[A-Za-z/|])', r'\1\\"', t)
+
+
 def _clean_json_text(t: str) -> str:
     t = t.strip()
     if t.startswith("```json"):
@@ -128,10 +158,50 @@ def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
     Typical failure this fixes:
     - model returns valid JSON and then appends explanation prose
     - strict json.loads() fails with "Extra data"
+
+    Strategy (in order):
+    1. Scan for first '{' that yields a dict WITH a 'structures' key — avoids
+       accidentally returning a nested sub-dict (e.g. a dimensions object).
+    2. Pre-process the text to escape unescaped inch symbols (e.g. 1'-1" / 17)
+       then retry the structures-aware scan.
+    3. Last resort: return the first parseable dict regardless of keys
+       (original behaviour, preserves backward compatibility).
     """
     if not text:
         return None
     decoder = json.JSONDecoder()
+
+    # Pass 1: prefer objects that contain 'structures' key
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _end = decoder.raw_decode(text[i:])
+            if isinstance(obj, dict) and "structures" in obj:
+                return obj
+        except Exception:
+            continue
+
+    # Pass 2: fix unescaped inch symbols then retry with structures preference
+    fixed = _fix_unescaped_inch_symbols(text)
+    if fixed != text:
+        try:
+            obj = json.loads(fixed)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        for i, ch in enumerate(fixed):
+            if ch != "{":
+                continue
+            try:
+                obj, _end = decoder.raw_decode(fixed[i:])
+                if isinstance(obj, dict) and "structures" in obj:
+                    return obj
+            except Exception:
+                continue
+
+    # Pass 3: last resort — return any parseable dict (original behaviour)
     for i, ch in enumerate(text):
         if ch != "{":
             continue
@@ -141,6 +211,7 @@ def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
                 return obj
         except Exception:
             continue
+
     return None
 
 
@@ -494,8 +565,13 @@ class ClaudeExtractor:
         logger.debug(f"{context}: Claude returned {len(txt)} chars")
         self._write_debug_file(f"calls/{slug}/response_raw.txt", txt)
 
+        # Pre-process: escape unescaped inch symbols before first parse attempt.
+        # The LLM sometimes writes  1'-1" / 17  inside a JSON string, which
+        # breaks json.loads() because the " closes the string prematurely.
+        txt_fixed = _fix_unescaped_inch_symbols(txt)
+
         try:
-            data = json.loads(txt)
+            data = json.loads(txt_fixed)
             self._write_debug_file(
                 f"calls/{slug}/response_parsed.json",
                 json.dumps(data, indent=2),

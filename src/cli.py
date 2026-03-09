@@ -238,6 +238,11 @@ def main():
     rg.add_argument("--out", required=True, help="Output folder for regression reports")
     rg.add_argument("--manifest", default="", help="Optional manifest CSV path; defaults to <gold-dir>/pair_manifest.csv")
     rg.add_argument("--model", default="claude-sonnet-4-5-20250929")
+    rg.add_argument(
+        "--pair-status",
+        default="confirmed",
+        help="Comma-separated pair_status values to include from manifest (e.g. confirmed,candidate)",
+    )
     rg.add_argument("--ocr", action="store_true")
     rg.add_argument("--max-cases", type=int, default=0, help="Optional cap for quick smoke runs")
     rg.add_argument("--case-retries", type=int, default=2, help="Retries per case for transient failures")
@@ -249,6 +254,18 @@ def main():
     wb.add_argument("--out-root", default="out/web_jobs")
     wb.add_argument("--model", default="claude-sonnet-4-5-20250929")
     wb.add_argument("--dpi", type=int, default=300)
+
+    api = sub.add_parser("api", help="Run Cnstruct FastAPI backend (queue + DB)")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8081)
+    api.add_argument("--out-root", default="out/cnstruct_jobs")
+    api.add_argument("--db", default="out/cnstruct/cnstruct.db")
+    api.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
+    api.add_argument("--queue-name", default="cnstruct")
+
+    wk = sub.add_parser("worker", help="Run Cnstruct background worker (RQ)")
+    wk.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
+    wk.add_argument("--queue-name", default="cnstruct")
 
     pf = sub.add_parser("preflight", help="Check API key, DNS, and model reachability before a run")
     pf.add_argument("--model", default="claude-sonnet-4-5-20250929", help="Model to test reachability for")
@@ -268,11 +285,13 @@ def main():
             dpi=args.dpi, model=args.model, ocr=args.ocr, trial_tag=args.trial_tag)
     elif args.cmd == "regress":
         manifest = Path(args.manifest) if args.manifest else None
+        pair_statuses = {s.strip().lower() for s in str(args.pair_status).split(",") if s.strip()}
         run_regression(
             gold_dir=Path(args.gold_dir),
             out_dir=Path(args.out),
             model=args.model,
             manifest_csv=manifest,
+            pair_statuses=pair_statuses,
             ocr=args.ocr,
             max_cases=(args.max_cases if args.max_cases > 0 else None),
             case_retries=args.case_retries,
@@ -286,6 +305,24 @@ def main():
             out_root=Path(args.out_root),
             model_default=args.model,
             dpi_default=args.dpi,
+        )
+    elif args.cmd == "api":
+        from .cnstruct_api import run_api_server
+
+        run_api_server(
+            host=args.host,
+            port=args.port,
+            out_root=Path(args.out_root),
+            db_path=Path(args.db),
+            redis_url=args.redis_url,
+            queue_name=args.queue_name,
+        )
+    elif args.cmd == "worker":
+        from .cnstruct_worker import run_worker
+
+        run_worker(
+            redis_url=args.redis_url,
+            queue_name=args.queue_name,
         )
     elif args.cmd == "stitch":
         _stitch_jobs([Path(j) for j in args.jobs], Path(args.out), args.job_id)

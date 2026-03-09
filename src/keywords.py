@@ -88,6 +88,9 @@ RAW_KEYWORDS = [
     # ── Bar shapes ────────────────────────────────────────────────────────────
     "U BAR","U-BAR","Z BAR","Z-BAR","L BAR","L-BAR","BENT BAR",
     "HAIRPIN","STANDEE","SUPPORT BAR","SUPPORT PIN","CHAIR",
+    # Hoops / closed ties / rings inside cages (T13 SCS bend chart)
+    "HOOP","HOOPS","TIE","TIES","CLOSED TIE","CLOSED TIES","CLOSED HOOP",
+    "COLUMN TIE","CAGE TIE","RING TIE","SPIRAL TIE","LATERAL TIE",
 
     # ── Joints / construction lines ───────────────────────────────────────────
     "CONSTRUCTION JOINT","CONTROL JOINT","EXPANSION JOINT","CJ","EJ",
@@ -95,6 +98,16 @@ RAW_KEYWORDS = [
     # ── Bar schedules / barlists (page-level detection) ───────────────────────
     "BAR SCHEDULE","REBAR SCHEDULE","BENDING SCHEDULE","BAR LIST",
     "BAR MARK","MARK","MK","BEND SCHEDULE",
+
+    # ── Construction work callouts (new work vs existing) ─────────────────────
+    # "(E)" means existing — ignore. These tokens flag NEW construction items.
+    "CONSTRUCT","CONSTRUCTION NOTES","NEW CONC","NEW CONCRETE",
+    "NEW WALL","PROVIDE","INSTALL REBAR","PLACE CONC",
+
+    # ── Drainage / concrete structure callout letters ──────────────────────────
+    # Circled letters in plan views referencing structures requiring detailing
+    "DRAIN INLET","STORM DRAIN","JUNCTION STRUCTURE","SD","DI",
+    "HEADWALL","WINGWALL","CONCRETE STRUCTURE","CONCRETE WORK",
 
     # ── Clear cover / spacing notes ───────────────────────────────────────────
     "CLEAR COVER","CLR COVER","CLR","COVER","CLEAR",

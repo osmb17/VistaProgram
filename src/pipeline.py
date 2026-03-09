@@ -5,6 +5,7 @@ from PIL import Image
 from tqdm import tqdm
 import logging
 import csv
+import os
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page
 from .region_propose import propose_regions
@@ -33,6 +34,64 @@ logging.basicConfig(
 # - We only auto-OCR when signal is clearly weak to avoid unnecessary OCR cost.
 AUTO_OCR_MIN_WORDS = 40
 AUTO_OCR_GAIN_RATIO = 1.5
+
+
+def _deduplicate_bars(bar_records: list) -> list:
+    """
+    Remove duplicate bar rows produced when adjacent page regions both capture
+    the same structure detail (e.g., two region crops that both include the same
+    "Valve Vault Plan View" and extract identical callouts from it).
+
+    Deduplication key: (structure_label, structure_ref, bar_size, quantity, description).
+    The first occurrence of each unique key is kept; subsequent duplicates are dropped.
+
+    Why this matters:
+    - Region splitter occasionally sends overlapping image crops to the LLM.
+    - Both crops then extract the same structure → inflated pred_qty_size_items.
+    - Inflated predictions hurt precision without adding any TP.
+    """
+    seen: set = set()
+    kept = []
+    for bar in bar_records:
+        key = (
+            str(getattr(bar, "structure_label", "") or "").strip().lower(),
+            str(getattr(bar, "structure_ref",   "") or "").strip().lower(),
+            str(getattr(bar, "bar_size",         "") or "").strip().lower(),
+            str(getattr(bar, "quantity",         "") or "").strip(),
+            str(getattr(bar, "description",      "") or "").strip().lower(),
+        )
+        if key in seen:
+            logger.info(
+                "Deduplicating bar row: label=%s ref=%s bs=%s qty=%s desc=%s",
+                key[0], key[1], key[2], key[3], key[4],
+            )
+            continue
+        seen.add(key)
+        kept.append(bar)
+    return kept
+
+
+def _bar_records_quality_score(bar_records) -> tuple:
+    """
+    Compute deterministic quality score for a bar-record set.
+
+    Higher tuple is better, prioritized by:
+    1) count of explicit marks (non-auto)
+    2) count of clean rows (needs_review == False)
+    3) total row count
+    """
+    marked = 0
+    clean = 0
+    total = 0
+    for r in bar_records or []:
+        total += 1
+        mark = str(getattr(r, "bar_mark", "") or "").strip().lower()
+        if mark and mark not in {"auto", "nan"}:
+            marked += 1
+        if not bool(getattr(r, "needs_review", False)):
+            clean += 1
+    return (marked, clean, total)
+
 
 def crop(img: Image.Image, bbox_xywh):
     #bbox_xywh is in page pixel coordinates: (x, y, width, height)
@@ -368,13 +427,44 @@ def run(pdf: Path, out_dir: Path, job_id: str,
             # bars from one drawing being attributed to a neighbouring detail.
             # Stage 1: OpenCV projection profile (fast, zero API cost).
             # Stage 2: Claude visual map pass (fallback when Stage 1 can't split).
-            drawing_regions = split_page_into_regions(
-                p.image_path, extractor, p.page_number, out_dir
-            )
-            logger.info(
-                "Page %d: region splitter found %d drawing region(s)",
-                p.page_number, len(drawing_regions)
-            )
+            # Region-splitter can improve dense multi-detail pages, but it can
+            # hurt simple sheets when context is split across crops.
+            #
+            # Mode control:
+            # - VISTA_ENABLE_REGION_SPLIT=1/true/on  -> always on
+            # - VISTA_ENABLE_REGION_SPLIT=0/false/off -> always off
+            # - VISTA_ENABLE_REGION_SPLIT=auto        -> adaptive per page
+            #
+            # Adaptive rule (accuracy-first):
+            # - Enable only on visually dense pages where split is likely useful.
+            split_mode = str(os.getenv("VISTA_ENABLE_REGION_SPLIT", "auto")).strip().lower()
+            if split_mode in {"1", "true", "yes", "on"}:
+                enable_region_split = True
+            elif split_mode in {"0", "false", "no", "off"}:
+                enable_region_split = False
+            else:
+                # "auto" mode:
+                # - High extracted word count usually means many details/callouts.
+                # - Higher rebar keyword hits also indicates dense rebar content.
+                page_word_count = len(p.words or [])
+                rebar_hits = int(route.get("rebar_hits_count", 0)) if isinstance(route, dict) else 0
+                enable_region_split = (page_word_count >= 250) or (rebar_hits >= 8)
+
+            if enable_region_split:
+                drawing_regions = split_page_into_regions(
+                    p.image_path, extractor, p.page_number, out_dir
+                )
+                logger.info(
+                    "Page %d: region splitter enabled (%s), found %d drawing region(s)",
+                    p.page_number, split_mode, len(drawing_regions)
+                )
+            else:
+                drawing_regions = []
+                logger.info(
+                    "Page %d: region splitter disabled (%s). Using full-page bar takeoff.",
+                    p.page_number,
+                    split_mode,
+                )
 
             if len(drawing_regions) <= 1:
                 # Single drawing (or whole page) — run bar takeoff on full page image as before.
@@ -420,6 +510,62 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         "Page %d region %d (%s): %d bars extracted",
                         p.page_number, r_idx, drawing_region.label or "unlabelled", len(region_bars)
                     )
+
+                # Deduplicate bars produced by overlapping region crops.
+                # When two adjacent regions both capture the same structure detail,
+                # the LLM produces identical callouts twice. Remove second copies
+                # before the quality gate so they don't inflate pred_qty_size_items.
+                before_dedup = len(page_bars)
+                page_bars = _deduplicate_bars(page_bars)
+                if len(page_bars) < before_dedup:
+                    logger.info(
+                        "Page %d: deduplication removed %d duplicate bar row(s) (%d → %d)",
+                        p.page_number, before_dedup - len(page_bars), before_dedup, len(page_bars),
+                    )
+
+                # Quality-gated whole-page recovery:
+                # Multi-region splitting sometimes separates key context across crops
+                # (e.g., marks in one crop, dimensions in another), producing partial
+                # low-trust bars. Run one full-page pass and keep whichever result
+                # has better deterministic quality score.
+                region_score = _bar_records_quality_score(page_bars)
+                needs_whole_page_check = (
+                    region_score[0] == 0 or
+                    (region_score[2] > 0 and region_score[1] < max(1, region_score[2] // 2))
+                )
+                if needs_whole_page_check:
+                    logger.info(
+                        "Page %d: per-region bars look weak (score=%s). Running whole-page recovery pass.",
+                        p.page_number,
+                        region_score,
+                    )
+                    whole_page_bars = extract_bar_takeoff(
+                        structures=merged,
+                        page_number=p.page_number,
+                        words=p.words,
+                        page_width=p.width,
+                        page_height=p.height,
+                        page_img_path=p.image_path,
+                        job_id=job_id,
+                        extractor=extractor,
+                        use_llm_fallback=False,
+                    )
+                    whole_score = _bar_records_quality_score(whole_page_bars)
+                    if whole_score > region_score:
+                        logger.info(
+                            "Page %d: adopting whole-page bars (score=%s) over per-region (score=%s).",
+                            p.page_number,
+                            whole_score,
+                            region_score,
+                        )
+                        page_bars = whole_page_bars
+                    else:
+                        logger.info(
+                            "Page %d: keeping per-region bars (score=%s); whole-page score=%s.",
+                            p.page_number,
+                            region_score,
+                            whole_score,
+                        )
 
             all_bars.extend(page_bars)
             logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")

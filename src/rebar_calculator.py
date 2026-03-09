@@ -78,14 +78,14 @@ def parse_dimension(dim_str: str) -> int:
 
     dim_str = dim_str.strip()
 
-    # Handle "8-6" feet-inches format
+    # Handle "8-6" or "5-2.25" feet-inches format (inches may be decimal)
     if "-" in dim_str:
         parts = dim_str.split("-")
         if len(parts) == 2:
             try:
-                feet = int(parts[0])
-                inches = int(parts[1])
-                return feet * 12 + inches
+                feet = float(parts[0])
+                inches = float(parts[1])
+                return int(round(feet * 12 + inches))
             except ValueError:
                 pass
 
@@ -163,7 +163,11 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
     # Common plan patterns: "@12", "@12oc", "12 in o.c.", '12" O.C.'
     patterns = [
         # Prefer explicit unit matches first.
-        r"(\d+(?:\.\d+)?)\s*(?:ft|')\s*(?:o\.c\.|oc)?",
+        # NOTE: require 'oc' / 'o.c.' when the unit is 'ft' or "'" so that bare
+        # dimension text like "2070ft length" is NOT mistaken for a spacing value.
+        # Inch units don't need the requirement because "@12in" without "oc" is
+        # common in plan drawings, whereas "2ft length" is never a spacing note.
+        r"(\d+(?:\.\d+)?)\s*(?:ft|')\s*(?:o\.c\.|oc)",
         r"(\d+(?:\.\d+)?)\s*(?:in|\"|inch|inches)\s*(?:o\.c\.|oc)?",
         # Generic @N patterns can include unit or omit it.
         r"@\s*(\d+(?:\.\d+)?)\s*(?:ft|'|in|\"|oc|o\.c\.)?",
@@ -523,7 +527,15 @@ def _infer_bend_chart_type(
 
     # Priority 2: strongly-named families in bend chart.
     # These should map to dedicated columns from the reduction table.
+    # Spiral is exported as explicit "SPI" so the downstream barlist can
+    # carry A/B/C (height/OD/pitch) instead of forcing straight/hoop labels.
+    if "spiral" in text:
+        return "SPI"
     if "stirrup" in text:
+        return "stirrup_per_90"
+    # Hoops and closed ties are fully closed rings → 4 × 90° bends (stirrup_per_90).
+    # T13 on the SCS bend chart is the standard rectangular closed hoop/tie.
+    if any(tok in text for tok in ["hoop", "closed tie", "closed hoop", "ring tie", "column tie", "cage tie"]):
         return "stirrup_per_90"
     if "truss" in text:
         return "truss"
@@ -590,10 +602,14 @@ def _estimate_stirrup_90_bend_count(location: Optional[str], description: Option
     if any(tok in text for tok in ["u stirrup", "u-stirrup", "u bar stirrup", "crosstie", "cross tie"]):
         return 2
 
+    # Hoops and closed rectangular ties have 4 × 90° bends (T13 SCS type).
+    if any(tok in text for tok in ["hoop", "closed tie", "closed hoop", "ring tie", "column tie", "cage tie"]):
+        return 4
+
     # Circular ties are typically represented as bend-like fabrication forms;
-    # use 2 as a conservative proxy unless explicit count is provided.
-    if any(tok in text for tok in ["circular tie", "round tie", "hoop"]):
-        return 2
+    # use 4 for full closed circles (360°/90° = 4 equivalent).
+    if any(tok in text for tok in ["circular tie", "round tie", "circular hoop", "round hoop"]):
+        return 4
 
     return 4
 
@@ -656,6 +672,11 @@ def _infer_shape_and_bend_type(
     _no_leg = {"", "none", "0-0", "0"}
     has_left = h_left not in _no_leg
     has_right = h_right not in _no_leg
+
+    # Spiral bars are a separate shop shape family. Keep them explicit so
+    # exported BendType is "SPI" (not straight/0).
+    if "spiral" in text:
+        return "spiral", "SPI"
 
     # U-shaped support elements (standees, hairpins): two legs, bend type 2.
     if any(tok in text for tok in ["standee", "hairpin", "support pin", "support pins", "chair"]):
@@ -731,25 +752,53 @@ def _normalize_bar_row(bar: Dict[str, Any]) -> Dict[str, Any]:
     right_in = _length_text_to_inches(b.get("hook_right")) or 0.0
     main_in = len_in or 0.0
 
-    # Dimension labels (Vista Steel bend chart convention):
-    # - A (dim_a): main bar span / gut length — always present for bent bars
-    # - B (dim_b): first leg / hook — present for right_angle AND u_bar
-    # - G (dim_g): second leg / hook — ONLY present for u_bar (two legs); null for right_angle
-    b["dim_a"] = _format_inches_with_step(main_in, step_in=0.25) if main_in > 0 else None
-    b["dim_b"] = _format_inches_with_step(left_in, step_in=0.25) if left_in > 0 else None
-    # For chart types 3/4 we expose the second leg as C (common shop notation).
-    if bend_chart_type in {"3", "4"} and right_in > 0:
-        b["dim_c"] = _format_inches_with_step(right_in, step_in=0.25)
+    # Dimension labels (SCS / Vista Steel bend chart convention):
+    #
+    # The SCS "TYPICAL BAR BENDS" sheet defines the standard label assignment:
+    #   A  — SHORT first leg (hook arm / tail).  Absent for straight bars.
+    #   B  — LONG main body / gut length.  Always the primary straight dimension.
+    #         For a straight bar (no bends) B is the entire cut length and A is null.
+    #   G  — second short leg (opposite hook arm).  U-bars only.
+    #
+    # Previous code had A and B swapped (A was the long span, B the hook) which
+    # caused straight bars to be marked as "A = 10'-0"" instead of "B = 10'-0"".
+    first_leg_in  = left_in if left_in > 0 else (right_in if right_in > 0 and shape != "u_bar" else 0.0)
+    second_leg_in = right_in if shape == "u_bar" else 0.0
+
+    if bend_chart_type == "SPI":
+        # Spiral mapping requested by detailing workflow:
+        #   A = spiral height
+        #   B = outside diameter (OD)
+        #   C = pitch
+        #
+        # In current extraction:
+        # - OD usually lands in "length"
+        # - pitch usually lands in "spacing"
+        # - height is sometimes unavailable, so we leave A null unless present.
+        spacing_in = _length_text_to_inches(b.get("spacing")) or 0.0
+        dim_a_in = _length_text_to_inches(b.get("dim_a")) or 0.0
+        b["dim_a"] = _format_inches_with_step(dim_a_in, step_in=0.25) if dim_a_in > 0 else None
+        b["dim_b"] = _format_inches_with_step(main_in, step_in=0.25) if main_in > 0 else None
+        b["dim_c"] = _format_inches_with_step(spacing_in, step_in=0.25) if spacing_in > 0 else None
+        b["dim_g"] = None
     else:
-        b["dim_c"] = None
-    # dim_g is the second leg — ONLY for u_bar (two-legged) bars; null for right_angle.
-    b["dim_g"] = _format_inches_with_step(right_in, step_in=0.25) if (right_in > 0 and shape == "u_bar") else None
+        # A = short hook arm (null for straight bars)
+        b["dim_a"] = _format_inches_with_step(first_leg_in, step_in=0.25) if first_leg_in > 0 else None
+        # B = long main body / total length for straight bars
+        b["dim_b"] = _format_inches_with_step(main_in, step_in=0.25) if main_in > 0 else None
+        # For chart types 3/4 we expose the second leg as C (common shop notation).
+        if bend_chart_type in {"3", "4"} and right_in > 0:
+            b["dim_c"] = _format_inches_with_step(right_in, step_in=0.25)
+        else:
+            b["dim_c"] = None
+        # G = second hook arm — ONLY for u_bar (two-legged bars); null for right_angle / straight.
+        b["dim_g"] = _format_inches_with_step(second_leg_in, step_in=0.25) if second_leg_in > 0 else None
 
     # Cut lengths:
     # - cut_length_raw   = estimated cut length  (before bend deductions)
-    #     u_bar      → A + B + G  (both legs)
-    #     right_angle → A + B     (one leg; right_in is 0 for true right-angle bars)
-    #     straight   → A only
+    #     u_bar      → B + A + G  (body + both legs)
+    #     right_angle → B + A     (body + one hook leg)
+    #     straight   → B only     (no bends, no deduction)
     # - cut_length_final = fabricator cut length = raw − JIP deduction
     if shape == "u_bar":
         cut_raw_in = main_in + left_in + right_in
@@ -757,7 +806,9 @@ def _normalize_bar_row(bar: Dict[str, Any]) -> Dict[str, Any]:
         cut_raw_in = main_in + (left_in if left_in > 0 else right_in)
     else:
         cut_raw_in = main_in
-    jip_in = _bend_reduction_inches(b.get("bar_size"), bend_chart_type)
+    # Spiral bars are exported as SPI; we skip generic bend-table deduction
+    # here because spiral cut-length math needs full turn geometry inputs.
+    jip_in = 0.0 if bend_chart_type == "SPI" else _bend_reduction_inches(b.get("bar_size"), bend_chart_type)
     if bend_chart_type == "stirrup_per_90":
         # Stirrup table values are per 90-degree bend; multiply by bend count.
         bend_count = _estimate_stirrup_90_bend_count(
@@ -836,6 +887,11 @@ def _should_skip_callout(
         return True, "invalid_dimensions"
     if bar_type not in ("perimeter", "fixed_qty") and spacing_inches <= 0:
         return True, "invalid_spacing"
+    # Guard against cover-dimension annotations mis-read as bar spacing.
+    # True bar spacing is never ≤ 2in; values ≤ 2in are almost certainly a
+    # concrete-cover or clear-distance note (e.g., "2" CLR", "1½" COVER").
+    if bar_type == "grid" and 0 < spacing_inches <= 2:
+        return True, "spacing_too_small_likely_cover_notation"
     return False, None
 
 
@@ -945,6 +1001,15 @@ def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
         "flat washer",
         "bolt",
         "threaded rod",
+        # Seismic hooks are bend details on bar ends, not separate bar callouts.
+        # They describe the hook geometry of the vertical bars rather than a
+        # distinct bar quantity. Including them produces false rows.
+        "seismic hook",
+        # Concrete pourback / grout notes are construction-process annotations,
+        # not rebar callouts. They have no bar size or quantity.
+        "pourback",
+        "grout",
+        "pour-back",
     ]
     return any(tok in text for tok in hardware_tokens)
 
@@ -1007,6 +1072,19 @@ def _apply_support_height_rule(
     if not support_type:
         return entry
 
+    # Guard: double-mat standees/hairpins are spaced horizontally (each way or transverse)
+    # across the slab — their spacing_direction is NEVER "vertical".
+    # A "vertical" spacing_direction means the bar runs along a cage height (vertical
+    # longitudinal bar) and must NOT have its length overridden by the slab-standee formula
+    # even if the LLM mislabeled the location as "standees".
+    sd = str(rebar_callout.get("spacing_direction") or "").lower()
+    if "vertical" in sd:
+        logger.info(
+            "Skipping standee/hairpin height override for vertical-direction bar (likely cage vertical): %s",
+            rebar_callout.get("location"),
+        )
+        return entry
+
     thickness_str = dimensions.get("thickness")
     thickness_in = parse_dimension(thickness_str) if thickness_str else 0
     # Fallback: if thickness dimension was missed, recover it from callout notes.
@@ -1055,6 +1133,12 @@ def _is_support_location(location: str) -> bool:
 def _is_hooked_location(location: str) -> bool:
     """Determine if bars at this location get hooks (90° bends)."""
     loc = location.lower()
+    # Cage components never get auto-added hooks:
+    #   - vertical longitudinal bars (straight up the cage height)
+    #   - hoops / closed ties / stirrups (already have their own bend geometry)
+    #   - rack braces (straight or U-bar, hooks set by their own shape)
+    if any(tok in loc for tok in ['vertical', 'longitudinal', 'hoop', 'tie', 'rack brace', 'cage', 'stirrup']):
+        return False
     # Bottom mat and slab bars are straight — no hooks
     if 'bottom' in loc or 'slab' in loc:
         return False
@@ -1168,7 +1252,11 @@ def generate_bar_list_entry(
     spacing_inches = parse_spacing(spacing_str)
 
     spacing_direction = rebar_callout.get('spacing_direction', 'each way')
-    bar_size = rebar_callout.get('bar_size', '#4')
+    # If LLM returns "bar_size": null, rebar_callout.get('bar_size', '#4') returns None
+    # (the default only fires when the key is absent, not when the value is None).
+    # Fall back to '#4' so null-bar_size rows still appear in the barlist instead of
+    # being dropped by the regression scorer (which skips rows with empty BarSize).
+    bar_size = rebar_callout.get('bar_size') or '#4'
     location = rebar_callout.get('location', 'mat')
     bar_type = rebar_callout.get('bar_type', 'grid')
     hook_info = rebar_callout.get('hook_type')
@@ -1203,6 +1291,20 @@ def generate_bar_list_entry(
         spacing_direction = 'each way'
     if location is None:
         location = 'mat'
+
+    # Skip callouts where ALL three key fields are null — these are "ghost" rows
+    # where the LLM could not determine any bar information (e.g., notes say
+    # "No rebar callout visible" but the structure was still returned).
+    # Allowing these produces noise bars calculated from default spacing/dimensions.
+    _raw_bar_size = rebar_callout.get('bar_size')
+    _raw_quantity = rebar_callout.get('quantity')
+    _raw_spacing = rebar_callout.get('spacing')
+    if _raw_bar_size is None and _raw_quantity is None and _raw_spacing is None:
+        logger.info(
+            "Skipping ghost callout for '%s' (all key fields null: bar_size/quantity/spacing)",
+            structure_label or structure_ref or "unknown_structure",
+        )
+        return None
 
     # Defensive guard: if extraction missed essential numeric inputs,
     # skip this callout instead of generating noisy zero rows.
@@ -1250,25 +1352,116 @@ def generate_bar_list_entry(
     if bar_type == 'fixed_qty':
         qty = int(rebar_callout.get('quantity') or 0)
         if qty <= 0:
-            logger.info(
-                "Skipping fixed_qty callout for '%s': quantity=%s",
-                structure_label or structure_ref or "unknown_structure",
-                rebar_callout.get('quantity'),
-            )
-            return None
+            # Continuous spirals are always a single piece of steel regardless of turns/pitch.
+            # Prompt rule 19(a) says quantity=1, but LLM sometimes returns null.
+            # Recover: if the location or notes mentions spiral/continuous spiral, default qty=1.
+            loc_notes = f"{location} {rebar_callout.get('notes') or ''}".lower()
+            if any(tok in loc_notes for tok in ['spiral', 'cont. spiral', 'continuous spiral']):
+                qty = 1
+                logger.info(
+                    "Defaulting spiral fixed_qty to 1 for '%s' (LLM returned null quantity)",
+                    structure_label or structure_ref or "unknown_structure",
+                )
+            else:
+                logger.info(
+                    "Skipping fixed_qty callout for '%s': quantity=%s",
+                    structure_label or structure_ref or "unknown_structure",
+                    rebar_callout.get('quantity'),
+                )
+                return None
 
         # Determine bar length from spacing_direction (which axis the bars run along).
         # "longitudinal" / "length"  → bars span the LENGTH → length = WIDTH - clearance
         # "transverse"  / "width"    → bars span the WIDTH  → length = LENGTH - clearance
-        # "vertical"                 → bars span HEIGHT (walls) → keep width as height dim
+        # "vertical" + "longitudinal/vertical" location
+        #                            → cage vertical bars run the cage HEIGHT → use length/thickness
+        # "vertical" + hoop/tie location
+        #                            → hoop cut-length from cage WIDTH cross-section
         # "horizontal"               → bars span the LENGTH
         # "each way" or default      → use width as perpendicular (matches grid each-way logic)
         sd = str(spacing_direction or '').lower()
+        loc_lower = str(location or '').lower()
+
+        # ── Rack brace: diagonal U-bar for cage X-braces ──────────────────────
+        # Square/rectangular cage: gut = sqrt(A² + B²) − 2 × bar_diameter
+        # Round cage:              gut = ring_diameter  − 2 × bar_diameter
+        # The rack brace is a U-bar spanning the cage cross-section (corner-to-corner
+        # for square, or diameter for round).
+        #
+        # Per Vista Steel engineering notes (Dane Rios):
+        #   #N bar diameter = N/8 inches  (e.g. #4 → 0.5 in, #3 → 0.375 in)
+        #
+        # Dimension conventions in the LLM prompt (Example 10 / cage callouts):
+        #   dimensions.length   = cage cross-section dim (length or diameter)
+        #   dimensions.width    = cage cross-section dim (width or diameter — same as length for round)
+        #   dimensions.thickness = cage HEIGHT (always the vertical embedment / cage length)
+        #
+        # Round vs square detection: check callout notes for "round".
+        # Default (no keyword) → square/rectangular cage (Pythagorean diagonal).
+        if 'rack brace' in loc_lower:
+            bar_diam = _bar_diameter_in(bar_size)
+            notes_lower = str(rebar_callout.get('notes') or '').lower()
+            cross_a = width_inches    # one cross-section dimension (width or diameter)
+            cross_b = length_inches   # other cross-section dimension (length; NOT thickness)
+            is_round = 'round' in notes_lower
+            if not is_round and cross_a > 0 and cross_b > 0:
+                # Square or rectangular cage — diagonal gut via Pythagorean theorem.
+                gut_in = math.sqrt(cross_a ** 2 + cross_b ** 2) - 2.0 * bar_diam
+            elif cross_a > 0:
+                # Round cage (or square with only one cross-section dim given):
+                # gut = ring diameter minus 2 bar diameters.
+                gut_in = cross_a - 2.0 * bar_diam
+            else:
+                gut_in = 0.0
+            gut_in = max(0.0, gut_in)
+            leg_in = cross_a if cross_a > 0 else cross_b   # legs = cage cross-section width
+            gut_ft, gut_in_rem = divmod(int(round(gut_in)), 12)
+            gut_str = format_length(gut_ft, gut_in_rem)
+            leg_ft, leg_in_rem = divmod(int(round(leg_in)), 12)
+            leg_str = format_length(leg_ft, leg_in_rem)
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            return _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [{
+                    'quantity': qty,
+                    'bar_size': bar_size,
+                    'length': gut_str,      # gut of U-bar (the diagonal distance)
+                    'hook_left': leg_str,   # one leg of the U
+                    'hook_right': leg_str,  # opposite leg (symmetric)
+                    'location': location,
+                    'spacing': spacing_str,
+                    'bar_mark': mark,
+                    'description': f"rack brace (gut={gut_str}, legs={leg_str})",
+                    'row_bbox': rebar_callout.get('row_bbox'),
+                }]
+            })
+
         if 'transverse' in sd or 'width' in sd:
             primary_dim = length_inches
             fallback_dim = width_inches
+        elif 'vertical' in sd and any(tok in loc_lower for tok in [
+            # "verts" is common shorthand in cage drawings (e.g., "5 #5 verts").
+            # Using the substring "vert" intentionally catches both "vertical"
+            # and "verts" without relying on one exact spelling.
+            'vert', 'longitudinal',
+            # Keep existing recovery tokens for mis-labeled cage rows.
+            'standee', 'hoop', 'ring', 'tie', 'spiral', 'stirrup',
+            # Some rows only say "cage verticals"/"cage bars" in location text.
+            'cage',
+        ]):
+            # Cage bars that run or are spaced along the cage HEIGHT:
+            #   - vertical/longitudinal: bars run full cage height
+            #   - standees mislabeled as vertical: same height span
+            #   - hoop/ring/tie/spiral/stirrup: spacing counted over cage height
+            # All use length or thickness (cage height dimension) as the span.
+            primary_dim = length_inches if length_inches > 0 else thickness_inches
+            fallback_dim = width_inches
         else:
-            # longitudinal / horizontal / each way / default: perpendicular is the width
+            # longitudinal / horizontal / each way / default:
+            # perpendicular (bar cut-length) is the width
             primary_dim = width_inches
             fallback_dim = length_inches
 
@@ -1438,35 +1631,66 @@ def generate_bar_list_entry(
         bar1_mark = marks[0] if len(marks) >= 1 else 'auto'
         bar2_mark = marks[1] if len(marks) >= 2 else (marks[0] if len(marks) == 1 else 'auto')
 
-        entry = _prune_invalid_bars({
-            'structure_ref': structure_ref,
-            'structure_label': structure_label,
-            'structure_dimensions': dims_display,
-            'bars': [
-                {
-                    'quantity': qty_dir1,
-                    'bar_size': bar_size,
-                    'length': len_dir1,
-                    'hook_left': hook_left,
-                    'hook_right': hook_right,
-                    'location': location,
-                    'spacing': spacing_str,
-                    'bar_mark': bar1_mark,
-                    'description': f"{location} @{spacing_str}"
-                },
-                {
-                    'quantity': qty_dir2,
-                    'bar_size': bar_size,
-                    'length': len_dir2,
-                    'hook_left': hook_left,
-                    'hook_right': hook_right,
-                    'location': location,
-                    'spacing': spacing_str,
-                    'bar_mark': bar2_mark,
-                    'description': f"{location} @{spacing_str}"
-                }
-            ]
-        })
+        # Square-slab combine rule: when both directions produce identical bar
+        # lengths (length == width), the fabricator convention is to report
+        # all EW pieces as a single line item (total = dir1 + dir2).  This
+        # matches gold barlists that show e.g. "8 #4" for a 3'-6"×3'-6" slab
+        # @12" EW instead of two rows of "4 #4".
+        if len_dir1 == len_dir2:
+            logger.info(
+                "Square-slab grid combine: merging two EW directions into one "
+                "row (%d + %d = %d %s) for '%s' loc='%s'.",
+                qty_dir1, qty_dir2, qty_dir1 + qty_dir2, bar_size,
+                structure_label or structure_ref or "unknown", location,
+            )
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty_dir1 + qty_dir2,
+                        'bar_size': bar_size,
+                        'length': len_dir1,
+                        'hook_left': hook_left,
+                        'hook_right': hook_right,
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': bar1_mark,
+                        'description': f"{location} @{spacing_str} EW"
+                    }
+                ]
+            })
+        else:
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty_dir1,
+                        'bar_size': bar_size,
+                        'length': len_dir1,
+                        'hook_left': hook_left,
+                        'hook_right': hook_right,
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': bar1_mark,
+                        'description': f"{location} @{spacing_str}"
+                    },
+                    {
+                        'quantity': qty_dir2,
+                        'bar_size': bar_size,
+                        'length': len_dir2,
+                        'hook_left': hook_left,
+                        'hook_right': hook_right,
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': bar2_mark,
+                        'description': f"{location} @{spacing_str}"
+                    }
+                ]
+            })
         if entry:
             entry = _apply_support_height_rule(
                 entry=entry,
@@ -1496,6 +1720,15 @@ def generate_bar_list_entry(
         if 'transverse' in sd_lower or 'width' in sd_lower:
             # Transverse: count tie rings along the length, each bar spans the width.
             qty = calculate_bar_quantity(eff_length, spacing_inches)
+            bar_feet, bar_inches = calculate_bar_length(width_inches)
+        elif 'vertical' in sd_lower:
+            # Vertical: hoops / ties spaced along the cage HEIGHT (the "length" dimension
+            # of the cage element).  Each hoop's cut-length is derived from the cage
+            # cross-section width.  This mirrors "transverse" logic but on the vertical axis.
+            count_dim = (length_inches if length_inches > 0
+                         else (thickness_inches if thickness_inches > 0
+                               else eff_width))
+            qty = calculate_bar_quantity(count_dim, spacing_inches)
             bar_feet, bar_inches = calculate_bar_length(width_inches)
         else:
             # Longitudinal or default: count bar rows across the width, each bar runs the length.
@@ -1864,6 +2097,43 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     key, structure_label or structure_ref or "unknown"
                 )
         rebar_callouts = unique_callouts
+
+        # Prefer-explicit rule: when the LLM returns BOTH a grid (null-quantity)
+        # callout AND explicit fixed_qty callouts for the same (bar_size, location),
+        # discard the grid callout.  This handles a common nondeterminism pattern:
+        # the model sometimes emits a grid callout with no explicit count alongside
+        # one or more fixed_qty callouts that already capture the same bars from
+        # explicit drawing labels. Keeping the grid callout produces extra rows
+        # (the grid each-way branch emits TWO rows — one per direction) that inflate
+        # the prediction and hurt precision without adding any TP.
+        #
+        # Safety: we only drop the grid callout when at least one fixed_qty callout
+        # with an explicit positive quantity shares the same (bar_size, location).
+        _explicit_covered: set = set()
+        for c in rebar_callouts:
+            if c.get('bar_type') == 'fixed_qty' and (c.get('quantity') or 0) > 0:
+                _explicit_covered.add((
+                    str(c.get('bar_size') or '').strip().lower(),
+                    str(c.get('location') or '').strip().lower(),
+                ))
+        if _explicit_covered:
+            filtered_callouts = []
+            for c in rebar_callouts:
+                if c.get('bar_type') == 'grid' and c.get('quantity') is None:
+                    key = (
+                        str(c.get('bar_size') or '').strip().lower(),
+                        str(c.get('location') or '').strip().lower(),
+                    )
+                    if key in _explicit_covered:
+                        logger.info(
+                            "Dropping grid/null callout for '%s' loc='%s' — "
+                            "explicit fixed_qty callout already covers these bars.",
+                            structure_label or structure_ref or "unknown",
+                            c.get('location'),
+                        )
+                        continue
+                filtered_callouts.append(c)
+            rebar_callouts = filtered_callouts
 
         propagated_marks = _propagate_marks_within_structure(rebar_callouts)
         for callout, bar_marks in zip(rebar_callouts, propagated_marks):

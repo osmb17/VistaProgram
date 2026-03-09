@@ -171,6 +171,8 @@ def export_html_barlist(
                 "jip":    b.jip_deduction or "—",
                 "needs_review":   bool(b.needs_review),
                 "review_reason":  b.needs_review_reason or "",
+                "evidence_text":  str(b.evidence_text or ""),
+                "description":    str(b.description or ""),
                 "page":       pg,
                 "ymin":       ymin_pct,
                 "ymax":       ymax_pct,
@@ -242,56 +244,59 @@ def _build_html(
 <title>Cnstruct — Interactive Barlist{title_suffix}</title>
 <style>
   :root {{
-    --bg: #0f1117;
-    --surface: #1a1d26;
-    --surface2: #222636;
-    --border: #2e3347;
-    --accent: #3d8ef8;
-    --accent2: #5ba8ff;
-    --text: #e2e8f0;
-    --text-dim: #8892a4;
-    --green: #34d399;
-    --yellow: #fbbf24;
-    --red: #f87171;
-    --orange: #fb923c;
-    --row-hover: #252a3a;
-    --row-active: #1e2d4a;
+    --bg: #ffffff;
+    --surface: #fafafa;
+    --surface2: #f5f5f5;
+    --border: #e5e5e5;
+    --border-strong: #d4d4d4;
+    --accent: #0a0a0a;
+    --accent-subtle: rgba(10,10,10,0.08);
+    --text: #0a0a0a;
+    --text-dim: #737373;
+    --text-muted: #a3a3a3;
+    --row-hover: #f9f9f9;
+    --row-active: #f0f0f0;
+    --dim-color: #404040;
+    --cl-fab-color: #1a1a1a;
+    --cl-est-color: #525252;
   }}
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
     background: var(--bg);
     color: var(--text);
     height: 100vh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    font-size: 13px;
   }}
 
   /* ── Header ── */
   header {{
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    padding: 12px 20px;
+    background: #0a0a0a;
+    border-bottom: 1px solid #1a1a1a;
+    padding: 0 20px;
+    height: 52px;
     display: flex;
     align-items: center;
     gap: 16px;
     flex-shrink: 0;
   }}
   .logo {{
-    width: 32px; height: 32px;
-    background: var(--accent);
-    border-radius: 6px;
+    width: 28px; height: 28px;
+    background: #ffffff;
+    border-radius: 5px;
     display: flex; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 14px; color: #fff; letter-spacing: -1px;
+    font-weight: 900; font-size: 10px; color: #0a0a0a; letter-spacing: -0.5px;
     flex-shrink: 0;
   }}
-  header h1 {{ font-size: 15px; font-weight: 600; color: var(--text); }}
-  header .sub {{ font-size: 12px; color: var(--text-dim); margin-top: 1px; }}
-  .stats {{ margin-left: auto; display: flex; gap: 20px; }}
+  header h1 {{ font-size: 14px; font-weight: 700; color: #ffffff; letter-spacing: -0.2px; }}
+  header .sub {{ font-size: 11.5px; color: #737373; margin-top: 1px; }}
+  .stats {{ margin-left: auto; display: flex; gap: 24px; }}
   .stat {{ text-align: right; }}
-  .stat-val {{ font-size: 16px; font-weight: 700; color: var(--accent2); }}
-  .stat-lbl {{ font-size: 11px; color: var(--text-dim); }}
+  .stat-val {{ font-size: 15px; font-weight: 700; color: #ffffff; }}
+  .stat-lbl {{ font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.05em; }}
 
   /* ── Main ── */
   .main {{ display: flex; flex: 1; overflow: hidden; }}
@@ -303,42 +308,81 @@ def _build_html(
     flex-direction: column;
     border-right: 1px solid var(--border);
     overflow: hidden;
+    background: var(--bg);
   }}
   .panel-header {{
-    padding: 10px 16px;
+    padding: 8px 16px;
     background: var(--surface2);
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 10.5px;
+    font-weight: 700;
     color: var(--text-dim);
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.07em;
     flex-shrink: 0;
   }}
   .panel-header .dot {{
-    width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
     flex-shrink: 0;
   }}
 
   /* Structure info strip */
   .struct-bar {{
-    background: var(--surface2);
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
-    padding: 6px 14px;
+    padding: 6px 14px 0 14px;
     font-size: 11px;
     color: var(--text-dim);
-    display: flex;
-    gap: 16px;
-    flex-wrap: wrap;
     flex-shrink: 0;
-    min-height: 28px;
+  }}
+  .struct-bar-row {{
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
     align-items: center;
+    min-height: 24px;
+    padding-bottom: 5px;
+  }}
+  .struct-bar-row + .struct-bar-row {{
+    border-top: 1px solid var(--border);
+    padding-top: 5px;
   }}
   .struct-bar span {{ white-space: nowrap; }}
   .struct-bar .val {{ color: var(--text); font-weight: 600; }}
+  .struct-bar .tag {{
+    background: var(--surface2);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    padding: 1px 7px;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }}
+  .struct-bar .tag-loc {{
+    background: var(--surface2);
+    border-color: var(--border-strong);
+    color: #404040;
+  }}
+  .struct-bar .tag-warn {{
+    background: #fef9ec;
+    border-color: #fde68a;
+    color: #7c4a03;
+  }}
+  .struct-bar .evidence-text {{
+    font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--text-dim);
+    font-style: italic;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 340px;
+    flex-shrink: 1;
+  }}
 
   /* Table */
   .table-wrap {{ overflow-y: auto; flex: 1; }}
@@ -346,13 +390,13 @@ def _build_html(
   thead th {{
     position: sticky; top: 0; z-index: 2;
     background: var(--surface2);
-    border-bottom: 2px solid var(--border);
-    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-strong);
+    padding: 7px 10px;
     text-align: left;
-    font-size: 11px; font-weight: 600;
+    font-size: 10px; font-weight: 700;
     color: var(--text-dim);
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     white-space: nowrap;
     user-select: none;
   }}
@@ -365,38 +409,40 @@ def _build_html(
   tbody tr:hover {{ background: var(--row-hover); }}
   tbody tr.active {{
     background: var(--row-active);
-    outline: 1px solid var(--accent);
-    outline-offset: -1px;
+    box-shadow: inset 2px 0 0 var(--accent);
   }}
-  td {{ padding: 9px 10px; vertical-align: middle; }}
+  td {{ padding: 8px 10px; vertical-align: middle; }}
   td.center {{ text-align: center; }}
 
   /* Structure group divider row */
   tr.struct-group-row {{
-    background: var(--surface);
+    background: var(--surface2);
     cursor: default !important;
-    outline: none !important;
   }}
-  tr.struct-group-row:hover {{ background: var(--surface) !important; }}
+  tr.struct-group-row:hover {{ background: var(--surface2) !important; }}
   tr.struct-group-row td {{
     padding: 5px 10px;
     font-size: 10px; font-weight: 700;
-    color: var(--accent2);
+    color: var(--text-dim);
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.07em;
     border-bottom: 1px solid var(--border);
   }}
 
   /* Mark cell */
-  .mark-cell {{ display: flex; align-items: center; gap: 8px; }}
+  .mark-cell {{ display: flex; align-items: center; gap: 7px; }}
   .mark-num {{
     background: var(--accent);
-    color: #fff; font-weight: 700; font-size: 12px;
-    width: 24px; height: 24px; border-radius: 5px;
+    color: #fff; font-weight: 700; font-size: 11px;
+    width: 22px; height: 22px; border-radius: 4px;
     display: flex; align-items: center; justify-content: center;
     flex-shrink: 0;
   }}
-  .mark-num.review {{ background: var(--orange); }}
+  .mark-num.review {{
+    background: transparent;
+    color: #7c4a03;
+    border: 1.5px solid #fde68a;
+  }}
   .shape-svg {{ flex-shrink: 0; }}
 
   /* Badges */
@@ -404,55 +450,55 @@ def _build_html(
     display: inline-block; padding: 2px 7px; border-radius: 4px;
     font-size: 10px; font-weight: 600; white-space: nowrap;
   }}
-  .badge-straight {{ background: rgba(52,211,153,0.15); color: var(--green);  border: 1px solid rgba(52,211,153,0.3); }}
-  .badge-right    {{ background: rgba(59,130,246,0.15); color: #60a5fa;        border: 1px solid rgba(59,130,246,0.3); }}
-  .badge-ubar     {{ background: rgba(167,139,250,0.15); color: #c4b5fd;       border: 1px solid rgba(167,139,250,0.3); }}
+  .badge-straight {{ background: var(--surface2); color: var(--text-dim); border: 1px solid var(--border); }}
+  .badge-right    {{ background: var(--surface2); color: var(--text);     border: 1px solid var(--border-strong); }}
+  .badge-ubar     {{ background: #0a0a0a;          color: #ffffff;         border: 1px solid #0a0a0a; }}
 
-  .dim    {{ font-family: 'SF Mono', Consolas, monospace; font-size: 12px; color: var(--text); }}
-  .dim-na {{ color: var(--border); }}
-  .cl-est {{ color: var(--yellow); font-family: monospace; font-size: 12px; }}
-  .cl-fab {{ color: var(--green);  font-family: monospace; font-size: 12px; font-weight: 600; }}
-  .cl-jip {{ color: var(--red);    font-family: monospace; font-size: 11px; }}
-  .location-text {{ font-size: 11.5px; color: var(--text-dim); max-width: 120px; line-height: 1.3; }}
+  .dim    {{ font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace; font-size: 11.5px; color: var(--dim-color); }}
+  .dim-na {{ color: var(--text-muted); }}
+  .cl-est {{ color: var(--cl-est-color); font-family: monospace; font-size: 11.5px; }}
+  .cl-fab {{ color: var(--cl-fab-color); font-family: monospace; font-size: 11.5px; font-weight: 700; }}
+  .cl-jip {{ color: var(--text-muted); font-family: monospace; font-size: 11px; }}
+  .location-text {{ font-size: 11px; color: var(--text-dim); max-width: 120px; line-height: 1.3; }}
 
-  /* ── Right panel: PDF viewer ── */
-  .right-panel {{ flex: 1; display: flex; flex-direction: column; overflow: hidden; }}
+  /* ── Right panel ── */
+  .right-panel {{ flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }}
 
   /* Zoom bar */
   .zoom-bar {{
-    padding: 6px 12px;
+    padding: 5px 12px;
     background: var(--surface2);
     border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 8px;
-    font-size: 12px; color: var(--text-dim);
+    font-size: 11.5px; color: var(--text-dim);
     flex-shrink: 0;
   }}
   .zoom-btn {{
-    background: var(--surface); border: 1px solid var(--border);
-    color: var(--text); width: 26px; height: 26px; border-radius: 5px;
+    background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); width: 25px; height: 25px; border-radius: 5px;
     cursor: pointer; font-size: 14px;
     display: flex; align-items: center; justify-content: center;
-    transition: border-color 0.15s;
+    transition: border-color 0.12s, background 0.12s;
   }}
-  .zoom-btn:hover {{ border-color: var(--accent); }}
+  .zoom-btn:hover {{ border-color: var(--accent); background: var(--surface2); }}
   .zoom-btn.text {{ width: auto; padding: 0 8px; font-size: 11px; font-weight: 600; }}
 
-  /* Page switcher buttons */
+  /* Page switcher */
   .page-btn {{
-    background: var(--surface); border: 1px solid var(--border);
+    background: var(--bg); border: 1px solid var(--border);
     color: var(--text-dim); padding: 1px 8px; border-radius: 4px;
-    font-size: 11px; cursor: pointer; transition: all 0.15s;
+    font-size: 11px; cursor: pointer; transition: all 0.12s;
   }}
-  .page-btn:hover {{ border-color: var(--accent); color: var(--text); }}
+  .page-btn:hover {{ border-color: var(--border-strong); color: var(--text); }}
   .page-btn.active {{ background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }}
 
-  #zoom-level {{ min-width: 38px; text-align: center; font-weight: 600; color: var(--text); }}
+  #zoom-level {{ min-width: 36px; text-align: center; font-weight: 600; color: var(--text); }}
   #active-bar-label {{ margin-left: auto; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
 
   /* Viewer */
   .viewer-wrap {{
     flex: 1; overflow: auto; position: relative;
-    background: #1a1a2e;
+    background: #ebebeb;
   }}
   .img-container {{
     position: relative; display: inline-block; min-width: 100%;
@@ -461,43 +507,61 @@ def _build_html(
     display: block; width: 100%; height: auto;
   }}
 
-  /* Highlight overlay — full-width band (fallback) or tight bbox */
+  /* Highlight overlay */
+  @keyframes hl-pulse {{
+    0%   {{ box-shadow: 0 0 0 0 rgba(10,10,10,0.4); }}
+    60%  {{ box-shadow: 0 0 0 7px rgba(10,10,10,0); }}
+    100% {{ box-shadow: 0 0 0 0 rgba(10,10,10,0); }}
+  }}
   .highlight-box {{
     position: absolute;
     pointer-events: none;
-    background: rgba(61,142,248,0.18);
-    border-top: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    transition: top 0.2s ease, left 0.2s ease, width 0.2s ease, height 0.2s ease, opacity 0.2s ease;
+    background: rgba(10,10,10,0.06);
+    border-top: 2px solid #0a0a0a;
+    border-bottom: 2px solid #0a0a0a;
+    transition: top 0.18s ease, left 0.18s ease, width 0.18s ease, height 0.18s ease, opacity 0.18s ease;
     opacity: 0;
   }}
-  /* Tight bbox mode adds left+right borders too */
   .highlight-box.tight {{
-    border-left: 2px solid var(--accent);
-    border-right: 2px solid var(--accent);
+    border-left: 2px solid #0a0a0a;
+    border-right: 2px solid #0a0a0a;
     border-radius: 3px;
+    background: rgba(10,10,10,0.08);
   }}
-  .highlight-box.visible {{ opacity: 1; }}
+  .highlight-box.visible {{
+    opacity: 1;
+    animation: hl-pulse 0.75s ease-out;
+  }}
   .hl-label {{
-    position: absolute; top: -24px; left: 8px;
-    background: var(--accent); color: #fff;
-    font-size: 11px; font-weight: 700;
-    padding: 2px 8px; border-radius: 4px 4px 0 0;
+    position: absolute; top: -24px; left: 0;
+    background: #0a0a0a; color: #ffffff;
+    font-size: 10.5px; font-weight: 700;
+    padding: 2px 10px; border-radius: 4px 4px 0 0;
     white-space: nowrap;
+    max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .hl-evidence {{
+    position: absolute; bottom: -20px; left: 0;
+    background: #0a0a0a; color: #e5e5e5;
+    font-size: 9.5px; font-weight: 500; font-family: 'SF Mono', Consolas, monospace;
+    padding: 2px 8px; border-radius: 0 0 4px 4px;
+    white-space: nowrap; max-width: 380px;
+    overflow: hidden; text-overflow: ellipsis;
   }}
 
   /* Intro tip */
   .intro-overlay {{
     position: absolute; top: 50%; left: 50%;
     transform: translate(-50%, -50%);
-    background: rgba(15,17,23,0.85);
+    background: rgba(255,255,255,0.92);
     border: 1px solid var(--border); border-radius: 10px;
     padding: 18px 24px; text-align: center;
     pointer-events: none; transition: opacity 0.3s;
+    backdrop-filter: blur(4px);
   }}
   .intro-overlay.hidden {{ opacity: 0; }}
   .intro-overlay p {{ font-size: 13px; color: var(--text-dim); line-height: 1.6; }}
-  .intro-overlay .arrow {{ font-size: 22px; color: var(--accent); }}
+  .intro-overlay .arrow {{ font-size: 20px; margin-bottom: 4px; }}
 
   /* No image placeholder */
   .no-page {{
@@ -505,27 +569,27 @@ def _build_html(
     transform: translate(-50%, -50%);
     text-align: center; color: var(--text-dim);
   }}
-  .no-page .icon {{ font-size: 40px; margin-bottom: 10px; }}
+  .no-page .icon {{ font-size: 36px; margin-bottom: 10px; opacity: 0.4; }}
   .no-page p {{ font-size: 13px; line-height: 1.7; }}
 
   /* Scrollbars */
-  ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
-  ::-webkit-scrollbar-track {{ background: var(--bg); }}
-  ::-webkit-scrollbar-thumb {{ background: var(--border); border-radius: 3px; }}
-  ::-webkit-scrollbar-thumb:hover {{ background: #3d4460; }}
+  ::-webkit-scrollbar {{ width: 5px; height: 5px; }}
+  ::-webkit-scrollbar-track {{ background: transparent; }}
+  ::-webkit-scrollbar-thumb {{ background: var(--border-strong); border-radius: 3px; }}
+  ::-webkit-scrollbar-thumb:hover {{ background: #b0b0b0; }}
 </style>
 </head>
 <body>
 
 <header>
-  <div class="logo">VS</div>
+  <div class="logo">CN</div>
   <div>
-    <h1>Vista Steel — Barlist{title_suffix}</h1>
+    <h1>cnstruct — Barlist{title_suffix}</h1>
     <div class="sub">{pdf_name}</div>
   </div>
   <div class="stats">
     <div class="stat"><div class="stat-val">{struct_count}</div><div class="stat-lbl">Structures</div></div>
-    <div class="stat"><div class="stat-val">{mark_count}</div><div class="stat-lbl">Bar Marks</div></div>
+    <div class="stat"><div class="stat-val">{mark_count}</div><div class="stat-lbl">Marks</div></div>
     <div class="stat"><div class="stat-val">{total_qty}</div><div class="stat-lbl">Total Pcs</div></div>
     <div class="stat"><div class="stat-val">{sizes_str}</div><div class="stat-lbl">Sizes</div></div>
   </div>
@@ -540,7 +604,9 @@ def _build_html(
       Barlist — Click any row to inspect in drawing
     </div>
     <div class="struct-bar" id="struct-info-bar">
-      <span style="color:var(--text-dim);font-style:italic">Select a bar to see structure info</span>
+      <div class="struct-bar-row" id="struct-bar-row1">
+        <span style="color:var(--text-dim);font-style:italic">Select a bar to see structure info</span>
+      </div>
     </div>
     <div class="table-wrap">
       <table id="bar-table">
@@ -577,7 +643,7 @@ def _build_html(
       <span id="active-bar-label">No bar selected</span>
     </div>
     <div class="panel-header">
-      <div class="dot" style="background:var(--yellow)"></div>
+      <div class="dot"></div>
       Source Drawing — {pdf_name}
     </div>
     <div class="viewer-wrap" id="viewer">
@@ -585,6 +651,7 @@ def _build_html(
         <img id="pdf-img" src="" alt="" style="display:none" draggable="false">
         <div class="highlight-box" id="highlight-box">
           <span class="hl-label" id="hl-label"></span>
+          <span class="hl-evidence" id="hl-evidence" style="display:none"></span>
         </div>
         <div class="intro-overlay" id="intro-overlay">
           <div class="arrow">👆</div>
@@ -608,17 +675,17 @@ const PAGE_LIST = {page_list_json};
 // ── SVG bar shapes ────────────────────────────────────────────────────────
 function svgStraight() {{
   return `<svg class="shape-svg" width="36" height="18" viewBox="0 0 36 18">
-    <line x1="2" y1="9" x2="34" y2="9" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="2" y1="9" x2="34" y2="9" stroke="#525252" stroke-width="2.5" stroke-linecap="round"/>
   </svg>`;
 }}
 function svgRightAngle() {{
   return `<svg class="shape-svg" width="36" height="24" viewBox="0 0 36 24">
-    <polyline points="2,22 2,4 34,4" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="2,22 2,4 34,4" fill="none" stroke="#0a0a0a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 }}
 function svgUBar() {{
   return `<svg class="shape-svg" width="36" height="24" viewBox="0 0 36 24">
-    <path d="M2,4 L2,20 Q2,22 4,22 L32,22 Q34,22 34,20 L34,4" fill="none" stroke="#c4b5fd" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M2,4 L2,20 Q2,22 4,22 L32,22 Q34,22 34,20 L34,4" fill="none" stroke="#0a0a0a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 }}
 function getShapeSvg(shape) {{
@@ -663,7 +730,7 @@ BARS.forEach((b, idx) => {{
       </div>
     </td>
     <td class="center" style="font-weight:600">${{b.qty}}</td>
-    <td class="center" style="font-weight:700;color:var(--accent2)">${{b.size}}</td>
+    <td class="center" style="font-weight:700">${{b.size}}</td>
     <td>${{getBadge(b.shape, b.bend_type, b.bend_chart)}}</td>
     <td class="center dim">${{b.A}}</td>
     <td class="center dim${{b.B === '—' ? ' dim-na' : ''}}">${{b.B}}</td>
@@ -724,11 +791,26 @@ function loadPage(pnum) {{
 // ── Update structure info bar ─────────────────────────────────────────────
 function updateStructBar(b) {{
   const bar = document.getElementById('struct-info-bar');
-  let parts = [];
-  if (b.struct_label) parts.push(`Structure = <span class="val">${{b.struct_label}}</span>`);
-  if (b.struct_dims)  parts.push(`<span class="val">${{b.struct_dims}}</span>`);
-  if (b.page)         parts.push(`Page <span class="val">${{b.page}}</span>`);
-  bar.innerHTML = parts.map(p => `<span>${{p}}</span>`).join('');
+
+  // Row 1: structure-level context
+  let row1 = [];
+  if (b.struct_label) row1.push(`<span class="tag">${{b.struct_label}}</span>`);
+  if (b.struct_dims)  row1.push(`<span style="font-weight:600;color:var(--text)">${{b.struct_dims}}</span>`);
+  if (b.page)         row1.push(`<span>Pg <span class="val">${{b.page}}</span></span>`);
+
+  // Row 2: selected bar details
+  let row2 = [];
+  if (b.location)  row2.push(`<span class="tag tag-loc">${{b.location}}</span>`);
+  if (b.size)      row2.push(`<span>Size <span class="val">${{b.size}}</span></span>`);
+  if (b.qty)       row2.push(`<span>Qty <span class="val">${{b.qty}}</span> pcs</span>`);
+  if (b.spacing && b.spacing !== '—' && b.spacing !== '') row2.push(`<span>Spacing <span class="val">${{b.spacing}}</span></span>`);
+  if (b.fab_cl && b.fab_cl !== '—') row2.push(`<span>Cut Length <span class="val">${{b.fab_cl}}</span></span>`);
+  if (b.needs_review && b.review_reason) row2.push(`<span class="tag tag-warn">⚠ ${{b.review_reason}}</span>`);
+  if (b.evidence_text) row2.push(`<span class="evidence-text" title="${{b.evidence_text}}">"${{b.evidence_text}}"</span>`);
+
+  let html = `<div class="struct-bar-row" id="struct-bar-row1">${{row1.map(p=>`<span>${{p}}</span>`).join('')}}</div>`;
+  if (row2.length) html += `<div class="struct-bar-row" id="struct-bar-row2">${{row2.join('')}}</div>`;
+  bar.innerHTML = html;
 }}
 
 // ── Select bar ────────────────────────────────────────────────────────────
@@ -785,8 +867,24 @@ function applyHighlight(b, box, label) {{
 
   box.style.top    = topPx + 'px';
   box.style.height = htPx  + 'px';
+
+  // Re-trigger pulse animation on every new selection
+  box.classList.remove('visible');
+  void box.offsetWidth;  // force reflow so animation restarts
   box.classList.add('visible');
+
   if (label) label.textContent = `Mark ${{b.mark}} — ${{b.qty}} pcs ${{b.size}}`;
+
+  // Show evidence text below the highlight box
+  const evEl = document.getElementById('hl-evidence');
+  if (evEl) {{
+    if (b.evidence_text) {{
+      evEl.textContent = '📍 ' + b.evidence_text;
+      evEl.style.display = 'block';
+    }} else {{
+      evEl.style.display = 'none';
+    }}
+  }}
 }}
 
 // ── Refresh highlight after zoom/resize ──────────────────────────────────

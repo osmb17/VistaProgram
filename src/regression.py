@@ -112,18 +112,24 @@ def _set_prf(pred: Set[str], exp: Set[str]) -> Tuple[int, int, int, float, float
     return tp, pred_total, exp_total, precision, recall, f1
 
 
-def _load_manifest_pairs(manifest_csv: Path) -> List[Pair]:
+def _load_manifest_pairs(manifest_csv: Path, include_statuses: Optional[Set[str]] = None) -> List[Pair]:
     """
-    Load only confirmed pairs from manifest.
+    Load manifest pairs filtered by pair_status.
 
     Guardrail:
-    - We intentionally skip non-confirmed rows so noisy/unverified pairs
-      do not pollute regression metrics.
+    - Default behavior keeps legacy semantics ("confirmed" only).
+    - Callers can explicitly include additional statuses (e.g. candidate)
+      when they want broader coverage runs.
     """
+    statuses = {s.strip().lower() for s in (include_statuses or {"confirmed"}) if str(s).strip()}
+    if not statuses:
+        statuses = {"confirmed"}
+
     pairs: List[Pair] = []
     with open(manifest_csv, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            if row.get("pair_status") != "confirmed":
+            pair_status = str(row.get("pair_status") or "").strip().lower()
+            if pair_status not in statuses:
                 continue
             input_pdf = (row.get("input_pdf") or "").strip()
             expected_pdf = (row.get("expected_pdf") or "").strip()
@@ -218,6 +224,7 @@ def run_regression(
     out_dir: Path,
     model: str = "claude-sonnet-4-5-20250929",
     manifest_csv: Optional[Path] = None,
+    pair_statuses: Optional[Set[str]] = None,
     ocr: bool = False,
     max_cases: Optional[int] = None,
     case_retries: int = 1,
@@ -232,11 +239,12 @@ def run_regression(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest = manifest_csv or (gold_dir / "pair_manifest.csv")
-    pairs = _load_manifest_pairs(manifest)
+    pairs = _load_manifest_pairs(manifest, include_statuses=pair_statuses)
     if max_cases is not None and max_cases > 0:
         pairs = pairs[:max_cases]
 
-    logger.info("Regression start: %d confirmed pair(s)", len(pairs))
+    status_label = ",".join(sorted({s.strip().lower() for s in (pair_statuses or {"confirmed"}) if str(s).strip()}))
+    logger.info("Regression start: %d pair(s) [pair_status in: %s]", len(pairs), status_label or "confirmed")
     rows: List[Dict[str, object]] = []
     consecutive_infra_failures = 0
     infra_abort_threshold = 2

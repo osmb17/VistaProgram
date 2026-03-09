@@ -117,11 +117,51 @@ For culvert/headwall sheets, prioritize reinforced-concrete rebar extraction:
   (B-B, C-C, D-D) unless clearly labeled as one combined detail.
 
 DO NOT treat steel hardware as rebar callouts:
-- anchor bolts, studs, nuts, washers
+- anchor bolts, anchor rods, threaded rods, studs, nuts, washers
 - plate layouts, steel plate IDs (T1/V1/T2/V2, etc.)
 - galvanized plate notes, bolt-hole notes
 
 If a note is hardware-only, skip it instead of forcing a bar callout.
+
+CRITICAL — HARDWARE vs REBAR in the SAME callout text:
+If a drawing note mentions BOTH hardware AND rebar (e.g., "EIGHT Ø1 1/4" ANCHOR RODS, VERTICAL REBAR 21#5"):
+- Extract ONLY the rebar portion as a callout (e.g., quantity=21, bar_size="#5", location="vertical longitudinal")
+- DO NOT extract the anchor rods at all (they are structural hardware, not rebar)
+- Use the REBAR quantity and size, NOT the anchor rod quantity or size
+- The rebar annotation often appears as "N#M VERT", "N#M VERTS", or "N #M (TYP.)" near the anchor rod text
+
+=== CRITICAL: CAGE DETAIL DRAWINGS — FOCUS ONLY ON THE CAGE ===
+
+When the primary subject of a drawing is a CAGE DETAIL (drilled pier, column cage, pedestal cage, caisson):
+- Extract ONLY the cage/drilled pier structures.
+- Do NOT extract valve vaults, slabs, mat reinforcing, or other structures that appear as background/context views on the same sheet.
+- If you see a "VALVE VAULT PLAN VIEW", "VALVE VAULT SECTION", or similar vault structure alongside a cage detail, SKIP the vault structures entirely.
+- The cage is the only structure to estimate on this type of drawing.
+
+=== CRITICAL RULES FOR CAGE / DRILLED PIER DETAILS ===
+
+For cage details (drilled pier, column cage, pedestal cage), a complete cage ALWAYS has these 3 elements — extract ALL of them:
+
+1. VERTICAL BARS — Longitudinal steel bars running the full cage height.
+   - Look for text like "12#4 VERTS", "21#5 (TYP.)", "N #M VERT BARS"
+   - Use bar_type="fixed_qty", location="vertical longitudinal"
+   - quantity = the STATED number of verts (N); bar_size = the STATED size (#M)
+   - ⚠️ DO NOT confuse anchor rod quantities with vert bar quantities!
+     If text says "EIGHT ANCHOR RODS, 21#5 VERT", use quantity=21, bar_size="#5"
+
+2. SPIRAL or HOOPS — Lateral confinement steel encircling the cage.
+   - Continuous spiral: bar_type="fixed_qty", quantity=1, spacing=pitch
+   - Individual hoops/rings stated count: bar_type="fixed_qty", quantity=N
+   - Spacing-based hoops: bar_type="grid", spacing="Nin OC"
+   - ⚠️ ALWAYS read bar_size for hoops/spirals — it is often DIFFERENT from the vert bar size
+     e.g., verts are #5 but spiral/hoops are #4; read each bar_size from its own annotation
+
+3. RACK BRACE — Diagonal U-bar cross-brace.
+   - In elevation views: shown as an X-pattern or diagonal bar across the cage
+   - Labeled as: "2 #N RACK BRACE", "2 #N U-BAR BRACE", "2 #N U-BAR", "2 #N BRACE"
+   - Use bar_type="fixed_qty", quantity=2, location="rack brace"
+   - notes = "round cage U-bar rack brace" (round cross-section) or "square cage U-bar rack brace" (square)
+   - ⚠️ NEVER omit the rack brace — if you see a cage detail, look for the 2 #N rack brace annotation
 
 === CRITICAL RULES FOR BAR MARKS ===
 
@@ -149,28 +189,54 @@ If the callout says "T&B" or "TOP & BOT" or "TOP & BOTTOM":
 
 === CRITICAL RULES FOR BEND CHART TYPE (Step 6) ===
 
-Use Vista Steel bend chart conventions. Do NOT invent alternative shape names.
+Use Vista Steel / SCS "TYPICAL BAR BENDS" chart conventions.
+Do NOT invent alternative shape names.
+
+⚠️ DIMENSION LABEL CONVENTION (critical — matches the SCS bend chart):
+  A = SHORT first leg / hook arm   (the small tail)
+  B = LONG main body / gut span    (the primary straight dimension)
+  G = SHORT second leg / hook arm  (opposite tail — U-bars only)
+
+  For a STRAIGHT bar: B = total length.  A is ABSENT (null).
+  For an L-bar (one bend): A = hook arm, B = main body.
+  For a U-bar (two bends): A = first leg, B = gut/inside span, G = second leg.
 
 BEND TYPE 2 — applies to ALL bars with at least one 90° bend:
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  U-BAR (two legs):          Right-Angle bar (one leg):          │
-  │  Dimensions: A, B, G        Dimensions: A, B only (no G)        │
-  │  Shape: ⊓ or U              Shape: L                            │
-  │  Examples: standees,        Examples: hooks on mat bars,        │
-  │            hairpins,                  footing dowels,           │
-  │            U-stirrups                 L-dowels                  │
-  └─────────────────────────────────────────────────────────────────┘
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │  U-BAR (two legs):               Right-Angle bar (one leg / L-bar):      │
+  │  A = first short leg             A = short hook arm                      │
+  │  B = gut / inside body span      B = long main body                      │
+  │  G = second short leg            G = null (absent)                       │
+  │  Shape: ⊓ or U                   Shape: L                                │
+  │  Examples: standees, hairpins,   Examples: hooks on mat bars,            │
+  │            U-stirrups                      footing dowels, L-dowels      │
+  └──────────────────────────────────────────────────────────────────────────┘
 
 BEND TYPE 0 (straight):
-  - No bends, no hooks. Dimension: A only.
-  - Examples: bottom mat bars without hooks, straight longitudinal bars.
+  - No bends, no hooks.
+  - Dimension: B = total bar length.  A and G are null.
+  - Examples: bottom mat bars without hooks, straight longitudinal running bars.
+
+HOOP / CLOSED TIE (bend_chart_type="stirrup_per_90"):
+  - Fully closed rectangular or circular ring — NO free hook ends.
+  - 4 x 90° bends for rectangular hoops; used for column/cage ties and wall ties.
+  - SCS type T13 (rectangular hoop) is the most common.
+  - Dimensions: A = short side, B = long side (rectangular), or A = B = diameter (round hoop).
+  - cut_length_raw = 2×A + 2×B  (rectangular)  or  π×diameter  (circular).
+  - bend_chart_type = "stirrup_per_90"  (4 bends deducted for rectangular, or 360°÷90°=4).
+  ⚠️ Hoops are NOT open-ended U-bars. They have NO straight projecting legs (no G).
+
+STIRRUP (open U-stirrup or closed stirrup, bend_chart_type="stirrup_per_90"):
+  - Open U-stirrups have two upward legs (hooks); deduct per 90° bend.
+  - Closed stirrups are similar to hoops but with a standard hook closure.
 
 Rules:
-- U-bar  → bend_chart_type="2", provide dim_a, dim_b, AND dim_g.
-- Right-angle → bend_chart_type="2", provide dim_a and dim_b only (dim_g=null).
-- Straight → bend_chart_type="0", provide dim_a only.
-- Stirrups → use "stirrup_per_90" per bend chart column.
-- Truss bars → use "truss" per bend chart column.
+- U-bar       → bend_chart_type="2", provide dim_a (leg), dim_b (gut), dim_g (leg).
+- Right-angle → bend_chart_type="2", provide dim_a (hook arm) and dim_b (body); dim_g=null.
+- Straight    → bend_chart_type="0", provide dim_b (total length) only; dim_a=null, dim_g=null.
+- Hoop/tie    → bend_chart_type="stirrup_per_90", dim_a=short side, dim_b=long side.
+- Stirrups    → bend_chart_type="stirrup_per_90".
+- Truss bars  → bend_chart_type="truss".
 - NEVER label shapes as "hooked", "L-bar", "dowel-hook", or other non-chart names.
 
 === CRITICAL RULES FOR CUT LENGTHS (Step 7) ===
@@ -178,10 +244,11 @@ Rules:
 For every bar, report BOTH cut lengths separately:
 
 1. ESTIMATED CUT LENGTH (cut_length_raw):
-   - Sum of all leg dimensions before any bend deductions.
-   - U-bar: cut_length_raw = A + B + G
-   - Right-angle: cut_length_raw = A + B
-   - Straight: cut_length_raw = A
+   - Sum of all physical leg dimensions before any bend deductions.
+   - U-bar:       cut_length_raw = A + B + G  (first leg + gut span + second leg)
+   - Right-angle: cut_length_raw = A + B       (hook arm + main body)
+   - Straight:    cut_length_raw = B           (B is the total length; A is absent)
+   - Hoop (rect): cut_length_raw = 2×A + 2×B  (perimeter of the hoop)
    - This is the geometric length before fabrication adjustments.
 
 2. FABRICATOR CUT LENGTH (cut_length_final):
@@ -198,12 +265,16 @@ If the structure has a thickened edge (footing) around its perimeter:
 - Extract "footing_extension" in the dimensions (e.g., "1-0" for 1 foot)
 - This is the distance the footing extends beyond the slab edge (look for "MIN" dimension near footing in section views)
 - Mat bars that run through the footing need this to calculate correct quantity
+- ⚠️ Always check for a "MIN" or thickened-edge dimension in section views. If you see "1'-0" MIN" or "1'-0 FOOTING EXT" annotated on the section, set footing_extension = "1-0". Do not omit this even if the main slab dimensions are already extracted.
 
 === CRITICAL RULES FOR BAR TYPE ===
 
 Each rebar callout must include "bar_type":
-- "grid": Normal spacing-based bars (quantity = dimension / spacing). This is the default.
+- "fixed_qty": Use this when the drawing shows an explicit bar count (e.g., "5 #5", "6 #4 @10oc", "8 #4 mat EW", "12 #5 @12oc double mat"). ALWAYS set quantity = the printed number and bar_type = "fixed_qty". Do NOT switch to "grid" for these — grid produces a computed quantity that will not match the drawing.
+- "grid": Use ONLY when NO explicit bar count is printed and quantity must be computed from spacing and dimensions. Set quantity = null for grid callouts.
 - "perimeter": Bars around the perimeter of a footing/thickened edge. These are typically 2 bars per direction (one each side). Use this for footing-only bars that wrap the thickened edge.
+
+⚠️ KEY RULE: If the drawing text shows a number before the bar size (e.g., "5 #5 @10oc", "8 #4 EW", "4 #6 T&B"), that number is the explicit bar count. Use bar_type="fixed_qty" with quantity = that number. Never return bar_type="grid" with quantity=null when an explicit count is visible in the drawing.
 
 === CRITICAL RULES FOR DOUBLE-MAT SUPPORT (STANDEES / HAIRPINS / SUPPORT PINS) ===
 
@@ -743,7 +814,7 @@ Extract:
           "location": "rack brace",
           "bar_type": "fixed_qty",
           "bar_marks": [],
-          "notes": "U-bar rack brace"
+          "notes": "round cage U-bar rack brace"
         }}
       ]
     }}
@@ -754,6 +825,15 @@ Extract:
 WRONG: bar_type="grid", spacing="3in" → generates many bars
 CORRECT: bar_type="fixed_qty", quantity=1 → ONE continuous piece
 ⚠️ Always read bar_size from the drawing text. If the spiral says "#3", use "#3" even if other cage bars are "#4".
+
+⚠️ RACK BRACE NOTES — always write "round cage" or "square cage" in the notes field:
+- Round cage rack brace (circular cross-section / drilled pier):
+  notes = "round cage U-bar rack brace"
+- Square or rectangular cage rack brace (rectangular cross-section):
+  notes = "square cage U-bar rack brace"
+This helps the calculator apply the correct formula:
+  Round:  gut = ring_diameter - 2 × bar_diameter
+  Square: gut = √(A² + B²)   - 2 × bar_diameter  (A, B = stirrup side lengths)
 
 === EXAMPLE 11: Concrete Collar (Spacing-Based, Outer Dimensions) ===
 
@@ -801,12 +881,143 @@ Extract:
   ]
 }}
 
+=== EXAMPLE 12: Cage / Column Detail (Vertical Bars + Hoops + U-bar Brace) ===
+
+Drawing shows a cage cross-section or elevation for a concrete-filled steel pipe post or column:
+- Elevation view: 6 vertical lines labeled "#5 VERT BARS" (6 longitudinal bars, full cage height = 6'-0")
+- Cross-section: shows a rectangle inside representing the hoop with "#4 HOOPS @ 6\" O.C."
+- U-bar brace shown: "2 #4 U-BAR BRACE"
+- Cage height: 6'-0", outer diameter: 3'-0"
+
+⚠️ KEY RULE: Read the bar size annotation (#4, #5) for EVERY callout — NEVER omit bar_size.
+⚠️ The elevation shows dots at each end of the cage = the bars seen in cross-section. The full bar
+   length = cage height (6'-0"). Count the dots to get quantity.
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Concrete Cage - 6ft tall, 3ft wide",
+      "dimensions": {{
+        "length": "3-0",
+        "width": "3-0",
+        "thickness": "6-0",
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#5",
+          "quantity": 6,
+          "spacing": null,
+          "spacing_direction": "vertical",
+          "location": "vertical longitudinal",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "6 vertical longitudinal bars, full cage height"
+        }},
+        {{
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "6in",
+          "spacing_direction": "vertical",
+          "location": "hoop",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "notes": "#4 hoops at 6in o.c. along cage height"
+        }},
+        {{
+          "bar_size": "#4",
+          "quantity": 2,
+          "spacing": null,
+          "spacing_direction": "horizontal",
+          "location": "rack brace",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "round cage U-bar rack brace"
+        }}
+      ]
+    }}
+  ]
+}}
+
+=== EXAMPLE 13: Square Cage with Ears (Closed Stirrups + Verticals + Rack Braces) ===
+
+Drawing shows a square reinforcing cage with:
+- "12 #6 VERTS" (12 vertical longitudinal bars)
+- "#4 CLOSED STIRRUPS @ 12" O.C. W/ 4" EARS" (closed rectangular hoops with hook extensions)
+- "2 #4 RACK BRACE" (diagonal U-bar cross-braces)
+- Cage cross-section: 2'-0" × 2'-0", cage height: 5'-3"
+
+Key rules for square cage elements:
+- Closed stirrups: use bar_type="grid" with spacing="12in", spacing_direction="vertical"
+  Notes should say "closed stirrup with 4in ears" (the 4in ears are hook/bend extensions used for
+  assembly; the calculator handles the leg/hook lengths from the cross-section dimensions).
+- Vertical bars: bar_type="fixed_qty", location="vertical longitudinal", quantity from drawing text
+- Rack brace: bar_type="fixed_qty", location="rack brace", notes MUST say "square cage U-bar rack brace"
+  The calculator computes gut = √(A²+B²) − 2×bar_diameter using the cage cross-section (length/width).
+- dimensions: length = cross-section width, width = cross-section width, thickness = cage HEIGHT
+
+Extract:
+{{
+  "structures": [
+    {{
+      "structure_ref": null,
+      "structure_label": "Square Cage - 2ft x 2ft x 5ft-3in",
+      "dimensions": {{
+        "length": "2-0",
+        "width": "2-0",
+        "thickness": "5-3",
+        "footing_extension": null
+      }},
+      "rebar_callouts": [
+        {{
+          "bar_size": "#6",
+          "quantity": 12,
+          "spacing": null,
+          "spacing_direction": "vertical",
+          "location": "vertical longitudinal",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "12 vertical longitudinal bars, full cage height"
+        }},
+        {{
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "vertical",
+          "location": "closed stirrup",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "notes": "closed stirrup with 4in ears"
+        }},
+        {{
+          "bar_size": "#4",
+          "quantity": 2,
+          "spacing": null,
+          "spacing_direction": "horizontal",
+          "location": "rack brace",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "notes": "square cage U-bar rack brace"
+        }}
+      ]
+    }}
+  ]
+}}
+
+⚠️ SQUARE vs ROUND CAGE rack brace — the notes field determines the formula:
+- Square cage: notes = "square cage U-bar rack brace"  → gut = √(A²+B²) − 2×bar_diameter
+- Round cage:  notes = "round cage U-bar rack brace"   → gut = ring_diameter − 2×bar_diameter
+Always use the appropriate label based on the cage cross-section shape.
+
 ⚠️ If the drawing explicitly states bar counts (e.g., "38 #4 horz", "6 #4 verts"):
    Use bar_type="fixed_qty" with the stated quantity instead.
 
 CRITICAL RULES:
 1) Return ONLY valid JSON. No markdown, no explanation.
-2) Dimensions format: "8-6" means 8 feet 6 inches (use feet-inches format)
+2) Dimensions format: "8-6" means 8 feet 6 inches (use feet-inches format).
+   Decimal inches are OK: "5-2.25" = 5 ft 2.25 in. Do NOT round fractional inches to 0.
 3) Extract ALL rebar callouts you see (don't miss any)
 4) Bar marks are usually "mk 400", "mk 401", etc. - extract the number only
 5) spacing_direction: "each way", "one way", "longitudinal", "transverse", "vertical"
@@ -814,6 +1025,19 @@ CRITICAL RULES:
 7) If "EA WAY" or "EACH WAY", bars run in both directions
 8) Use null for fields you cannot determine
 9) If no structures found, return: {{"structures": []}}
+STRICT: bar_size is REQUIRED for EVERY callout — never set to null. This applies to ALL bar types
+   including hoops, spirals, stirrups, and ties.
+   - For hoops/rings/ties: read the "#N" annotation shown near the hoop shape or tie symbol.
+     If a callout says "#4 HOOPS @ 6in O.C.", bar_size="#4". If it says "#3 TIES @ 12in", bar_size="#3".
+   - If the exact size is not labeled directly on that callout, look at the surrounding notes, legend,
+     or bar schedule table for the hoop/tie bar size. Cross-reference if needed.
+   - bar_size=null makes that entire row invisible to the estimating system. It is ALWAYS better to
+     make a best-guess (e.g., "#4") than to leave it null. Only leave null if the drawing contains
+     absolutely no size information for that element anywhere on the page.
+STRICT: For PLAN VIEW or LAYOUT drawings where no rebar callout is visible but the structure is clearly
+   labeled (e.g., "SLAB ON GRADE, 12'-0" x 24'-0""), read the dimensions from the dimension lines or title
+   annotation in the drawing. Look for arrows with feet-inches text, or bold dimension labels along the edges.
+   If the drawing title or label states the dimensions (e.g., "20'-10\" x 31'-7½\""), extract them directly.
 10) location must clearly indicate: "mat and footing", "footing", "slab", "top mat", "bottom mat", "dowel", "standees", etc.
 11) For "each way" callouts with 2 marks (e.g., "mk 400 and mk 401"), put BOTH marks in the same bar_marks array
 12) bar_type CHOICES — choose the most specific type:
@@ -896,9 +1120,123 @@ CRITICAL RULES:
 26) Leg dimensions (dim_a, dim_b, dim_g): always use feet-inches format ("6-0", "1-0").
     If the drawing shows decimal feet (e.g. 6.5'), convert: 6.5' = "6-6".
     If the drawing shows fractional inches (e.g. 6½"), use nearest half-inch: "0-6.5" → "0-6.5".
+    Dimension label convention (SCS bend chart):
+      dim_a = SHORT hook arm / first leg (null for straight bars)
+      dim_b = LONG main body / gut span / total length for straight bars
+      dim_g = SHORT second hook arm (U-bars only; null for right-angle and straight)
 
 27) Never invent bar marks. If a bar row has no mark callout, set bar_marks=[] and the
     pipeline will assign one automatically.
+
+=== RULE 28: @ SYMBOL = ON-CENTER ===
+
+The "@" symbol always means "on-center" (O.C.) spacing in construction drawings.
+- "@12"  → 12 inches on-center (same as "@12oc" or "@12\" O.C.")
+- "@18"  → 18 inches on-center
+- "@ 6"  → 6 inches on-center
+Parse these exactly like "@12oc". Do NOT treat @ as a location marker.
+
+=== RULE 29: LONGITUDINAL BARS APPEARING AS DOTS IN SECTION CUTS ===
+
+In section/elevation views, bars that run ALONG (parallel to) the structure length
+appear as SOLID DOTS (●) or circles because you are looking at their cross-section.
+
+How to read dot patterns:
+- A row of dots along the bottom of a section = bottom longitudinal bars (the long bars running the full length of the structure — typically 20 ft or more).
+- A row of dots along the top = top longitudinal bars.
+- Dots in corners of a wall/beam section = corner longitudinal bars.
+- The size annotation beside or near the dots tells you the bar size.
+- The COUNT of dots in the row is the stated quantity (use bar_type="fixed_qty").
+- The LENGTH of the longitudinal bars = the structure's LENGTH dimension (the long dimension).
+
+Example: a section cut through a wall shows 4 dots across the bottom labeled "#5":
+  → 4 longitudinal #5 bars, each running the full wall length.
+  → bar_type="fixed_qty", quantity=4, spacing_direction="longitudinal", location="bottom longitudinal".
+
+⚠️ Do NOT confuse dot symbols with individual spacing callouts.
+⚠️ If there are both spacing-based transverse bars AND counted longitudinal dots on the same section,
+   extract BOTH as separate callouts.
+
+=== RULE 30: HOOP BARS (RINGS INSIDE CAGES / T13 CLOSED TIES) ===
+
+Hoops are fully closed rectangular or circular bars used inside column cages, pier cages,
+and beam stirrups where a continuous closed ring is required.
+
+Key identifiers on drawings:
+- Text: "HOOP", "TIE", "TIES", "CLOSED TIE", "#N TIES @ X\" O.C.", "HOOP @ X\""
+- Visual: a rectangle or circle drawn inside the cross-section of a column/pier
+- Unlike U-bars, hoops have NO projecting straight legs — they close completely
+
+How to extract:
+- bend_chart_type = "stirrup_per_90"   (rectangular hoop = 4 × 90° bends)
+- For rectangular hoops: dim_a = short inner dimension, dim_b = long inner dimension
+- For circular hoops: dim_a = dim_b = inside diameter
+- spacing = the pitch shown on the drawing (e.g., "@6oc" → "6in")
+- spacing_direction = "vertical" (hoops stack vertically along the cage height)
+- bar_type = "grid" if spacing-based count, or "fixed_qty" if count explicitly stated
+- location = "hoop" or "tie" or "closed tie"
+
+⚠️ Do NOT use bend_chart_type="2" for hoops — that is for open-ended U-bars.
+⚠️ A circular spiral is NOT the same as individual hoops.
+   Spiral → quantity=1, continuous piece.
+   Individual hoops/ties → quantity from count or spacing along cage length.
+
+=== RULE 31: CONSTRUCTION NOTES — EXTRACT "CONSTRUCT" ITEMS, IGNORE "(E)" ===
+
+Construction drawings use two categories of notes:
+- NEW WORK (to be built): labeled as "CONSTRUCT ...", "NEW ...", "PROVIDE ...", "INSTALL ...", "PLACE ..."
+- EXISTING (to remain or be removed): labeled with "(E)" prefix, e.g. "(E) WALL", "(E) PIPE", "(E) CONC."
+
+Rules:
+1. ALWAYS IGNORE items prefixed with "(E)" — these are existing elements, not new work.
+   Do NOT extract rebar callouts from existing structures.
+2. Extract ALL items labeled "CONSTRUCT", "NEW", or otherwise clearly new-work items.
+3. When you see a "CONSTRUCTION NOTES" list or general notes block:
+   - Read the full list.
+   - List each "CONSTRUCT ..." item as a structure entry with element_type appropriate to the item.
+   - Include the full note text in evidence_text (up to 80 chars) and notes field.
+   - Ignore all "(E) ..." items in the notes.
+4. If a note says "CONSTRUCT 8\" CONC WALL" → create a wall structure record.
+   If a note says "CONSTRUCT 6\" SLAB ON GRADE" → create a slab record.
+   If a note says "CONSTRUCT HEADWALL PER DETAIL 3" → create a wall record referencing detail 3.
+
+=== RULE 32: CIRCLED LETTERS — DRAINAGE / CONCRETE STRUCTURE CALLOUTS ===
+
+In plan view drawings, individual letters or numbers enclosed in a circle (⊙) are
+DETAIL CALLOUT MARKERS pointing to a specific structure or detail.
+
+CRITICAL: Look for circled letters that reference drainage or concrete structures:
+- SD  = Storm Drain structure
+- DI  = Drain Inlet
+- MH  = Manhole
+- JS  = Junction Structure
+- HW  = Headwall
+- CW  = Concrete Structure / Concrete Work
+- CB  = Catch Basin
+- Any circled letter/number adjacent to a concrete structure outline
+
+When you find any of these circled markers:
+1. Extract the referenced structure as a separate entry in "structures".
+2. element_type = the appropriate type (e.g., "slab_on_grade" for a DI slab, "wall" for a headwall).
+3. structure_ref = the circled letter/number (e.g., "DI-1", "MH-3", "HW-A").
+4. Note in notes: "Drainage structure — requires concrete detailing per [ref]".
+5. If a detail sheet number is shown next to the circle (e.g., ⊙DI/3), record it as structure_ref.
+
+These structures ALWAYS require concrete detailing — do NOT skip them.
+
+=== RULE 33: CLOUD HIGHLIGHTING / REVISION CLOUDS ===
+
+Revision clouds are irregular curved lines drawn around areas of a plan that have been
+changed or added since the original drawing was issued. They look like scalloped cloud outlines.
+
+When you see cloud-highlighted areas:
+1. Identify what is INSIDE the cloud outline (new or changed structure, rebar callout, dimension).
+2. Add a note "REVISION CLOUD — verify with latest drawing" to all structures or callouts within
+   or adjacent to the cloud boundary.
+3. Set needs_review=true for any structure that is entirely within a revision cloud.
+4. Do NOT skip structures inside revision clouds — extract them AND flag them for review.
+5. If the cloud surrounds a rebar callout addition (e.g., new bars added at a detail),
+   extract those bars as fixed_qty or grid as appropriate and note the revision.
 
 DIMENSION PARSING RULES:
 - "8'-6\"" or "8ft 6in" → "8-6"
