@@ -173,6 +173,18 @@ EXT_PAIR_STATUS=confirmed,candidate ./run_regression.sh mar09
 
 Key metric: **`macro_qty_size_f1`** — harmonic mean of precision and recall over `(qty, bar_size)` pairs matched against gold. Higher is better. Baseline: ~0.77+.
 
+### Build retrieval memory from reviewed jobs + gold cases
+
+```bash
+python3 scripts/build_retrieval_corpus.py \
+  --db out/cnstruct/cnstruct.db \
+  --gold-dir data/gold/clean_examples \
+  --out out/retrieval/structure_archetype_corpus.jsonl
+```
+
+When `out/retrieval/structure_archetype_corpus.jsonl` exists, bar takeoff will use it as
+retrieval guidance for similar structure archetypes.
+
 ---
 
 ## Environment variables
@@ -182,6 +194,9 @@ Key metric: **`macro_qty_size_f1`** — harmonic mean of precision and recall ov
 | `ANTHROPIC_API_KEY` | *(required)* | Your Anthropic API key |
 | `VISTA_PROMPT_PROFILE` | `stable` | Prompt set to use. `stable` = proven baseline. `latest` = experimental. |
 | `VISTA_ENABLE_REGION_SPLIT` | `0` | Set to `1` to enable region-cropping extraction mode. |
+| `VISTA_MEMORY_CORPUS_PATH` | `out/retrieval/structure_archetype_corpus.jsonl` | Retrieval corpus used to inject similar reviewed structures into bar takeoff prompts. |
+| `VISTA_LLM_EXACT_CACHE` | `1` | Enable exact-result cache keyed by prompt hash + image hash. |
+| `VISTA_LLM_CACHE_DIR` | `out/llm_exact_cache` | Cross-job cache location for parsed LLM responses. |
 
 ```bash
 # Use experimental prompts for testing

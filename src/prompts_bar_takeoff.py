@@ -913,12 +913,14 @@ headwall length (L) is known:
   Round to nearest integer. Use the headwall length stated on the drawing (e.g., "8ft long").
 
 Example for "8ft long" headwall:
-  Bottom mat bars @12oc: L=96in, qty = floor(96/12)+1 = 8+1 = 9 ✓
-  D-bars top invert @8oc: L=96in, qty = floor(96/8)+1 = 12+1 = 13? — or verify from figure text.
+  Bottom mat bars @12oc: figure says spacing only → L=96in, qty = floor(96/12)+1 = 9 ✓
+  D-bars top invert @8oc: figure says "12 #6 @8oc" → use qty=12 (explicit count wins;
+    formula floor(96/8)+1=13 is WRONG here — the figure gave the count, so use it).
 
 ⚠️ If a callout text on the section figure explicitly states BOTH a count AND a spacing
-(e.g., "12 #5 C-bars Vert @9oc mk 500"), ALWAYS use the stated count (12) — do NOT
-recompute. The figure text is authoritative.
+(e.g., "12 #5 C-bars Vert @9oc mk 500" or "12 #6 @8oc"), ALWAYS use the stated count
+— do NOT recompute. The figure text is authoritative. The formula is a fallback ONLY
+when the figure gives spacing but no count.
 
 SUMMARY TABLE vs. FIGURE CALLOUT — PRECEDENCE RULES:
 - If the FIGURE shows "12 #5 C-bars Vert @9oc" → use qty=12, spacing=9in.

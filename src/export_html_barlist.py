@@ -153,11 +153,51 @@ def export_html_barlist(
 
             page_bars_seen[pg] += 1
 
-            bar_shape = (b.bar_shape or "").lower().replace(" ", "_").replace("-", "_")
-            if "u" in bar_shape or "ubar" in bar_shape:
+            # shape_type (new first-class field) takes priority over bar_shape keywords.
+            _shape_type = (b.shape_type or "").lower().strip()
+            bar_shape   = (b.bar_shape  or "").lower().replace(" ", "_").replace("-", "_")
+            bend_chart_lower = (b.bend_chart_type or "").lower()
+            loc_lower   = (b.location or b.description or "").lower()
+
+            # ── Priority 1: shape_type first-class field ──────────────────
+            if _shape_type == "circular_hoop":
+                shape = "circular_hoop"
+            elif _shape_type == "rectangular_hoop":
+                shape = "rectangular_hoop"
+            elif _shape_type in ("bent_type_2", "u_bar"):
+                shape = "u_bar"
+            elif _shape_type == "l_bar":
+                shape = "right_angle"
+            elif _shape_type == "straight":
+                shape = "straight"
+            elif _shape_type in ("bent_type_11", "j_bar", "c_bar"):
+                shape = "j_bar"
+            elif _shape_type in ("bent_type_27", "standee"):
+                shape = "standee"
+            elif _shape_type in ("spi", "spiral"):
+                shape = "spiral"
+            elif _shape_type == "stirrup":
+                shape = "stirrup"
+            elif _shape_type in ("hairpin", "support_pin"):
+                shape = "hairpin"
+            # ── Priority 2: bend_chart_type + bar_shape keyword fallback ──
+            elif bend_chart_lower == "spi" or "spiral" in bar_shape:
+                shape = "spiral"
+            elif bend_chart_lower == "stirrup_per_90" and "hoop" not in loc_lower:
+                shape = "stirrup"
+            elif "hoop" in bar_shape or "ring" in bar_shape or "circular" in bar_shape:
+                shape = "circular_hoop"
+            elif "u" in bar_shape or "ubar" in bar_shape:
                 shape = "u_bar"
             elif "right" in bar_shape or "angle" in bar_shape or "l_bar" in bar_shape:
                 shape = "right_angle"
+            # ── Priority 3: location keyword fallback ─────────────────────
+            elif any(tok in loc_lower for tok in ("standee", "chair", "support chair")):
+                shape = "standee"
+            elif any(tok in loc_lower for tok in ("hairpin", "support pin", "support_pin")):
+                shape = "hairpin"
+            elif any(tok in loc_lower for tok in ("stirrup",)):
+                shape = "stirrup"
             else:
                 shape = "straight"
 
@@ -172,7 +212,9 @@ def export_html_barlist(
                 # Coerce to int for stable UI sorting/aggregation.
                 "qty":   _to_int_qty(b.quantity),
                 "size":  b.bar_size or "",
-                "shape": shape,
+                "shape":      shape,
+                "shape_type": _shape_type or shape,
+                "hoop_od_in": b.hoop_od_in,
                 "bend_type":  bend_label,
                 "bend_chart": bend_chart,
                 "A": b.dim_a or "—",
@@ -525,9 +567,14 @@ def _build_html(
     font-family: var(--mono);
     letter-spacing: 0.02em;
   }}
-  .badge-straight {{ background: var(--surface2); color: var(--text-dim); border: 1px solid var(--border); }}
-  .badge-right    {{ background: var(--surface2); color: var(--text);     border: 1px solid var(--border-strong); }}
-  .badge-ubar     {{ background: var(--accent-bg); color: var(--accent);  border: 1px solid var(--accent-dim); }}
+  .badge-straight {{ background: var(--surface2);  color: var(--text-dim); border: 1px solid var(--border); }}
+  .badge-right    {{ background: var(--surface2);  color: var(--text);     border: 1px solid var(--border-strong); }}
+  .badge-ubar     {{ background: var(--accent-bg); color: var(--accent);   border: 1px solid var(--accent-dim); }}
+  .badge-hoop     {{ background: #fdf4ff; color: #9333ea; border: 1px solid #d8b4fe; font-weight: 600; }}
+  .badge-stirrup  {{ background: #f0fdf4; color: #16a34a; border: 1px solid #86efac; font-weight: 600; }}
+  .badge-spiral   {{ background: #eef2ff; color: #4338ca; border: 1px solid #a5b4fc; font-weight: 600; }}
+  .badge-support  {{ background: #fffbeb; color: #d97706; border: 1px solid #fcd34d; font-weight: 600; }}
+  .badge-jbar     {{ background: #fff1f2; color: #e11d48; border: 1px solid #fda4af; font-weight: 600; }}
 
   .dim    {{ font-family: var(--mono); font-size: 11px; color: var(--text-dim); }}
   .dim-na {{ color: var(--text-muted); }}
@@ -771,19 +818,196 @@ function svgUBar() {{
     <path d="M2,4 L2,16 Q2,18 4,18 L28,18 Q30,18 30,16 L30,4" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 }}
+
+// Circular hoop — a clean ring with a visible lap gap and a small tick mark
+// showing where the overlap begins, so detailers can see it's a closed loop.
+//   cx,cy = 16,13  r = 9  → ring sits in a 32×26 canvas
+//   Gap at top (≈ 30°) represents the lap splice zone
+//   Two short end-ticks show the bar tail directions
+function svgCircularHoop() {{
+  const cx = 16, cy = 13, r = 9;
+  // Arc from ~210° back to ~330° — leaves a ~120° gap at the top
+  // In SVG angles: 0° = 3 o'clock, angles increase clockwise
+  // Gap centre at 90° (top). Gap half-angle = 18°.
+  // Arc start = 90+18 = 108°, Arc end = 90-18+360 = 432° = 72°
+  // (draw the long arc: large-arc-flag=1)
+  const toRad = a => a * Math.PI / 180;
+  const startDeg = 108, endDeg = 72;
+  const x1 = cx + r * Math.cos(toRad(startDeg));
+  const y1 = cy + r * Math.sin(toRad(startDeg));
+  const x2 = cx + r * Math.cos(toRad(endDeg));
+  const y2 = cy + r * Math.sin(toRad(endDeg));
+  // short tail lines extending outward from the gap ends (~20px each)
+  const tailLen = 5;
+  const tx1 = x1 + tailLen * Math.cos(toRad(startDeg));
+  const ty1 = y1 + tailLen * Math.sin(toRad(startDeg));
+  const tx2 = x2 + tailLen * Math.cos(toRad(endDeg));
+  const ty2 = y2 + tailLen * Math.sin(toRad(endDeg));
+  return `<svg class="shape-svg" width="32" height="26" viewBox="0 0 32 26">
+    <defs>
+      <radialGradient id="hoopGrad" cx="50%" cy="50%" r="50%">
+        <stop offset="0%"   stop-color="#f3e8ff"/>
+        <stop offset="100%" stop-color="#e9d5ff"/>
+      </radialGradient>
+    </defs>
+    <!-- shadow ring for depth -->
+    <circle cx="${{cx}}" cy="${{cy}}" r="${{r}}" fill="none" stroke="#c4b5fd" stroke-width="4.5" stroke-linecap="round"
+      stroke-dasharray="100" opacity="0.35"/>
+    <!-- main ring arc -->
+    <path d="M${{x1.toFixed(2)}},${{y1.toFixed(2)}} A${{r}},${{r}} 0 1,1 ${{x2.toFixed(2)}},${{y2.toFixed(2)}}"
+          fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- lap tail left -->
+    <line x1="${{x1.toFixed(2)}}" y1="${{y1.toFixed(2)}}" x2="${{tx1.toFixed(2)}}" y2="${{ty1.toFixed(2)}}"
+          stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- lap tail right -->
+    <line x1="${{x2.toFixed(2)}}" y1="${{y2.toFixed(2)}}" x2="${{tx2.toFixed(2)}}" y2="${{ty2.toFixed(2)}}"
+          stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- centre dot -->
+    <circle cx="${{cx}}" cy="${{cy}}" r="1.4" fill="#7c3aed" opacity="0.5"/>
+  </svg>`;
+}}
+
+// Rectangular hoop — closed rectangle with a small corner-tick showing the lap
+function svgRectHoop() {{
+  return `<svg class="shape-svg" width="32" height="22" viewBox="0 0 32 22">
+    <!-- shadow -->
+    <rect x="3.5" y="3.5" width="25" height="15" rx="2" ry="2"
+          fill="none" stroke="#c4b5fd" stroke-width="4" opacity="0.3"/>
+    <!-- main rect (open gap at top-right corner) -->
+    <path d="M24,4 L28,4 Q29,4 29,5 L29,17 Q29,18 28,18 L4,18 Q3,18 3,17 L3,5 Q3,4 4,4 L20,4"
+          fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- lap tail -->
+    <line x1="24" y1="4" x2="26" y2="2" stroke="#7c3aed" stroke-width="2" stroke-linecap="round"/>
+    <line x1="20" y1="4" x2="22" y2="2" stroke="#7c3aed" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
+}}
+
+// Stirrup — green closed rectangular tie with 135° seismic hook tails at top corners.
+// The tails angle inward (toward stirrup centre) per ACI seismic hook requirement.
+function svgStirrup() {{
+  return `<svg class="shape-svg" width="32" height="22" viewBox="0 0 32 22">
+    <!-- soft shadow -->
+    <rect x="4" y="7" width="24" height="12" rx="2" fill="none" stroke="#86efac" stroke-width="4" opacity="0.35"/>
+    <!-- main closed rectangle body -->
+    <rect x="4" y="7" width="24" height="12" rx="1.5" fill="none" stroke="#16a34a" stroke-width="2"/>
+    <!-- left 135° seismic hook tail: from top-left corner going up and inward -->
+    <line x1="4" y1="7" x2="8" y2="3" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+    <!-- right 135° seismic hook tail: mirror image, from top-right going up and inward -->
+    <line x1="28" y1="7" x2="24" y2="3" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
+}}
+
+// Spiral / SPI — indigo 3-coil helix viewed from the side.
+// Front arc (bottom half of each ellipse) = solid. Back arc (top half) = faint.
+// Right-side spine connects the coils. Lead tail exits at top.
+function svgSpiral() {{
+  // Each coil at y = 8, 14, 20 with ry=3.5 (front bulge +3.5, back bulge -3.5)
+  return `<svg class="shape-svg" width="32" height="28" viewBox="0 0 32 28">
+    <!-- back halves (faint, going "behind") -->
+    <path d="M 6,8  Q 16,4.5  26,8"  fill="none" stroke="#4338ca" stroke-width="1.5" opacity="0.28"/>
+    <path d="M 6,14 Q 16,10.5 26,14" fill="none" stroke="#4338ca" stroke-width="1.5" opacity="0.28"/>
+    <path d="M 6,20 Q 16,16.5 26,20" fill="none" stroke="#4338ca" stroke-width="1.5" opacity="0.28"/>
+    <!-- front halves (solid) -->
+    <path d="M 6,8  Q 16,11.5 26,8"  fill="none" stroke="#4338ca" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M 6,14 Q 16,17.5 26,14" fill="none" stroke="#4338ca" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M 6,20 Q 16,23.5 26,20" fill="none" stroke="#4338ca" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- right-side spine (front/visible edge of the cylinder) -->
+    <line x1="26" y1="8" x2="26" y2="20" stroke="#4338ca" stroke-width="2"/>
+    <!-- lead tail going up from top coil -->
+    <line x1="26" y1="8" x2="26" y2="4"  stroke="#4338ca" stroke-width="2" stroke-linecap="round"/>
+    <!-- trailing tail at bottom (faint) -->
+    <line x1="6" y1="20" x2="6" y2="24" stroke="#4338ca" stroke-width="1.5" opacity="0.4" stroke-linecap="round"/>
+  </svg>`;
+}}
+
+// Standee / Chair (bent_type_27) — amber inverted-Π shape with outward-pointing feet.
+// The two legs embed into the footing; the flat top supports the bottom mat above it.
+function svgStandee() {{
+  return `<svg class="shape-svg" width="32" height="24" viewBox="0 0 32 24">
+    <!-- top bar (the seat the rebar rests on) -->
+    <line x1="6" y1="6" x2="26" y2="6" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- left leg going down -->
+    <line x1="6" y1="6" x2="6" y2="20" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- right leg going down -->
+    <line x1="26" y1="6" x2="26" y2="20" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- left foot turning outward (embedment in footing) -->
+    <line x1="6" y1="20" x2="2" y2="20" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- right foot turning outward -->
+    <line x1="26" y1="20" x2="30" y2="20" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- dashed slab line — shows the bar sits at a specific elevation -->
+    <line x1="1" y1="13" x2="31" y2="13" stroke="#d97706" stroke-width="1"
+          stroke-dasharray="3,2.5" opacity="0.45" stroke-linecap="round"/>
+  </svg>`;
+}}
+
+// J-bar / C-bar (bent_type_11) — rose/red J-shape.
+// Vertical main leg, curved return at the base, short horizontal kick at top.
+// Represents the mk500 "c BARS" family and similar bent verticals.
+function svgJBar() {{
+  return `<svg class="shape-svg" width="32" height="26" viewBox="0 0 32 26">
+    <!-- short top kick (B dimension going right) -->
+    <line x1="14" y1="4" x2="22" y2="4" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- main straight vertical leg (D dimension) -->
+    <line x1="14" y1="4" x2="14" y2="19" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- bottom return: curves right and short (C dimension) -->
+    <path d="M 14,19 Q 14,23 18,23 L 24,23"
+          fill="none" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+}}
+
+// Hairpin / Support pin — amber tight-U clip shape, shorter and more compact than a spreader.
+// Used as footing-embedded support bars (support pins, hairpin ties).
+function svgHairpin() {{
+  return `<svg class="shape-svg" width="32" height="20" viewBox="0 0 32 20">
+    <!-- tight U clip with rounded base -->
+    <path d="M 8,4 L 8,11 Q 8,16 16,16 Q 24,16 24,11 L 24,4"
+          fill="none" stroke="#d97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- faint slab / mat line showing it supports reinforcement above -->
+    <line x1="3" y1="18" x2="29" y2="18"
+          stroke="#d97706" stroke-width="1" stroke-dasharray="3,2.5" opacity="0.4" stroke-linecap="round"/>
+  </svg>`;
+}}
+
 function getShapeSvg(shape) {{
-  if (shape === 'u_bar') return svgUBar();
-  if (shape === 'right_angle') return svgRightAngle();
+  if (shape === 'circular_hoop')    return svgCircularHoop();
+  if (shape === 'rectangular_hoop') return svgRectHoop();
+  if (shape === 'stirrup')          return svgStirrup();
+  if (shape === 'spiral')           return svgSpiral();
+  if (shape === 'standee')          return svgStandee();
+  if (shape === 'j_bar')            return svgJBar();
+  if (shape === 'hairpin')          return svgHairpin();
+  if (shape === 'u_bar')            return svgUBar();
+  if (shape === 'right_angle')      return svgRightAngle();
   return svgStraight();
 }}
 
 // ── Badge HTML ────────────────────────────────────────────────────────────
 function getBadge(shape, bend_type, bend_chart) {{
-  const t = (bend_chart && bend_chart !== '0') ? ` / T${{bend_chart}}` : '';
-  const label = bend_type || (shape === 'u_bar' ? 'U-Bar' : shape === 'right_angle' ? 'Right Angle' : 'Straight');
+  const skipT = new Set(['0', 'circular_hoop', 'stirrup_per_90', 'SPI', 'spi']);
+  const t = (bend_chart && !skipT.has(bend_chart)) ? ` / T${{bend_chart}}` : '';
+  const defaultLabel = {{
+    circular_hoop:    'Circ. Hoop',
+    rectangular_hoop: 'Rect. Hoop',
+    stirrup:          'Stirrup',
+    spiral:           'Spiral',
+    standee:          'Standee',
+    j_bar:            'J-Bar',
+    hairpin:          'Hairpin',
+    u_bar:            'U-Bar',
+    right_angle:      'Right Angle',
+    straight:         'Straight',
+  }}[shape] || 'Straight';
+  const label = bend_type || defaultLabel;
+  if (shape === 'circular_hoop' || shape === 'rectangular_hoop')
+                           return `<span class="badge badge-hoop"    >${{label}}${{t}}</span>`;
+  if (shape === 'stirrup') return `<span class="badge badge-stirrup" >${{label}}${{t}}</span>`;
+  if (shape === 'spiral')  return `<span class="badge badge-spiral"  >${{label}}${{t}}</span>`;
+  if (shape === 'standee' || shape === 'hairpin')
+                           return `<span class="badge badge-support" >${{label}}${{t}}</span>`;
+  if (shape === 'j_bar')   return `<span class="badge badge-jbar"    >${{label}}${{t}}</span>`;
   if (shape === 'straight')    return `<span class="badge badge-straight">${{label}}${{t}}</span>`;
-  if (shape === 'right_angle') return `<span class="badge badge-right">${{label}}${{t}}</span>`;
-  if (shape === 'u_bar')       return `<span class="badge badge-ubar">${{label}}${{t}}</span>`;
+  if (shape === 'right_angle') return `<span class="badge badge-right"  >${{label}}${{t}}</span>`;
+  if (shape === 'u_bar')       return `<span class="badge badge-ubar"   >${{label}}${{t}}</span>`;
   return `<span class="badge">${{label}}${{t}}</span>`;
 }}
 

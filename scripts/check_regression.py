@@ -117,8 +117,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Vista regression CI guard — compares summary CSVs to baseline."
     )
-    parser.add_argument("--simple",   type=Path, metavar="CSV", help="Simple suite summary.csv path")
-    parser.add_argument("--extended", type=Path, metavar="CSV", help="Extended suite summary.csv path")
+    parser.add_argument("--all",      type=Path, metavar="CSV", help="Combined (all) suite summary.csv path")
+    parser.add_argument("--simple",   type=Path, metavar="CSV", help="Simple suite summary.csv path (legacy)")
+    parser.add_argument("--extended", type=Path, metavar="CSV", help="Extended suite summary.csv path (legacy)")
     parser.add_argument(
         "--baseline", type=Path, default=BASELINE_PATH,
         metavar="JSON", help=f"Baseline JSON (default: {BASELINE_PATH})"
@@ -129,9 +130,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not args.simple and not args.extended:
+    if not args.all and not args.simple and not args.extended:
         parser.print_help()
-        print("\nError: provide at least one of --simple or --extended.", file=sys.stderr)
+        print("\nError: provide at least one of --all, --simple, or --extended.", file=sys.stderr)
         sys.exit(2)
 
     if not args.baseline.exists():
@@ -145,6 +146,7 @@ def main() -> None:
     all_failures: list[str] = []
 
     suite_map = {
+        "all":      (args.all,      baseline_data.get("all", {})),
         "simple":   (args.simple,   baseline_data.get("simple", {})),
         "extended": (args.extended, baseline_data.get("extended", {})),
     }

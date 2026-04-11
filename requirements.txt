@@ -45,6 +45,7 @@ camelot-py[cv]>=0.11.0,<1.0.0   # Bar schedule table extraction (MIT)
 
 # ── Excel export ──────────────────────────────────────────────────────────────
 openpyxl>=3.1.0,<4.0.0          # Excel .xlsx write (MIT)
+xlwings>=0.31.0,<1.0.0          # Live Excel bridge for VistaDetail (BSD-3)
 
 # ── PDF report export ─────────────────────────────────────────────────────────
 fpdf2>=2.7.0,<3.0.0             # Barlist PDF generation (LGPL-3.0)

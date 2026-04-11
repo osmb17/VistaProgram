@@ -100,6 +100,90 @@ def _deduplicate_bars(bar_records: list) -> list:
     return [best_by_key[key] for key in key_order]
 
 
+def _dedup_table_family_rows(bar_records: list) -> list:
+    """
+    Drop table-family-derived rows when a confirmed section-callout row already
+    covers the same bar family + size on the same page.
+
+    Why this exists
+    ---------------
+    Headwall and parametric drawings contain two overlapping sources of rebar:
+
+    1. A **bar family table** (Table C, D, …) that lists SIZE + SPACING for each
+       family letter but carries no concrete quantity — the LLM tags these rows
+       ``family_source="table_family"``.
+
+    2. **Section callouts** that confirm QUANTITY for those same bars while also
+       referencing the family letter — the LLM tags these rows
+       ``family_source="section_callout"`` and sets ``table_family`` to the same
+       letter so the dedup key matches.
+
+    When both sources are emitted (which happens even when the prompt says to
+    emit only one), the estimator sees 2× the correct quantity.  The existing
+    ``_deduplicate_bars`` function cannot catch this because the two rows differ
+    in quantity and location text — they look distinct to a key-equality check.
+
+    This function is the deterministic safety net: for each
+    ``(bar_size_norm, table_family_letter)`` pair that has at least one
+    ``section_callout`` row, every ``table_family`` row with the same key is
+    silently dropped.  Rows without a ``table_family`` value are never touched.
+
+    Dedup key
+    ---------
+    ``(bar_size.strip().lower(), table_family.strip().lower())``
+
+    A ``section_callout`` row wins over any ``table_family`` row that shares
+    both fields.  Size comparison is case-insensitive and whitespace-stripped
+    (#5 == #5 == # 5).
+    """
+    if not bar_records:
+        return bar_records
+
+    # Build the set of (size, family) keys that are already covered by at least
+    # one section_callout row.  We must scan ALL rows first before deciding what
+    # to drop, because the section_callout row may appear after the table_family
+    # row in list order.
+    covered_keys: set = set()
+    for bar in bar_records:
+        tf = str(getattr(bar, "table_family", "") or "").strip().lower()
+        fs = str(getattr(bar, "family_source", "") or "").strip().lower()
+        if tf and fs == "section_callout":
+            bs = str(getattr(bar, "bar_size", "") or "").strip().lower()
+            covered_keys.add((bs, tf))
+
+    if not covered_keys:
+        # No section_callout rows with a table_family tag — nothing to dedup.
+        return bar_records
+
+    result: list = []
+    dropped = 0
+    for bar in bar_records:
+        tf = str(getattr(bar, "table_family", "") or "").strip().lower()
+        fs = str(getattr(bar, "family_source", "") or "").strip().lower()
+        if tf and fs == "table_family":
+            bs = str(getattr(bar, "bar_size", "") or "").strip().lower()
+            if (bs, tf) in covered_keys:
+                dropped += 1
+                logger.info(
+                    "family_source dedup: dropped table_family row "
+                    "(size=%s family=%s mark=%s loc=%s) — covered by section_callout",
+                    bs, tf,
+                    str(getattr(bar, "bar_mark", "") or ""),
+                    str(getattr(bar, "location", "") or ""),
+                )
+                continue
+        result.append(bar)
+
+    if dropped:
+        logger.info(
+            "family_source dedup: removed %d table-derived row(s) "
+            "superseded by section_callout rows",
+            dropped,
+        )
+
+    return result
+
+
 def _bar_records_quality_score(bar_records) -> tuple:
     """
     Compute deterministic quality score for a bar-record set.
@@ -642,6 +726,21 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                             whole_score,
                         )
 
+            # Drop table-family rows that are already covered by a section-callout
+            # row for the same (bar_size, table_family) pair.  This is the
+            # deterministic guard against the LLM emitting both a table-derived
+            # row and a section-callout row for the same physical bars.
+            before_family_dedup = len(page_bars)
+            page_bars = _dedup_table_family_rows(page_bars)
+            if len(page_bars) < before_family_dedup:
+                logger.info(
+                    "Page %d: family_source dedup removed %d table-family row(s) (%d → %d)",
+                    p.page_number,
+                    before_family_dedup - len(page_bars),
+                    before_family_dedup,
+                    len(page_bars),
+                )
+
             all_bars.extend(page_bars)
             processed_pages.add(p.page_number)
             logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")
@@ -722,6 +821,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                 if _pm_d and pa.page_number not in all_page_maps:
                     all_page_maps[pa.page_number] = _pm_d
                 if detail_bars:
+                    detail_bars = _dedup_table_family_rows(detail_bars)
                     all_bars.extend(detail_bars)
                     detail_bars_count += len(detail_bars)
                     logger.info(

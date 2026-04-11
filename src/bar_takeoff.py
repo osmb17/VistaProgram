@@ -25,7 +25,8 @@ from PIL import Image
 from .schema import BarRecord
 from .llm_claude import ClaudeExtractor
 from .ingest import ocr_words_for_page
-from .prompts_bar_takeoff import BAR_TAKEOFF_PROMPT, LEGEND_ROW_PROMPT, PAGE_MAP_PROMPT
+from .prompts_bar_takeoff import LEGEND_ROW_PROMPT, PAGE_MAP_PROMPT
+from .bar_takeoff_strategy import PromptPlan, build_prompt_plan
 from .rebar_calculator import generate_full_barlist
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ def _build_page_context_block(page_map: Dict[str, Any]) -> str:
     if not page_map:
         return ""
 
-    lines = ["=== PAGE ANALYSIS (pre-pass context — use this to guide extraction) ==="]
+    lines = ["=== PAGE ANALYSIS (pre-pass context — guide only; always scan full image for explicit counted rows / barlist tables not mentioned here) ==="]
 
     page_type = page_map.get("page_type", "unknown")
     lines.append(f"Page type: {page_type}")
@@ -161,6 +162,30 @@ def extract_page_map(
     except Exception as e:
         logger.warning("Page %s: page map failed (%s), continuing without context.", page_number, e)
         return {}
+
+
+def _build_takeoff_prompt(
+    *,
+    page_map: Optional[Dict[str, Any]],
+    ocr_lines: Optional[List[str]] = None,
+    structure_focus: Optional[Dict[str, Any]] = None,
+    missing_names: Optional[List[str]] = None,
+) -> Tuple[PromptPlan, str]:
+    """
+    Build the routed extraction prompt for this page/crop.
+
+    The prompt itself comes from the archetype planner; page-map context is
+    prepended here so extraction still sees concrete page-local routing cues.
+    """
+    plan = build_prompt_plan(
+        page_map=page_map,
+        ocr_lines=ocr_lines,
+        structure_focus=structure_focus,
+        missing_names=missing_names,
+    )
+    context_block = _build_page_context_block(page_map) if page_map else ""
+    prompt = f"{context_block}\n\n{plan.prompt}" if context_block else plan.prompt
+    return plan, prompt
 
 
 def _norm_text(*parts: Any) -> str:
@@ -285,6 +310,8 @@ def extract_rebar_data_with_vision(
     extractor: ClaudeExtractor,
     page_number: int,
     page_map: Optional[Dict[str, Any]] = None,
+    ocr_lines: Optional[List[str]] = None,
+    structure_focus: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Pass 2: Use Claude Vision to extract all rebar information from a structural drawing.
@@ -304,9 +331,19 @@ def extract_rebar_data_with_vision(
     """
     logger.info(f"Page {page_number}: Pass 2 — extracting rebar data with Claude Vision...")
 
-    # Inject page map context if available
-    context_block = _build_page_context_block(page_map) if page_map else ""
-    prompt = (context_block + BAR_TAKEOFF_PROMPT) if context_block else BAR_TAKEOFF_PROMPT
+    plan, prompt = _build_takeoff_prompt(
+        page_map=page_map,
+        ocr_lines=ocr_lines,
+        structure_focus=structure_focus,
+    )
+    logger.info(
+        "Page %s: routed extraction plan page_class=%s archetypes=%s memory_hits=%d prompt_version=%s",
+        page_number,
+        plan.page_class,
+        ",".join(plan.archetypes),
+        plan.retrieval_hits,
+        plan.prompt_version,
+    )
 
     try:
         result = extractor._call(
@@ -316,7 +353,7 @@ def extract_rebar_data_with_vision(
             context=f"bar_takeoff_page_{page_number}"
         )
         n_structs = len(result.get('structures', []))
-        had_context = bool(context_block)
+        had_context = bool(page_map)
         # Surface truncation so the recall gate can act on it downstream.
         was_truncated = getattr(extractor, "_last_stop_reason", None) == "max_tokens"
         if was_truncated:
@@ -524,11 +561,14 @@ def _normalize_location_text(raw: Any) -> Optional[str]:
         return "footing longitudinal"
     if "hoop" in text or "ring" in text:
         return "hoops"
+    # C-bars are bent verticals — distinct from plain wall verts. Must be checked
+    # BEFORE the generic vert branch so they never collapse into "wall vertical".
+    if "c bars" in text or "c-bars" in text:
+        return "wall vertical c-bars"
     if (
         "wall vertical" in text
         or "vertical wall" in text
         or re.search(r"\bverts?\b", text)
-        or "c bars" in text
     ):
         return "wall vertical"
     return text
@@ -564,23 +604,25 @@ def _infer_spacing_direction(location: Any, existing: Optional[Dict[str, Any]] =
 
 
 def _build_legend_merge_key(callout: Dict[str, Any]) -> Tuple[Any, ...]:
+    # spacing_direction is intentionally excluded: bar_takeoff often returns null while
+    # legend recovery returns "vertical"/"horizontal". A null vs. non-null direction
+    # mismatch should not create duplicate rows for the same physical bar family.
     return (
         str(callout.get("bar_type") or "").strip().lower(),
         str(callout.get("bar_size") or "").strip().upper(),
         int(callout.get("quantity") or 0),
         _normalize_location_text(callout.get("location")) or "",
-        str(callout.get("spacing_direction") or "").strip().lower(),
         tuple(_normalize_mark_list(callout.get("bar_marks"))),
     )
 
 
 def _build_legend_family_key(callout: Dict[str, Any]) -> Tuple[Any, ...]:
     marks = tuple(_normalize_mark_list(callout.get("bar_marks")))
+    # spacing_direction excluded here for the same reason as _build_legend_merge_key.
     return (
         str(callout.get("bar_type") or "").strip().lower(),
         str(callout.get("bar_size") or "").strip().upper(),
         _normalize_location_text(callout.get("location")) or "",
-        str(callout.get("spacing_direction") or "").strip().lower(),
         marks if marks else ("__unmarked__",),
     )
 
@@ -1457,14 +1499,32 @@ def _normalize_recovered_legend_row(
         _normalize_spacing_text(raw_row.get("spacing"))
         or _normalize_spacing_text((matched or {}).get("spacing"))
     )
-    dim_b = (
-        _normalize_dimension_text(raw_row.get("dim_b"))
-        or _normalize_dimension_text(raw_row.get("cut_length_final"))
-        or _normalize_dimension_text(raw_row.get("cut_length_raw"))
-        or _normalize_dimension_text((matched or {}).get("dim_b"))
-        or _normalize_dimension_text((matched or {}).get("cut_length_final"))
-        or _normalize_dimension_text((matched or {}).get("cut_length_raw"))
+    def _pick_dim(field: str) -> Optional[str]:
+        v = _normalize_dimension_text(raw_row.get(field))
+        if v:
+            return v
+        if matched:
+            return _normalize_dimension_text(matched.get(field))
+        return None
+
+    dim_b = _pick_dim("dim_b") or _pick_dim("cut_length_final") or _pick_dim("cut_length_raw")
+    dim_a = _pick_dim("dim_a")
+    dim_g = _pick_dim("dim_g")
+
+    # Carry all bend/hoop geometry — previously only dim_b was preserved, which
+    # caused legend-recovered circular hoops and U-bars to lose shape_type,
+    # hoop_od_in, lap_length_in, and bend_chart_type before reaching the calc.
+    shape_type = (
+        str(raw_row.get("shape_type") or "").strip().lower() or None
+        or str((matched or {}).get("shape_type") or "").strip().lower() or None
     )
+    bend_chart_type = (
+        str(raw_row.get("bend_chart_type") or "").strip() or None
+        or str((matched or {}).get("bend_chart_type") or "").strip() or None
+    )
+    hoop_od_in = raw_row.get("hoop_od_in") or (matched or {}).get("hoop_od_in")
+    lap_length_in = raw_row.get("lap_length_in") or (matched or {}).get("lap_length_in")
+
     evidence_text = str(
         raw_row.get("evidence_text")
         or raw_row.get("notes")
@@ -1494,6 +1554,18 @@ def _normalize_recovered_legend_row(
         normalized["dim_b"] = dim_b
         normalized["cut_length_raw"] = dim_b
         normalized["cut_length_final"] = dim_b
+    if dim_a:
+        normalized["dim_a"] = dim_a
+    if dim_g:
+        normalized["dim_g"] = dim_g
+    if shape_type:
+        normalized["shape_type"] = shape_type
+    if bend_chart_type:
+        normalized["bend_chart_type"] = bend_chart_type
+    if hoop_od_in is not None:
+        normalized["hoop_od_in"] = hoop_od_in
+    if lap_length_in is not None:
+        normalized["lap_length_in"] = lap_length_in
     normalized = _ensure_callout_audit_fields(normalized, default_source=resolved_from_source)
     return target_idx, normalized
 
@@ -2029,6 +2101,7 @@ def _remediate_missing_structures(
     page_map: Dict[str, Any],
     extracted_data: Dict[str, Any],
     missing_names: List[str],
+    ocr_lines: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Run one targeted extraction call for structures that were missed in the main pass.
@@ -2058,12 +2131,21 @@ def _remediate_missing_structures(
         "3. Do NOT re-extract structures already found — only recover the missing ones.\n"
         "4. Use the page context below to locate each missing structure on the drawing.\n\n"
     )
-    context_block = _build_page_context_block(page_map)
-    prompt = mandate + context_block + BAR_TAKEOFF_PROMPT
+    plan, routed_prompt = _build_takeoff_prompt(
+        page_map=page_map,
+        ocr_lines=ocr_lines,
+        missing_names=missing_names,
+    )
+    prompt = mandate + "\n" + routed_prompt
 
     logger.info(
-        "Page %s: remediation pass — recovering %d missing structure(s): %s",
-        page_number, len(missing_names), ", ".join(missing_names[:6]),
+        "Page %s: remediation pass — recovering %d missing structure(s): %s (page_class=%s archetypes=%s memory_hits=%d)",
+        page_number,
+        len(missing_names),
+        ", ".join(missing_names[:6]),
+        plan.page_class,
+        ",".join(plan.archetypes),
+        plan.retrieval_hits,
     )
     try:
         remediation_result = extractor._call(
@@ -2095,6 +2177,7 @@ def _extract_per_structure_crops(
     extractor: ClaudeExtractor,
     page_number: int,
     page_map: Dict[str, Any],
+    ocr_lines: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     For dense detail sheets, crop each structure from its page_map bbox and run
@@ -2182,7 +2265,7 @@ def _extract_per_structure_crops(
         y2 = min(H, by + bh + _PER_STRUCT_CROP_PAD)
         crop = page_img.crop((x1, y1, x2, y2))
 
-        # Build a focused single-structure context block for this crop.
+        # Build a focused single-structure page map for this crop.
         single_map: Dict[str, Any] = {
             "page_type": "detail",
             "structures": [s],
@@ -2195,13 +2278,19 @@ def _extract_per_structure_crops(
             "special_notations": page_map.get("special_notations") or [],
             "notes": f"Focused crop for structure: '{s.get('name', 'unknown')}'",
         }
-        context_block = _build_page_context_block(single_map)
-        prompt = context_block + BAR_TAKEOFF_PROMPT
+        plan, prompt = _build_takeoff_prompt(
+            page_map=single_map,
+            ocr_lines=ocr_lines,
+            structure_focus=s,
+        )
 
         logger.info(
-            "Page %s, structure %d/%d ('%s'): per-crop extraction on %dx%d px crop",
+            "Page %s, structure %d/%d ('%s'): per-crop extraction on %dx%d px crop (page_class=%s archetypes=%s memory_hits=%d)",
             page_number, idx + 1, len(usable), s.get("name", "?"),
             crop.width, crop.height,
+            plan.page_class,
+            ",".join(plan.archetypes),
+            plan.retrieval_hits,
         )
         try:
             crop_result = extractor._call(
@@ -2292,6 +2381,11 @@ def extract_bar_takeoff(
     if _TWO_PASS_ENABLED:
         page_map = extract_page_map(page_img, extractor, page_number)
 
+    planner_lines = _dedupe_candidate_lines(
+        _collect_candidate_word_lines(words, limit=12),
+        limit=12,
+    )
+
     # ── Step 2a: Per-structure crop mode (dense detail sheets) ────────────
     # When Pass 1 found ≥ _PER_STRUCT_MIN_COUNT structures with valid pixel
     # bboxes, extract each structure from its own image crop instead of one
@@ -2313,7 +2407,7 @@ def extract_bar_takeoff(
                 len(page_map.get("structures") or []),
             )
             extracted_data = _extract_per_structure_crops(
-                page_img, extractor, page_number, page_map
+                page_img, extractor, page_number, page_map, ocr_lines=planner_lines
             )
             if extracted_data:
                 used_per_crop = True
@@ -2331,7 +2425,7 @@ def extract_bar_takeoff(
     # ── Step 2b: Full-page extraction (primary path or per-crop fallback) ─
     if extracted_data is None:
         extracted_data = extract_rebar_data_with_vision(
-            page_img, extractor, page_number, page_map=page_map
+            page_img, extractor, page_number, page_map=page_map, ocr_lines=planner_lines
         )
 
     # ── Step 2c: Structure recall gate ────────────────────────────────────
@@ -2357,6 +2451,7 @@ def extract_bar_takeoff(
                 extracted_data = _remediate_missing_structures(
                     page_img, extractor, page_number,
                     page_map, extracted_data, missing_names,
+                    ocr_lines=planner_lines,
                 )
             else:
                 logger.info(
@@ -2378,6 +2473,7 @@ def extract_bar_takeoff(
                 extracted_data = _remediate_missing_structures(
                     page_img, extractor, page_number,
                     page_map, extracted_data, missing_names,
+                    ocr_lines=planner_lines,
                 )
 
     extracted_data = _filter_structures_for_bar_takeoff(extracted_data, page_number)

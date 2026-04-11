@@ -17,6 +17,15 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Lazy import to avoid circular dependency — barlist_validator imports nothing from rebar_calculator
+def _run_barlist_validator(barlist: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    try:
+        from src.barlist_validator import validate_barlist
+        return validate_barlist(barlist)
+    except Exception as exc:  # pragma: no cover
+        logger.warning("barlist_validator skipped: %s", exc)
+        return barlist
+
 # Standard value
 STANDARD_CLEARANCE = 6  # inches (3" each side)
 
@@ -90,13 +99,49 @@ def parse_dimension(dim_str: str) -> int:
     def _round_half_up(x: float) -> int:
         return int(math.floor(x + 0.5))
 
-    # Handle "8-6" or "5-2.25" feet-inches format (inches may be decimal)
+    def _parse_inches_token(tok: str) -> Optional[float]:
+        """Parse an inches token that may include a fractional suffix.
+
+        Handles:
+          "9"        → 9.0
+          "9.75"     → 9.75
+          "9 3/4"    → 9.75
+          "9-3/4"    → 9.75 (alternate separator)
+          "3/4"      → 0.75
+        """
+        tok = tok.strip()
+        # Check for "WHOLE FRAC" or "WHOLE-FRAC" (e.g. "9 3/4", "9-3/4")
+        _frac_m = re.match(
+            r'^(\d+(?:\.\d+)?)\s*[-\s]\s*(\d+)\s*/\s*(\d+)$', tok
+        )
+        if _frac_m:
+            whole = float(_frac_m.group(1))
+            num = float(_frac_m.group(2))
+            den = float(_frac_m.group(3))
+            if den != 0:
+                return whole + num / den
+        # Check for standalone fraction "N/D"
+        _only_frac = re.match(r'^(\d+)\s*/\s*(\d+)$', tok)
+        if _only_frac:
+            num = float(_only_frac.group(1))
+            den = float(_only_frac.group(2))
+            if den != 0:
+                return num / den
+        # Plain numeric
+        try:
+            return float(tok)
+        except ValueError:
+            return None
+
+    # Handle "8-6" or "5-2.25" or "5-2 3/4" feet-inches format
     if "-" in dim_str:
-        parts = dim_str.split("-")
+        parts = dim_str.split("-", 1)  # split on first hyphen only
         if len(parts) == 2:
             try:
                 feet = float(parts[0])
-                inches = float(parts[1])
+                inches = _parse_inches_token(parts[1])
+                if inches is None:
+                    raise ValueError("unparseable inches")
                 if inches > 11.9:
                     # Sanity guard: if "inches" part is > 11, the dimension was
                     # probably stored as plain inches with no feet (e.g. "0-30"
@@ -962,10 +1007,12 @@ def _infer_bend_chart_type(
         return "SPI"
     if "stirrup" in text:
         return "stirrup_per_90"
-    # Rectangular closed hoops/ties → stirrup_per_90 (4 × 90° bends).
-    # NOTE: "hoop" alone is no longer sufficient — circular pipe hoops must
-    # arrive via shape_type="circular_hoop" (Priority 1) to avoid this branch.
-    if any(tok in text for tok in ["closed tie", "closed hoop", "ring tie", "column tie", "cage tie", "rect hoop", "rectangular hoop"]):
+    # Closed hoops/ties → stirrup_per_90 (4 × 90° bends, rectangular perimeter).
+    # "hoop" is kept as a legacy keyword so old extractions without shape_type
+    # still get a perimeter formula rather than falling to straight-bar (type 0).
+    # When shape_type="circular_hoop" is present, Priority 1 above intercepts
+    # it before this branch is ever reached, so there is no ambiguity.
+    if any(tok in text for tok in ["hoop", "closed tie", "closed hoop", "ring tie", "column tie", "cage tie", "rect hoop", "rectangular hoop"]):
         return "stirrup_per_90"
     if "truss" in text:
         return "truss"
@@ -1482,6 +1529,14 @@ def _extract_zone_length_inches(notes: Optional[str]) -> int:
         return 0
     txt = str(notes)
 
+    def _no_below_context(m: re.Match) -> bool:
+        """Return True if the match is NOT preceded by 'below' or 'after'.
+        Guards against 'remaining depth below first 6in' being mis-extracted
+        as a zone cap of 6in when it is actually describing a remainder zone.
+        """
+        context = txt[max(0, m.start() - 25):m.start()].lower()
+        return 'below' not in context and 'after' not in context
+
     # Anchor: must follow "first" or "top" (optionally preceded by "within").
     # Tried in order: ft-in → ft-only → inch-only.
 
@@ -1491,7 +1546,7 @@ def _extract_zone_length_inches(notes: Optional[str]) -> int:
         r'(\d+)\s*(?:ft|feet|\')\s*-?\s*(\d+)\s*(?:in|inch|inches|")',
         txt, re.IGNORECASE,
     )
-    if m:
+    if m and _no_below_context(m):
         try:
             v = int(m.group(1)) * 12 + int(m.group(2))
             if v > 0:
@@ -1506,7 +1561,7 @@ def _extract_zone_length_inches(notes: Optional[str]) -> int:
         r'(\d+(?:\.\d+)?)\s*(?:ft|feet)',
         txt, re.IGNORECASE,
     )
-    if m:
+    if m and _no_below_context(m):
         try:
             v = int(round(float(m.group(1)) * 12))
             if v > 0:
@@ -1520,7 +1575,7 @@ def _extract_zone_length_inches(notes: Optional[str]) -> int:
         r'(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
         txt, re.IGNORECASE,
     )
-    if m:
+    if m and _no_below_context(m):
         try:
             v = int(round(float(m.group(1))))
             if v > 0:
@@ -1534,9 +1589,54 @@ def _extract_zone_length_inches(notes: Optional[str]) -> int:
         r'(?:within\s*)?(?:first|top)\s*(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
         txt, re.IGNORECASE,
     )
+    if m and _no_below_context(m):
+        try:
+            v = int(round(float(m.group(1))))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    return 0
+
+
+def _extract_below_first_inches(notes: Optional[str]) -> int:
+    """
+    Extract the first-zone depth from notes that describe a *remainder* zone,
+    e.g. "remaining depth below first 6in" or "hoops after first 12in zone".
+
+    Returns the first-zone depth in whole inches so the caller can compute
+    the remainder: count_dim = full_depth - _extract_below_first_inches(notes).
+    Returns 0 if the notes do not describe a below-first pattern.
+    """
+    if not notes:
+        return 0
+    txt = str(notes)
+
+    # Pattern: "below first N in" / "after first N in" (inches only — the most
+    # common form produced by the LLM for cage seismic-zone notes).
+    m = re.search(
+        r'(?:below|after)\s+(?:the\s+)?first\s+'
+        r'(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
+        txt, re.IGNORECASE,
+    )
     if m:
         try:
             v = int(round(float(m.group(1))))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # Feet variant: "below first 1ft" / "after first 1 ft"
+    m = re.search(
+        r'(?:below|after)\s+(?:the\s+)?first\s+'
+        r'(\d+(?:\.\d+)?)\s*(?:ft|feet)',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1)) * 12))
             if v > 0:
                 return v
         except (ValueError, TypeError):
@@ -1697,12 +1797,23 @@ def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
     This prevents false bar rows from texts like:
     - anchor rods
     - hex nuts / washers / bolts
+
+    Token scoping:
+    - "strong" hardware tokens are checked in all fields (notes, location,
+      evidence_text, description).  If any field mentions an anchor rod,
+      washer, bolt, etc., the entire callout is almost certainly hardware.
+    - "location-only" tokens ("seismic hook", "grout", "pourback") are only
+      checked in the *location* field.  These words routinely appear in rebar
+      callout notes as construction-process details (e.g. "2\" grout top and
+      bottom", "135° seismic hooks at end of spiral") and must NOT cause a
+      valid spiral or hoop callout to be dropped.
     """
-    text = " ".join(
+    full_text = " ".join(
         str(rebar_callout.get(k) or "").lower()
         for k in ("notes", "location", "description", "evidence_text")
     )
-    hardware_tokens = [
+    # Strong tokens: if present anywhere → hardware
+    strong_hardware_tokens = [
         "anchor rod",
         "anchor bolt",
         "hex nut",
@@ -1711,17 +1822,21 @@ def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
         "flat washer",
         "bolt",
         "threaded rod",
-        # Seismic hooks are bend details on bar ends, not separate bar callouts.
-        # They describe the hook geometry of the vertical bars rather than a
-        # distinct bar quantity. Including them produces false rows.
+    ]
+    if any(tok in full_text for tok in strong_hardware_tokens):
+        return True
+
+    # Location-only tokens: only drop when the *location* field is the callout
+    # subject (e.g. location="seismic hooks"). Ignore when these words appear
+    # only in notes/evidence describing bar geometry or construction process.
+    loc_text = str(rebar_callout.get("location") or "").lower()
+    location_only_tokens = [
         "seismic hook",
-        # Concrete pourback / grout notes are construction-process annotations,
-        # not rebar callouts. They have no bar size or quantity.
         "pourback",
         "grout",
         "pour-back",
     ]
-    return any(tok in text for tok in hardware_tokens)
+    return any(tok in loc_text for tok in location_only_tokens)
 
 
 def _prune_invalid_bars(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -2592,6 +2707,59 @@ def generate_bar_list_entry(
         len_dir2_ft, len_dir2_in = calculate_bar_length(width_inches)
         len_dir2 = format_length(len_dir2_ft, len_dir2_in)
 
+        # Double-mat multiplier: "double mat" = two reinforcement layers (top +
+        # bottom).  Each direction's count should be based on the clear span
+        # (bar cut length, which already has STANDARD_CLEARANCE subtracted),
+        # then doubled.  Detection looks at notes, evidence_text, location, and
+        # spacing_direction fields from the extracted callout.
+        _dm_text = ' '.join(
+            str(rebar_callout.get(k) or '')
+            for k in ('notes', 'evidence_text', 'location', 'spacing_direction')
+        )
+        # "double mat" / "each mat" / abbreviations used in rebar drawings:
+        #   EM  = each mat (e.g. "#5 @ 12 EM")
+        #   EN  = each mat variant seen in some shop drawings
+        #   T&B = top and bottom (also "TOP & BOT", "T AND B")
+        # Note: "EW" alone is NOT included — it means "each way" (single mat,
+        # bidirectional) and is used for normal grid bars too.
+        # Double-mat signal strength:
+        #   STRONG — EM/EN/"double mat"/"each mat": unambiguous double-mat
+        #            abbreviations. These override the location label because
+        #            the LLM occasionally labels the location as "bottom mat"
+        #            even when the callout covers both layers (pg1 cache).
+        #   WEAK   — T&B/"TOP & BOT"/"T AND B": describes where bars go but
+        #            when the LLM already split the callout into separate top
+        #            and bottom entries, the location overrides this signal.
+        _dm_strong = bool(re.search(
+            r'\b(?:double\s*mat|each\s+mat|EM|EN)\b', _dm_text, re.IGNORECASE,
+        ))
+        _dm_weak = bool(re.search(
+            r'T\s*(?:OP)?\s*[&/]\s*B(?:OT(?:TOM)?)?|\bT\s+AND\s+B\b',
+            _dm_text, re.IGNORECASE,
+        ))
+        _loc_lower = location.lower() if location else ''
+        _layer_in_loc = bool(re.search(r'\b(?:top|bottom)\b', _loc_lower))
+        # Strong signals apply regardless of location label.
+        # Weak signals are suppressed when location already names one layer.
+        _apply_double_mat = _dm_strong or (_dm_weak and not _layer_in_loc)
+        if _apply_double_mat:
+            # Recount over clear span — the cut-length values already subtract
+            # STANDARD_CLEARANCE, so derive clear dims from them:
+            #   bars in dir1 run along LENGTH, their count uses clear WIDTH
+            #   bars in dir2 run along WIDTH,  their count uses clear LENGTH
+            _clear_for_dir1 = len_dir2_ft * 12 + len_dir2_in  # clear width
+            _clear_for_dir2 = len_dir1_ft * 12 + len_dir1_in  # clear length
+            new_dir1 = calculate_bar_quantity(_clear_for_dir1, spacing_inches) * 2
+            new_dir2 = calculate_bar_quantity(_clear_for_dir2, spacing_inches) * 2
+            logger.info(
+                "Double-mat detected for '%s' loc='%s': "
+                "qty_dir1 %d→%d, qty_dir2 %d→%d (clear-span ×2)",
+                structure_label or structure_ref or 'unknown', location,
+                qty_dir1, new_dir1, qty_dir2, new_dir2,
+            )
+            qty_dir1 = new_dir1
+            qty_dir2 = new_dir2
+
         marks = bar_marks or []
 
         # Each mark = one direction
@@ -2716,6 +2884,13 @@ def generate_bar_list_entry(
             zone_in = _extract_zone_length_inches(rebar_callout.get('notes'))
             if zone_in > 0:
                 count_dim = min(count_dim, zone_in)
+            else:
+                # Check for remainder-zone annotations like
+                # "remaining depth below first 6in". Subtract the first-zone
+                # depth from count_dim so we count only the remainder zone.
+                below_first_in = _extract_below_first_inches(rebar_callout.get('notes'))
+                if below_first_in > 0:
+                    count_dim = max(0, count_dim - below_first_in)
             qty = calculate_bar_quantity(count_dim, spacing_inches)
             # Hoop/tie bar length = cage cross-section perimeter, not a single side.
             # The LLM provides dim_a / dim_b for the hoop ring dimensions.
@@ -2962,14 +3137,16 @@ def _recover_bar_marks_for_callout(callout: Dict[str, Any]) -> List[str]:
     return out
 
 
-def _mark_signature(callout: Dict[str, Any]) -> Tuple[str, str, str]:
+def _mark_signature(callout: Dict[str, Any]) -> Tuple[str, str, str, str, str]:
     """
     Build a deterministic callout signature for cross-callout mark propagation.
 
     Signature dimensions:
     - bar_size (normalized)
     - spacing (lowercased string)
+    - spacing_direction (lowercased string)
     - location (lowercased string)
+    - bar_type
 
     Why this exists:
     - Many drawings repeat one mark in one callout and omit it in sibling
@@ -2979,8 +3156,31 @@ def _mark_signature(callout: Dict[str, Any]) -> Tuple[str, str, str]:
     """
     size_norm = _normalize_bar_size(callout.get("bar_size")) or str(callout.get("bar_size") or "").strip().upper()
     spacing = str(callout.get("spacing") or "").strip().lower()
+    spacing_direction = str(callout.get("spacing_direction") or "").strip().lower()
     location = str(callout.get("location") or "").strip().lower()
-    return (size_norm, spacing, location)
+    bar_type = str(callout.get("bar_type") or "").strip().lower()
+    return (size_norm, spacing, spacing_direction, location, bar_type)
+
+
+def _fixed_qty_dedup_signature(callout: Dict[str, Any]) -> Tuple[Any, ...]:
+    """
+    Fixed-qty dedup signature that preserves distinct marks and printed lengths.
+
+    This prevents silent deletion of legitimate schedule/legend rows that share
+    size, quantity, and location but differ by mark or explicit cut length.
+    """
+    return (
+        tuple(_recover_bar_marks_for_callout(callout)),
+        _format_explicit_dimension_text(callout.get("dim_a")),
+        _format_explicit_dimension_text(callout.get("dim_b")),
+        _format_explicit_dimension_text(callout.get("dim_c")),
+        _format_explicit_dimension_text(callout.get("dim_g")),
+        _format_explicit_dimension_text(callout.get("cut_length_raw")),
+        _format_explicit_dimension_text(callout.get("cut_length_final")),
+        str(callout.get("bend_chart_type") or "").strip().lower(),
+        str(callout.get("shape_type") or "").strip().lower(),
+        str(callout.get("spacing") or "").strip().lower(),
+    )
 
 
 def _propagate_marks_within_structure(callouts: List[Dict[str, Any]]) -> List[List[str]]:
@@ -2992,7 +3192,7 @@ def _propagate_marks_within_structure(callouts: List[Dict[str, Any]]) -> List[Li
 
     Deterministic rule:
     - If a callout has no marks, reuse marks from other callouts in the same
-      signature group (bar_size + spacing + location).
+      signature group (bar_size + spacing + spacing_direction + location + bar_type).
     - If group has no known marks, keep empty list (later becomes `auto`).
     """
     recovered_per_callout: List[List[str]] = []
@@ -3000,7 +3200,7 @@ def _propagate_marks_within_structure(callouts: List[Dict[str, Any]]) -> List[Li
         recovered_per_callout.append(_recover_bar_marks_for_callout(c))
 
     # Build signature -> union of recovered marks from that signature.
-    signature_marks: Dict[Tuple[str, str, str], List[str]] = {}
+    signature_marks: Dict[Tuple[str, str, str, str, str], List[str]] = {}
     for c, marks in zip(callouts, recovered_per_callout):
         sig = _mark_signature(c)
         if sig not in signature_marks:
@@ -3258,6 +3458,39 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             _fnorm.append(_c)
         rebar_callouts = _fnorm
 
+        # 1c-mk. Mark-as-bar_size guard: the LLM sometimes stores a bar mark
+        # reference (e.g. "MK 810", "MARK 401") in the bar_size field instead
+        # of the actual rebar size.  Such rows produce invalid (qty, 'MK XXX')
+        # signatures that are counted as false positives in scoring.
+        #
+        # Fix: extract the mark number, ensure it appears in bar_marks, blank
+        # out bar_size, and flag the row for review so estimators can verify.
+        _MK_AS_SIZE = re.compile(r'^(?:MK|MARK)\s*([A-Z]?\d{3,4})\s*$', re.IGNORECASE)
+        _mk_fixed = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _bs = str(_c.get('bar_size') or '').strip()
+            _mk_m = _MK_AS_SIZE.match(_bs)
+            if _mk_m:
+                _mark_num = _mk_m.group(1).upper()
+                _existing_marks = list(_c.get('bar_marks') or [])
+                if _mark_num not in [str(m).upper() for m in _existing_marks]:
+                    _existing_marks.append(_mark_num)
+                _c['bar_marks'] = _existing_marks
+                _c['bar_size'] = ''  # unknown — must be verified
+                _c.setdefault('needs_review', True)
+                _c['needs_review_reason'] = (
+                    f"bar_size='{_bs}' looks like a mark reference — actual size unknown"
+                )
+                logger.info(
+                    "mark-as-bar_size: '%s' loc='%s' bar_size='%s' → blanked, "
+                    "mark '%s' added to bar_marks",
+                    structure_label or structure_ref or "unknown",
+                    _c.get('location'), _bs, _mark_num,
+                )
+            _mk_fixed.append(_c)
+        rebar_callouts = _mk_fixed
+
         # 1d. Fixed-qty schedule-row recovery: some tabular rows contain both the
         # actual quantity and a far-right total/weight column. The LLM can pick
         # the larger far-right number as `quantity` (e.g. 1922 instead of 34).
@@ -3356,11 +3589,97 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             _fixed_qty_rows_recovered.append(_c)
         rebar_callouts = _fixed_qty_rows_recovered
 
+        # 1c. Footing-perimeter reclassification for equipment pads / concrete pads.
+        #
+        # Pattern: the LLM extracts footing-only bars (marks that run only in the
+        # thickened footing edge, NOT through the slab mat) as bar_type="grid" when
+        # they should be bar_type="perimeter".  "Perimeter" produces qty=2 per
+        # direction (one bar each side), which is the correct quantity for corner/
+        # edge bars that frame the footing perimeter.
+        #
+        # Conditions for reclassification (ALL must hold):
+        #   - Structure is a slab-like pad (equipment_pad, concrete_pad, slab, etc.)
+        #   - Callout has bar_type="grid" AND quantity is null/0
+        #   - Location contains "footing" but NOT "mat" (indicating footing-only bars)
+        #   - Callout carries explicit bar marks (confirming it is a distinct bar group,
+        #     not a generic annotation)
+        #
+        # This is deterministic and reversible: if the LLM later correctly extracts
+        # bar_type="perimeter", this guard is a no-op.
+        _PAD_ELEMENT_TYPES = {
+            'equipment_pad', 'concrete_pad', 'slab', 'slab_on_grade', 'foundation',
+            'footing', 'grade_beam',
+        }
+        if element_type in _PAD_ELEMENT_TYPES:
+            _reclassified_footing = []
+            for _c in rebar_callouts:
+                _c = dict(_c)
+                _loc = str(_c.get('location') or '').strip().lower()
+                _btype = str(_c.get('bar_type') or '').strip().lower()
+                _has_marks = bool(_c.get('bar_marks'))
+                _qty = _c.get('quantity') or 0
+                if (
+                    _btype == 'grid'
+                    and not _qty
+                    and 'footing' in _loc
+                    and 'mat' not in _loc
+                    and _has_marks
+                ):
+                    _c['bar_type'] = 'perimeter'
+                    logger.info(
+                        "Reclassified footing bar callout for '%s' loc='%s' marks=%s "
+                        "from grid→perimeter (qty=2 per direction)",
+                        structure_label or structure_ref or "unknown",
+                        _loc, _c.get('bar_marks'),
+                    )
+                _reclassified_footing.append(_c)
+            rebar_callouts = _reclassified_footing
+
+        # 1d-ext. Footing-extension inference from U-bar dim_a for equipment/concrete pads.
+        #
+        # When the LLM extracts mat U-bars with a `dim_a` hook dimension but the
+        # structure's `footing_extension` is absent, infer it from the hook length.
+        # The hook tail (dim_a) physically extends into the thickened footing edge;
+        # adding 2" of standard concrete cover gives the effective extension.
+        #
+        # Example: dim_a = "0-10" (10") → footing_extension = 10 + 2 = 12" = "12in"
+        # This restores the correct quantity: eff_dim = pad_dim + 12" → +1 bar.
+        #
+        # Only applied when ALL of these hold:
+        #   - Element type is equipment_pad or concrete_pad (footing-edged pads only)
+        #   - footing_extension is not already set in dimensions
+        #   - At least one mat callout carries a non-zero dim_a
+        _PAD_FOOTING_EXT_TYPES = {'equipment_pad', 'concrete_pad'}
+        if (
+            element_type in _PAD_FOOTING_EXT_TYPES
+            and not dimensions.get('footing_extension')
+        ):
+            _inferred_ext_in: Optional[int] = None
+            for _c in rebar_callouts:
+                _loc = str(_c.get('location') or '').strip().lower()
+                _dim_a_str = _c.get('dim_a')
+                if 'mat' in _loc and _dim_a_str:
+                    _hook_in = parse_dimension(str(_dim_a_str))
+                    if _hook_in > 0:
+                        _inferred_ext_in = _hook_in + 2  # add 2" cover
+                        break
+            if _inferred_ext_in is not None:
+                dimensions = dict(dimensions)
+                dimensions['footing_extension'] = f"{_inferred_ext_in}in"
+                logger.info(
+                    "Inferred footing_extension='%s' from mat dim_a for '%s'",
+                    dimensions['footing_extension'],
+                    structure_label or structure_ref or "unknown",
+                )
+
         # 2. Drop hardware callouts: anchor rods, anchor bolts, threaded rods.
         #    These are structural hardware not rebar and must never produce bar rows.
         _HARDWARE_PATTERNS = (
             'anchor rod', 'anchor bolt', 'threaded rod', 'anchor rods',
-            'anchor bolts', 'threaded rods', 'seismic hook', 'seismic hooks',
+            'anchor bolts', 'threaded rods',
+            # NOTE: 'seismic hook'/'seismic hooks' removed — seismic hooks are a rebar
+            # end-treatment, not hardware. They appear in spiral/hoop notes and must not
+            # cause the callout to be dropped.
         )
         _before_hw = len(rebar_callouts)
         rebar_callouts = [
@@ -3377,6 +3696,27 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                 _before_hw - len(rebar_callouts), structure_label or structure_ref or "unknown"
             )
 
+        # 2b. Drop clearance/cover dimension notes misidentified as rebar callouts.
+        #     The LLM sometimes reads annotations like "3" CLR TYP" or "2" COVER"
+        #     (concrete cover dimensions) and creates a phantom perimeter bar from them.
+        #     A callout is a clearance note — not a bar — when its evidence_text consists
+        #     *solely* of a cover/clearance notation with no bar size or quantity context.
+        _CLR_NOTE_RE = re.compile(
+            r'^\s*\d+(?:["\u2033\u2032]|in|inch)?\s*(?:CLR|CLEAR|CLEARANCE|COVER|CVR)\b'
+            r'\s*(?:TYP\.?|EA\.?|EACH|MIN\.?|MAX\.?|BOT\.?|TOP\.?)?\s*$',
+            re.IGNORECASE,
+        )
+        _before_clr = len(rebar_callouts)
+        rebar_callouts = [
+            _c for _c in rebar_callouts
+            if not _CLR_NOTE_RE.match(str(_c.get('evidence_text') or '').strip())
+        ]
+        if len(rebar_callouts) < _before_clr:
+            logger.info(
+                "Dropped %d clearance-note callout(s) (e.g. '3\" CLR TYP') for '%s'.",
+                _before_clr - len(rebar_callouts), structure_label or structure_ref or "unknown",
+            )
+
         # 3. Dominant-vert dedup: when two or more fixed_qty callouts target the
         #    same cage location (e.g., "vertical longitudinal") because the LLM
         #    extracted both an anchor-rod count AND a vert-bar count, keep only
@@ -3384,6 +3724,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         #    This runs after hardware dropping so truly duplicate vert entries
         #    (e.g., from a TYP annotation vs explicit count) are resolved.
         _vert_locs = {'vertical longitudinal', 'vertical rebar', 'vertical bars',
+                      'vertical cage bars', 'vertical rebar cage',
+                      'vertical rebar cage bars',
                       'vert', 'verts'}
         _vert_callouts = [
             (_i, _c) for _i, _c in enumerate(rebar_callouts)
@@ -3513,7 +3855,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         #
         # Exception: fixed_qty callouts that differ by quantity are NOT
         # duplicates — each one is a distinct explicitly-counted bar group.
-        # We include quantity in the key for fixed_qty to preserve them.
+        # We also include explicit marks/length fields so separate schedule
+        # rows with the same size/qty/location are not silently collapsed.
         seen_callout_keys: set[tuple[Any, ...]] = set()
         unique_callouts: List[Dict[str, Any]] = []
         for callout in rebar_callouts:
@@ -3526,6 +3869,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     callout.get('quantity'),
                     callout.get('spacing_direction'),
                     callout.get('location'),
+                    _fixed_qty_dedup_signature(callout),
                 )
             else:
                 key = (
@@ -3545,18 +3889,24 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                 )
         rebar_callouts = unique_callouts
 
-        # Multi-spacing dedup: when the LLM extracts the same (bar_size, location)
-        # as grid bars with DIFFERENT spacings (e.g., @10in and @6in for "top mat"),
-        # it typically means two views of the same structure show slightly different
-        # notation. Keep only the callout with the SMALLEST spacing (governing/most
-        # conservative) to prevent double-counting.
-        _grid_by_loc: Dict[Tuple[str, str, str], list] = {}
+        # Multi-spacing dedup:
+        # Only collapse rows with different spacings when they share an
+        # authoritative identity signal (explicit marks or table family).
+        # Unmarked rows are preserved because drawings can legitimately have
+        # separate "@6 extra" and "@12 typical" zones at the same location.
+        _grid_by_loc: Dict[Tuple[str, str, str, Tuple[str, ...], str], list] = {}
         for c in rebar_callouts:
             if c.get('bar_type') == 'grid':
+                marks = tuple(_recover_bar_marks_for_callout(c))
+                table_family = str(c.get("table_family") or "").strip().lower()
+                if not marks and not table_family:
+                    continue
                 k = (
                     str(c.get('bar_size') or '').strip().lower(),
                     str(c.get('spacing_direction') or '').strip().lower(),
                     str(c.get('location') or '').strip().lower(),
+                    marks,
+                    table_family,
                 )
                 _grid_by_loc.setdefault(k, []).append(c)
         _grid_drop: set = set()
@@ -3830,6 +4180,74 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         if _is_collar_structure(structure_ref, structure_label):
             structure_entries = _dedupe_collar_transverse_aliases(structure_entries)
 
+        # Post-barlist multi-zone grid hoop merge:
+        # Handles cage structures where the LLM emits separate grid callouts
+        # for a tight seismic zone (e.g. @3in for first 6in) and a main zone
+        # (@12in for remaining depth).  Step 4 pre-processing only covers
+        # fixed_qty bars; this pass catches grid bars after quantities are computed.
+        # Formula: merged_qty = sum(zone_qtys) - (num_zones - 1) shared hoops.
+        _HOOP_LOC_TOKS = ('hoop', 'ring', 'spiral', 'lateral', 'tie', 'stirrup')
+        _hpg: Dict[tuple, list] = {}  # (bar_size, location) → [(entry_idx, bar_idx, bar_row)]
+        for _hei, _hentry in enumerate(structure_entries):
+            for _hbi, _hbrow in enumerate(_hentry.get('bars') or []):
+                _hloc = str(_hbrow.get('location') or '').lower()
+                if any(_ht in _hloc for _ht in _HOOP_LOC_TOKS):
+                    _hpg.setdefault(
+                        (str(_hbrow.get('bar_size') or '').strip().lower(), _hloc),
+                        []
+                    ).append((_hei, _hbi, _hbrow))
+
+        _hp_drops: set = set()
+        for _hpkey, _hpgroup in _hpg.items():
+            if len(_hpgroup) <= 1:
+                continue
+            _hpspacings = {str(_hbr.get('spacing') or '') for _, _, _hbr in _hpgroup}
+            if len(_hpspacings) <= 1:
+                continue  # same spacing → not a multi-zone situation
+            _hpqtys = [int(_hbr.get('quantity') or 0) for _, _, _hbr in _hpgroup]
+            if not all(q > 0 for q in _hpqtys):
+                continue  # skip if any quantity is missing
+            _hp_raw_sum = sum(_hpqtys)
+            _hp_n_shared = len(_hpgroup) - 1
+            _hp_merged = max(1, _hp_raw_sum - _hp_n_shared)
+            # Keep the row with the tightest (smallest) spacing value.
+            def _sp_num(sp_str: Any) -> float:
+                try:
+                    return float(re.sub(r'[^0-9.]', '', str(sp_str or '99')))
+                except ValueError:
+                    return 99.0
+            _hp_best_ei, _hp_best_bi, _ = min(_hpgroup, key=lambda x: _sp_num(x[2].get('spacing')))
+            structure_entries[_hp_best_ei]['bars'][_hp_best_bi]['quantity'] = _hp_merged
+            _hp_note = str(structure_entries[_hp_best_ei]['bars'][_hp_best_bi].get('description') or '')
+            structure_entries[_hp_best_ei]['bars'][_hp_best_bi]['description'] = (
+                _hp_note + f' [post-merged {len(_hpgroup)} zones: {_hp_raw_sum}-{_hp_n_shared}={_hp_merged}]'
+            ).strip()
+            for _hp_di, _hp_db, _ in _hpgroup:
+                if (_hp_di, _hp_db) != (_hp_best_ei, _hp_best_bi):
+                    _hp_drops.add((_hp_di, _hp_db))
+            logger.info(
+                "Post-barlist hoop merge '%s' loc='%s': %d zones → qty=%d "
+                "(raw=%d - %d shared boundary)",
+                structure_label or structure_ref or "unknown",
+                _hpkey[1], len(_hpgroup), _hp_merged, _hp_raw_sum, _hp_n_shared,
+            )
+
+        if _hp_drops:
+            _new_se: List[Dict[str, Any]] = []
+            for _hei2, _hentry2 in enumerate(structure_entries):
+                new_bars = [
+                    _hb for _hbi3, _hb in enumerate(_hentry2.get('bars') or [])
+                    if (_hei2, _hbi3) not in _hp_drops
+                ]
+                if new_bars:
+                    _hentry2 = dict(_hentry2)
+                    _hentry2['bars'] = new_bars
+                    _new_se.append(_hentry2)
+            structure_entries = _new_se
+
         barlist.extend(structure_entries)
+
+    # Post-extraction sanity pass — annotates rows with actionable review reasons
+    barlist = _run_barlist_validator(barlist)
 
     return barlist

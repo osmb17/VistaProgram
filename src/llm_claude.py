@@ -5,6 +5,7 @@ import os
 import json
 import re
 import base64
+import hashlib
 from io import BytesIO
 import logging
 from datetime import datetime
@@ -351,6 +352,60 @@ class ClaudeExtractor:
         self._budget_warn_pct = 0.80        # warn at 80% of budget
         self._budget_warned: bool = False
         self.token_usage_log: list[Dict[str, Any]] = []  # per-call usage records
+        self._exact_cache_enabled = str(os.getenv("VISTA_LLM_EXACT_CACHE", "1")).strip().lower() not in {"0", "false", "no"}
+        self._exact_cache_dir = Path(os.getenv("VISTA_LLM_CACHE_DIR", "out/llm_exact_cache"))
+
+    def _exact_cache_path(self, prompt: str, image_b64: str, media_type: str, max_tokens: int) -> tuple[Path, Dict[str, str]]:
+        prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        image_hash = hashlib.sha256(f"{media_type}:{image_b64}".encode("utf-8")).hexdigest()
+        key_material = json.dumps(
+            {
+                "model": self.model,
+                "max_tokens": max_tokens,
+                "prompt_hash": prompt_hash,
+                "image_hash": image_hash,
+            },
+            sort_keys=True,
+        )
+        cache_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
+        return self._exact_cache_dir / f"{cache_key}.json", {
+            "cache_key": cache_key,
+            "prompt_hash": prompt_hash,
+            "image_hash": image_hash,
+        }
+
+    def _load_exact_cache(self, cache_path: Path) -> Optional[Dict[str, Any]]:
+        if not self._exact_cache_enabled or not cache_path.exists():
+            return None
+        try:
+            with open(cache_path, "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            return None
+        return payload
+
+    def _save_exact_cache(self, cache_path: Path, *, data: Dict[str, Any], metadata: Dict[str, Any]) -> None:
+        if not self._exact_cache_enabled:
+            return
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(cache_path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "cached_at": datetime.now().isoformat(),
+                        **metadata,
+                        "data": data,
+                    },
+                    handle,
+                    indent=2,
+                )
+        except Exception as exc:
+            logger.debug("Could not write exact LLM cache %s: %s", cache_path, exc)
 
     def _extract_retry_after_seconds(self, err: Exception) -> Optional[float]:
         """
@@ -458,6 +513,7 @@ class ClaudeExtractor:
     def _call(self, prompt: str, image: Image.Image, max_tokens: int, context: str = "") -> Dict[str, Any]:
         media_type, img, img_bytes = _encode_image_for_api(image)
         slug = self._call_slug(context)
+        cache_path, cache_meta = self._exact_cache_path(prompt, img, media_type, max_tokens)
         # Save request metadata (not base64 image bytes to keep files small).
         self._write_debug_file(
             f"calls/{slug}/request.json",
@@ -472,10 +528,41 @@ class ClaudeExtractor:
                     "image_bytes": img_bytes,
                     "prompt_chars": len(prompt),
                     "prompt_preview": prompt[:2000],
+                    "exact_cache_enabled": self._exact_cache_enabled,
+                    "exact_cache_key": cache_meta["cache_key"],
                 },
                 indent=2,
             ),
         )
+
+        cached_payload = self._load_exact_cache(cache_path)
+        if cached_payload is not None:
+            self._last_stop_reason = str(cached_payload.get("stop_reason") or "cache_hit")
+            usage_record = {
+                "context": context,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total": 0,
+                "running_total": self._tokens_used,
+                "stop_reason": self._last_stop_reason,
+                "cached": True,
+                "ts": datetime.now().isoformat(),
+            }
+            self.token_usage_log.append(usage_record)
+            self._write_debug_file(
+                f"calls/{slug}/cache_hit.json",
+                json.dumps(
+                    {
+                        "context": context,
+                        "cache_key": cache_meta["cache_key"],
+                        "cache_path": str(cache_path),
+                        "cached_at": cached_payload.get("cached_at"),
+                    },
+                    indent=2,
+                ),
+            )
+            logger.info("%s: exact cache hit (%s).", context, cache_meta["cache_key"][:12])
+            return dict(cached_payload["data"])
         # Retry policy for production robustness:
         # - 429/rate-limit bursts are expected in batch runs.
         # - Temporary transport failures also happen in long jobs.
@@ -708,6 +795,17 @@ class ClaudeExtractor:
 
         try:
             data = json.loads(txt_fixed)
+            self._save_exact_cache(
+                cache_path,
+                data=data,
+                metadata={
+                    "context": context,
+                    "model": self.model,
+                    "max_tokens": max_tokens,
+                    "stop_reason": self._last_stop_reason,
+                    **cache_meta,
+                },
+            )
             self._write_debug_file(
                 f"calls/{slug}/response_parsed.json",
                 json.dumps(data, indent=2),
@@ -716,6 +814,17 @@ class ClaudeExtractor:
         except json.JSONDecodeError as e:
             recovered = _try_extract_first_json_object(txt)
             if recovered is not None:
+                self._save_exact_cache(
+                    cache_path,
+                    data=recovered,
+                    metadata={
+                        "context": context,
+                        "model": self.model,
+                        "max_tokens": max_tokens,
+                        "stop_reason": self._last_stop_reason,
+                        **cache_meta,
+                    },
+                )
                 self._append_error_csv(
                     {
                         "timestamp": datetime.now().isoformat(),
@@ -784,6 +893,17 @@ class ClaudeExtractor:
             # Only fires when both json.loads() and _try_extract_first_json_object() have failed.
             repaired = _try_repair_with_instructor(self.client, txt, self.model, context)
             if repaired is not None:
+                self._save_exact_cache(
+                    cache_path,
+                    data=repaired,
+                    metadata={
+                        "context": context,
+                        "model": self.model,
+                        "max_tokens": max_tokens,
+                        "stop_reason": self._last_stop_reason,
+                        **cache_meta,
+                    },
+                )
                 self._write_debug_file(
                     f"calls/{slug}/response_parsed.json",
                     json.dumps(repaired, indent=2),

@@ -16,7 +16,32 @@ class PageArtifact:
     words: List[Dict[str, Any]]
     is_scanned: bool = False
 
-def render_pdf_to_pages(pdf_path: Path, out_dir: Path, dpi: int = 300) -> List[PageArtifact]:
+def render_pdf_to_pages(
+    pdf_path: Path,
+    out_dir: Path,
+    dpi: int = 300,
+    min_longest_px: int = 1800,
+    min_shortest_px: int = 1200,
+) -> List[PageArtifact]:
+    """Render each page of a PDF to a PNG image.
+
+    For small-format PDFs (e.g. parametric plan elements that are only a few
+    inches), the default 300 DPI can produce images that are too small for the
+    vision model to read barlist callouts reliably.
+
+    Two minimum-pixel guards are applied independently and the highest required
+    DPI wins:
+
+    - ``min_longest_px``: ensures the longest pixel dimension is at least this
+      value.  Handles square-ish small pages (e.g. 2"×3" flatslab drawings).
+    - ``min_shortest_px``: ensures the *shortest* pixel dimension meets a floor.
+      Handles narrow panoramic/landscape drawings where the long side already
+      exceeds ``min_longest_px`` but the short side is still too small to read
+      text (e.g. a 6"×3" landscape shopdrawing).
+
+    Letter-size and larger pages are unaffected — 300 DPI already exceeds both
+    minimums for any dimension ≥ 4 inches.
+    """
     pages_dir = out_dir / "pages"
     pages_dir.mkdir(parents=True, exist_ok=True)
 
@@ -25,7 +50,22 @@ def render_pdf_to_pages(pdf_path: Path, out_dir: Path, dpi: int = 300) -> List[P
 
     for i in range(len(doc)):
         page = doc[i]
-        pix = page.get_pixmap(dpi=dpi)
+        # Compute effective DPI: bump up for small pages so the LLM can read
+        # fine text (barlist callouts, rebar annotations).
+        r = page.rect  # in points (1 pt = 1/72 inch)
+        max_dim_pts = max(r.width, r.height)
+        min_dim_pts = min(r.width, r.height)
+        min_dpi_long = (int(min_longest_px * 72 / max_dim_pts) + 1) if max_dim_pts > 0 else dpi
+        min_dpi_short = (int(min_shortest_px * 72 / min_dim_pts) + 1) if min_dim_pts > 0 else dpi
+        effective_dpi = max(dpi, min_dpi_long, min_dpi_short)
+        if effective_dpi != dpi:
+            logger.debug(
+                "render_pdf_to_pages: page %d of %s is small (%.1fpt × %.1fpt) "
+                "— raising DPI from %d to %d (min_longest=%d, min_shortest=%d)",
+                i + 1, pdf_path.name, max_dim_pts, min_dim_pts,
+                dpi, effective_dpi, min_longest_px, min_shortest_px,
+            )
+        pix = page.get_pixmap(dpi=effective_dpi)
         img_path = pages_dir / f"page_{i+1:03d}.png"
         pix.save(str(img_path))
 

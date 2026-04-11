@@ -1,0 +1,187 @@
+"""
+Planner for routed bar-takeoff extraction.
+
+Flow:
+1. classify page
+2. identify structure archetypes
+3. retrieve similar reviewed cases
+4. build a compact prompt from shared rules + only the needed archetype modules
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+import os
+
+from .prompts_bar_takeoff_archetypes import (
+    ARCHETYPE_PROMPTS,
+    BASE_BAR_TAKEOFF_PROMPT,
+    PROMPT_VERSION,
+)
+from .retrieval_memory import (
+    build_query_fingerprint,
+    guess_archetype,
+    load_structure_archetype_corpus,
+    query_structure_memory,
+    render_retrieval_prior_block,
+)
+
+
+@dataclass(frozen=True)
+class PromptPlan:
+    page_class: str
+    archetypes: Tuple[str, ...]
+    dominant_archetype: str
+    prompt_version: str
+    retrieval_hits: int
+    retrieval_prior_block: str
+    prompt: str
+
+
+def _norm_text(*parts: Any) -> str:
+    return " ".join(str(part or "") for part in parts).strip()
+
+
+def classify_page(page_map: Optional[Dict[str, Any]]) -> str:
+    if not page_map:
+        return "unknown"
+
+    page_type = str(page_map.get("page_type") or "").strip().lower()
+    text = _norm_text(
+        page_type,
+        page_map.get("notes"),
+        " ".join(str(item or "") for item in (page_map.get("cross_refs") or [])),
+        " ".join(str(item or "") for item in (page_map.get("special_notations") or [])),
+        " ".join(str(struct.get("name") or "") for struct in (page_map.get("structures") or [])),
+    ).lower()
+
+    if page_type == "barlist" or any(tok in text for tok in ("barlist", "bar list", "bar schedule", "rebar schedule", "bending schedule", "rfq")):
+        return "schedule_page"
+    if any(tok in text for tok in ("headwall", "wingwall", "endwall")):
+        return "headwall_page"
+    if "collar" in text:
+        return "collar_page"
+    if any(tok in text for tok in ("cage", "drilled pier", "spiral", "hoop", "stirrup")):
+        return "cage_page"
+    if any(tok in text for tok in ("pad", "slab", "equipment base", "equipment pad", "concrete base")):
+        return "pad_page"
+    if page_type in {"detail_drawing", "section_view", "plan_view", "mixed"}:
+        return "detail_page"
+    return "unknown"
+
+
+def identify_structure_archetypes(
+    page_map: Optional[Dict[str, Any]],
+    *,
+    structure_focus: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    if not page_map and not structure_focus:
+        return ["general"]
+
+    structures = [structure_focus] if structure_focus else list(page_map.get("structures") or [])
+    archetypes: List[str] = []
+    for struct in structures:
+        if not isinstance(struct, dict):
+            continue
+        archetype = guess_archetype(
+            struct.get("name"),
+            struct.get("governing_detail"),
+            page_map.get("notes") if page_map else None,
+        )
+        if archetype not in archetypes:
+            archetypes.append(archetype)
+
+    page_class = classify_page(page_map)
+    if page_class == "schedule_page" and "schedule_page" not in archetypes:
+        archetypes.insert(0, "schedule_page")
+
+    filtered = [arch for arch in archetypes if arch in ARCHETYPE_PROMPTS and arch != "general"]
+    if "general" not in filtered:
+        filtered.append("general")
+    return filtered or ["general"]
+
+
+def _selected_prompt_sections(archetypes: List[str]) -> List[str]:
+    sections: List[str] = []
+    seen: set[str] = set()
+    for archetype in archetypes:
+        if archetype in seen:
+            continue
+        section = ARCHETYPE_PROMPTS.get(archetype)
+        if section:
+            sections.append(section)
+            seen.add(archetype)
+    if "general" not in seen and ARCHETYPE_PROMPTS.get("general"):
+        sections.append(ARCHETYPE_PROMPTS["general"])
+    return sections
+
+
+def build_prompt_plan(
+    *,
+    page_map: Optional[Dict[str, Any]],
+    ocr_lines: Optional[List[str]] = None,
+    structure_focus: Optional[Dict[str, Any]] = None,
+    missing_names: Optional[List[str]] = None,
+    corpus_path: Optional[Path] = None,
+) -> PromptPlan:
+    page_class = classify_page(page_map)
+    archetypes = identify_structure_archetypes(page_map, structure_focus=structure_focus)
+    dominant_archetype = next((arch for arch in archetypes if arch != "general"), "general")
+
+    if page_class == "schedule_page" and "schedule_page" not in archetypes:
+        archetypes = ["schedule_page"] + [arch for arch in archetypes if arch != "schedule_page"]
+        dominant_archetype = "schedule_page"
+
+    query = build_query_fingerprint(
+        page_map=page_map,
+        ocr_lines=ocr_lines,
+        structure_focus=structure_focus,
+        archetypes=archetypes,
+    )
+    query["required_dimensions"] = [
+        dim_name
+        for dim_name, dim_value in (
+            ("length", query.get("length_in")),
+            ("width", query.get("width_in")),
+            ("thickness", query.get("thickness_in")),
+        )
+        if dim_value
+    ]
+
+    env_corpus_path = str(os.getenv("VISTA_MEMORY_CORPUS_PATH", "")).strip()
+    corpus_file = Path(corpus_path) if corpus_path else (Path(env_corpus_path) if env_corpus_path else Path("out/retrieval/structure_archetype_corpus.jsonl"))
+    corpus = load_structure_archetype_corpus(corpus_file)
+    matches = query_structure_memory(corpus=corpus, query=query, limit=3) if corpus else []
+    prior_block = render_retrieval_prior_block(matches)
+
+    prompt_parts: List[str] = [BASE_BAR_TAKEOFF_PROMPT]
+    prompt_parts.extend(_selected_prompt_sections(archetypes))
+
+    if structure_focus:
+        prompt_parts.append(
+            "Focused structure target:\n"
+            f"- name: {structure_focus.get('name') or 'unknown'}\n"
+            f"- governing_detail: {structure_focus.get('governing_detail') or 'unknown'}"
+        )
+
+    if missing_names:
+        prompt_parts.append(
+            "Recall-recovery target structures:\n" +
+            "\n".join(f"- {name}" for name in missing_names if str(name or "").strip())
+        )
+
+    if prior_block:
+        prompt_parts.append(prior_block)
+
+    prompt = "\n\n".join(part.strip() for part in prompt_parts if str(part).strip())
+    return PromptPlan(
+        page_class=page_class,
+        archetypes=tuple(archetypes),
+        dominant_archetype=dominant_archetype,
+        prompt_version=PROMPT_VERSION,
+        retrieval_hits=len(matches),
+        retrieval_prior_block=prior_block,
+        prompt=prompt,
+    )
