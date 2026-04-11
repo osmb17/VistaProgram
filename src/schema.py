@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, Literal, Tuple
+from typing import Optional, Literal, Tuple, List
 from pydantic import BaseModel, Field, ConfigDict
 
 # ── Step 1 element types ─────────────────────────────────────────────────────
@@ -11,7 +11,7 @@ ElementType = Literal[
     "wall","retaining_wall","shear_wall","stem_wall",
     "headwall","wingwall","cutoff_wall","barrier_wall","parapet",
     # Frame
-    "column","pier","pedestal",
+    "column","pier","pedestal","drilled_pier_cage",
     "beam","girder",
     # Slabs
     "slab","slab_on_grade","suspended_slab",
@@ -84,6 +84,55 @@ class DetailLink(BaseModel):
     needs_review_reason: Optional[str] = None
 
 
+EvidenceSourceKind = Literal[
+    "primary_extraction",
+    "legend_row_recovery",
+    "upstream_structure",
+    "legend_crop_vision",
+    "full_page_vision",
+    "expected_barlist",
+    "manual_strategy",
+    "unknown",
+]
+
+ConflictField = Literal[
+    "quantity",
+    "spacing",
+    "bar_marks",
+    "dim_b",
+    "cut_length_raw",
+    "cut_length_final",
+    "unknown",
+]
+
+
+class SourceEvidence(BaseModel):
+    """
+    One raw evidence snippet contributing to a resolved callout or bar row.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    source_kind: EvidenceSourceKind = "unknown"
+    source_name: Optional[str] = None
+    text: Optional[str] = None
+    bbox_xywh: Optional[Tuple[int, int, int, int]] = None
+    chosen: bool = False
+
+
+class FieldConflict(BaseModel):
+    """
+    One explicit disagreement preserved instead of silently overwritten.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    field: ConflictField = "unknown"
+    existing_value: Optional[str] = None
+    candidate_value: Optional[str] = None
+    chosen_value: Optional[str] = None
+    chosen_source: Optional[str] = None
+    reason: Optional[str] = None
+
+
 # ── Milestone 3: Bar takeoff schema ──────────────────────────────────────────
 class BarRecord(BaseModel):
     """
@@ -130,6 +179,23 @@ class BarRecord(BaseModel):
     spacing: Optional[str] = None             # e.g., "@12oc", "@12\" O.C."
     location: Optional[str] = None            # e.g., "top mat", "mat and footing", "walls"
 
+    # ── Shape classification (first-class calculator routing key) ────────────
+    # shape_type drives the cut-length calculator branch BEFORE any keyword
+    # fallback.  The extraction prompt instructs the model to emit this field
+    # directly from the drawing rather than relying on the calculator to infer
+    # it from notes/location text.
+    #
+    # Canonical values → calculator branch:
+    #   "straight"         → straight_bar_length()
+    #   "l_bar"            → straight + one 90° hook deduction
+    #   "bent_type_2"      → U-bar/spreader: 2×leg + web + 2× type-2 deductions
+    #   "bent_type_11"     → C-bar (J-bar): O + C + B − type-11 deductions
+    #   "bent_type_27"     → Standee: D+B+F+C+E − 4× bend deductions
+    #   "circular_hoop"    → π × OD + lap_in
+    #   "rectangular_hoop" → 2(A+B) + lap_in − 4× stirrup_per_90 deductions
+    #   None / "unknown"   → legacy keyword inference (existing path)
+    shape_type: Optional[str] = None         # First-class shape routing key
+
     # ── Bend chart (Step 6) ──────────────────────────────────────────────────
     bar_shape: Optional[str] = None           # "straight", "u_bar", "right_angle"
     bend_type: Optional[str] = None           # Internal shape label (u_bar / right_angle / straight)
@@ -140,6 +206,24 @@ class BarRecord(BaseModel):
     dim_g: Optional[str] = None               # Second leg for U-bar ONLY (null for right-angle)
     hook_left: Optional[str] = None           # e.g., "0-10", "2-0", "none"
     hook_right: Optional[str] = None          # e.g., "0-10", "2-0", "none"
+
+    # ── Hoop-specific geometry ────────────────────────────────────────────────
+    # Required when shape_type == "circular_hoop" or "rectangular_hoop".
+    # Explicit numeric fields so the calculator never re-parses from free text.
+    hoop_od_in: Optional[float] = None        # Outer diameter in inches (circular hoops only)
+    lap_length_in: Optional[float] = None     # Lap/splice addition in inches (all closed hoops)
+
+    # ── Source traceability / deduplication ──────────────────────────────────
+    # family_source lets the dedup step drop table-derived entries when an
+    # authoritative section callout for the same family already exists.
+    #
+    # Values (in decreasing authority order):
+    #   "section_callout"  — explicit counted callout on the section figure
+    #   "legend_row"       — recovered from a keyed legend row
+    #   "table_family"     — spacing/size derived from the parametric table only
+    #   "computed"         — geometrically derived with no direct callout
+    family_source: Optional[str] = None       # Source authority for dedup logic
+    table_family: Optional[str] = None        # Table family letter if applicable ("c", "d", …)
 
     # ── Cut lengths (Step 7) ─────────────────────────────────────────────────
     # Estimated = geometric sum of legs before deductions
@@ -160,3 +244,9 @@ class BarRecord(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     needs_review: bool = False
     needs_review_reason: Optional[str] = None
+    resolved_from_source: Optional[EvidenceSourceKind] = None
+    source_evidence_count: int = 0
+    conflict_count: int = 0
+    conflict_summary: Optional[str] = None
+    source_evidence_json: Optional[str] = None
+    field_conflicts_json: Optional[str] = None

@@ -280,11 +280,72 @@ def _match_ref_to_anchors(
 
 # ── Main resolver ─────────────────────────────────────────────────────────────
 
+def anchors_from_page_maps(
+    page_maps: Dict[int, Dict],
+) -> Dict[str, List[DetailAnchor]]:
+    """
+    Build supplemental anchor entries from Pass-1 page map JSON objects.
+
+    The word-based anchor extractor (`extract_anchors_from_words`) misses detail
+    titles that live in image text rather than vector/OCR words.  The LLM-produced
+    page map explicitly names detected detail refs — augmenting the anchor index
+    with these entries catches those gaps.
+
+    Args:
+        page_maps: {page_number: page_map_dict}  (from two-pass Pass 1)
+
+    Returns:
+        Supplemental anchor_index dict (same format as main index — can be merged).
+    """
+    supp_index: Dict[str, List[DetailAnchor]] = {}
+    for page_num, pm in page_maps.items():
+        if not pm:
+            continue
+        for ref_obj in (pm.get("detail_refs") or []):
+            marker = str(ref_obj.get("marker") or "").strip()
+            sheet = str(ref_obj.get("sheet") or "").strip()
+            found_on_page = ref_obj.get("found_on_page", False)
+            location = ref_obj.get("location") or ""
+
+            if not marker:
+                continue
+
+            # Build normalized forms for the anchor
+            # e.g. marker="5", sheet="S101" → norms = {"DETAIL5", "5/S101", "S101"}
+            norms_to_add = set()
+            norm_title = _normalize_detail_title(f"DETAIL {marker}")
+            norms_to_add.add(norm_title)
+            if sheet:
+                combined = _normalize_sheet_ref(f"{marker}/{sheet}")
+                norms_to_add.add(combined)
+                norms_to_add.add(_normalize_sheet_ref(sheet))
+
+            target_page = page_num if found_on_page else None
+            if target_page is None:
+                continue  # Can't resolve to a page without knowing where it is
+
+            anchor_text = f"{marker}/{sheet}" if sheet else marker
+            for norm in norms_to_add:
+                if not norm:
+                    continue
+                anchor = DetailAnchor(
+                    page_number=target_page,
+                    anchor_text=anchor_text,
+                    anchor_kind="page_map_ref",
+                    normalized=norm,
+                    words_context=f"from page map: {location}",
+                )
+                supp_index.setdefault(norm, []).append(anchor)
+
+    return supp_index
+
+
 def resolve_cross_page_links(
     all_links: List[DetailLink],
     page_words: Dict[int, List[Dict]],  # {page_number: words_list}
     job_id: str,
     out_dir: Path,
+    page_maps: Optional[Dict[int, Dict]] = None,  # Pass-1 page maps for anchor augmentation
 ) -> List[ResolvedLink]:
     """
     Main entry point: resolve all DetailLinks across pages.
@@ -294,6 +355,9 @@ def resolve_cross_page_links(
         page_words:  Mapping of page_number → word list for every page.
         job_id:      Job identifier.
         out_dir:     Output directory for CSV artifacts.
+        page_maps:   Optional Pass-1 page map dicts keyed by page number.
+                     When provided, LLM-detected detail refs supplement the
+                     word-based anchor index for better cross-sheet resolution.
 
     Returns:
         List of ResolvedLink objects.
@@ -308,11 +372,27 @@ def resolve_cross_page_links(
         for a in anchors:
             anchor_index.setdefault(a.normalized, []).append(a)
         total_anchors += len(anchors)
+
+    # Augment with page-map anchors (LLM-detected detail refs that word-based
+    # extraction may have missed — e.g., detail titles in scanned/image text).
+    page_map_anchors_added = 0
+    if page_maps:
+        supp = anchors_from_page_maps(page_maps)
+        for norm, alist in supp.items():
+            existing_pages = {a.page_number for a in anchor_index.get(norm, [])}
+            for a in alist:
+                if a.page_number not in existing_pages:
+                    anchor_index.setdefault(norm, []).append(a)
+                    page_map_anchors_added += 1
+                    existing_pages.add(a.page_number)
+
     logger.info(
-        "Cross-page resolver: %d pages indexed, %d unique anchor keys, %d total anchors",
+        "Cross-page resolver: %d pages indexed, %d unique anchor keys, "
+        "%d word-based anchors, %d page-map anchors added",
         len(page_words),
         len(anchor_index),
         total_anchors,
+        page_map_anchors_added,
     )
 
     # ── Step 2: Match each DetailLink to an anchor ────────────────────────
@@ -331,7 +411,7 @@ def resolve_cross_page_links(
 
         # Don't resolve a link to its own source page (that's within-page,
         # already handled by Milestone 2).
-        if is_resolved and anchor.page_number == link.page_number:
+        if anchor is not None and score >= 0.65 and anchor.page_number == link.page_number:
             is_resolved = False
             score = 0.0
             anchor = None
@@ -352,12 +432,12 @@ def resolve_cross_page_links(
         )
         resolved.append(rl)
 
-        if is_resolved:
+        if is_resolved and anchor is not None:
             matched += 1
             logger.debug(
                 "Page %d ref '%s' → page %d anchor '%s' (score=%.2f)",
                 link.page_number, link.detail_ref,
-                anchor.page_number, anchor.anchor_text, score,  # type: ignore[union-attr]
+                anchor.page_number, anchor.anchor_text, score,
             )
         else:
             unmatched += 1
@@ -421,18 +501,22 @@ def build_governing_detail_map(
     """
     Build a lookup: structure_key → target_page for confirmed cross-page links.
 
-    Used by bar_takeoff.py to know which page contains the governing detail
-    for a given structure, so it can crop + analyze that page for rebar.
+    Called from pipeline.py after resolve_cross_page_links() to identify which
+    pages contain governing details that may not have been processed in the
+    first pass (because they lacked rebar keywords but hold the actual detail).
 
     Returns:
         {structure_key: target_page_number}
-        Only includes entries where resolved=True.
+        Only includes entries where resolved=True and target_page is set.
+        When multiple resolved links exist for the same structure_key, the
+        highest match_score wins.
     """
     result: Dict[str, int] = {}
+    _scores: Dict[str, float] = {}  # separate score tracker — avoids getattr hack
     for rl in resolved:
         if rl.resolved and rl.target_page is not None:
-            # Keep highest-score match per structure_key
-            existing_score = getattr(result, "_scores", {}).get(rl.source_structure_key, 0.0)
+            existing_score = _scores.get(rl.source_structure_key, 0.0)
             if rl.match_score > existing_score:
                 result[rl.source_structure_key] = rl.target_page
+                _scores[rl.source_structure_key] = rl.match_score
     return result

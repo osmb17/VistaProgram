@@ -1,0 +1,139 @@
+version: "3.9"
+
+# ============================================================
+# Cnstruct — Docker Compose
+#
+# Services:
+#   api     — FastAPI server (uvicorn)
+#   worker  — RQ background worker (processes jobs)
+#   redis   — Redis queue broker
+#
+# Quick start:
+#   1. cp .env.example .env && fill in ANTHROPIC_API_KEY
+#   2. docker compose up --build
+#   3. Open http://localhost:8081
+#
+# For local development (no Docker):
+#   CNSTRUCT_REDIS_URL=local://inproc python -m src.cli serve
+# ============================================================
+
+services:
+
+  # ── Redis ───────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── API server ───────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${CNSTRUCT_PORT:-8081}:8081"
+    environment:
+      ANTHROPIC_API_KEY:          ${ANTHROPIC_API_KEY}
+      CNSTRUCT_HOST:              0.0.0.0
+      CNSTRUCT_PORT:              8081
+      CNSTRUCT_OUT_ROOT:          /data/jobs
+      CNSTRUCT_DB_PATH:           /data/db/cnstruct.db
+      CNSTRUCT_REDIS_URL:         redis://redis:6379/0
+      CNSTRUCT_QUEUE_NAME:        ${CNSTRUCT_QUEUE_NAME:-cnstruct}
+      CNSTRUCT_PREVIEW_MODE:      "0"
+      CNSTRUCT_LOG_LEVEL:         ${CNSTRUCT_LOG_LEVEL:-INFO}
+      CNSTRUCT_JSON_LOGS:         ${CNSTRUCT_JSON_LOGS:-1}
+      CNSTRUCT_API_KEY:            ${CNSTRUCT_API_KEY:-}
+      CNSTRUCT_ALLOWED_ORIGINS:   ${CNSTRUCT_ALLOWED_ORIGINS:-}
+      CNSTRUCT_HIDE_DOCS:         ${CNSTRUCT_HIDE_DOCS:-1}
+      CNSTRUCT_MAX_UPLOADS_PER_HOUR: ${CNSTRUCT_MAX_UPLOADS_PER_HOUR:-20}
+      CNSTRUCT_ALERT_WEBHOOK_URL: ${CNSTRUCT_ALERT_WEBHOOK_URL:-}
+      CNSTRUCT_LOG_RETENTION_DAYS: ${CNSTRUCT_LOG_RETENTION_DAYS:-7}
+      VISTA_ENABLE_REGION_SPLIT:  ${VISTA_ENABLE_REGION_SPLIT:-auto}
+      VISTA_TWO_PASS:             ${VISTA_TWO_PASS:-1}
+    volumes:
+      - cnstruct_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: >
+      python -m src.cli serve
+        --host 0.0.0.0
+        --port 8081
+        --out-root /data/jobs
+        --db-path /data/db/cnstruct.db
+        --redis-url redis://redis:6379/0
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ── RQ Worker ────────────────────────────────────────────────
+  worker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      ANTHROPIC_API_KEY:           ${ANTHROPIC_API_KEY}
+      CNSTRUCT_OUT_ROOT:           /data/jobs
+      CNSTRUCT_DB_PATH:            /data/db/cnstruct.db
+      CNSTRUCT_REDIS_URL:          redis://redis:6379/0
+      CNSTRUCT_QUEUE_NAME:         ${CNSTRUCT_QUEUE_NAME:-cnstruct}
+      CNSTRUCT_MAX_CONCURRENT_JOBS: ${CNSTRUCT_MAX_CONCURRENT_JOBS:-3}
+      CNSTRUCT_WORKER_MAX_RESTARTS: ${CNSTRUCT_WORKER_MAX_RESTARTS:-5}
+      CNSTRUCT_LOG_LEVEL:          ${CNSTRUCT_LOG_LEVEL:-INFO}
+      CNSTRUCT_JSON_LOGS:          ${CNSTRUCT_JSON_LOGS:-1}
+      CNSTRUCT_ALERT_WEBHOOK_URL:  ${CNSTRUCT_ALERT_WEBHOOK_URL:-}
+      VISTA_ENABLE_REGION_SPLIT:   ${VISTA_ENABLE_REGION_SPLIT:-auto}
+    volumes:
+      - cnstruct_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: >
+      python -m src.cli worker
+        --redis-url redis://redis:6379/0
+        --queue-name ${CNSTRUCT_QUEUE_NAME:-cnstruct}
+
+  # ── DB Backup ────────────────────────────────────────────────
+  # Writes a timestamped SQLite backup daily to /data/backups.
+  # Keeps CNSTRUCT_BACKUP_KEEP most-recent copies (default: 14).
+  backup:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      CNSTRUCT_DB_PATH:     /data/db/cnstruct.db
+      CNSTRUCT_BACKUP_DIR:  /data/backups
+      CNSTRUCT_BACKUP_KEEP: ${CNSTRUCT_BACKUP_KEEP:-14}
+    volumes:
+      - cnstruct_data:/data
+    depends_on:
+      - api
+    # Sleep 24h then backup, looping forever.
+    # First sleep ensures api has a chance to create the DB before first backup.
+    command: >
+      sh -c "sleep 60 && while true; do
+        python scripts/backup_db.py && echo '[backup] done';
+        sleep 86400;
+      done"
+
+volumes:
+  cnstruct_data:
+    driver: local
+  redis_data:
+    driver: local

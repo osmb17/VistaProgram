@@ -33,6 +33,7 @@ except Exception:
     prompts = importlib.import_module(".prompts", package=__package__)
 
 logger = logging.getLogger(__name__)
+RESAMPLE_LANCZOS = Image.Resampling.LANCZOS
 
 
 def _shrink_if_needed(img: Image.Image, max_dim: int = 7900) -> Image.Image:
@@ -43,7 +44,7 @@ def _shrink_if_needed(img: Image.Image, max_dim: int = 7900) -> Image.Image:
     scale = max_dim / float(m)
     new_w = int(w * scale)
     new_h = int(h * scale)
-    return img.resize((new_w, new_h), Image.LANCZOS)
+    return img.resize((new_w, new_h), RESAMPLE_LANCZOS)
 
 
 def _b64_png(img: Image.Image) -> str:
@@ -101,7 +102,7 @@ def _encode_image_for_api(
         if scale < 0.999:
             new_w = max(256, int(work.size[0] * scale))
             new_h = max(256, int(work.size[1] * scale))
-            resized = work.resize((new_w, new_h), Image.LANCZOS)
+            resized = work.resize((new_w, new_h), RESAMPLE_LANCZOS)
         else:
             resized = work
 
@@ -113,14 +114,25 @@ def _encode_image_for_api(
                 return ("image/jpeg", base64.b64encode(raw).decode("utf-8"), len(raw))
         scale *= 0.85
 
-    # Final fallback: highly compressed JPEG to guarantee request fits.
+    # Final fallback: highly compressed JPEG at 0.5× scale.
+    # NOTE: We do NOT assert len(raw) <= max_bytes here — for very large drawings
+    # even quality=35 at 0.5× may exceed the limit.  Log a warning so the caller
+    # can handle the API rejection rather than getting a silent bad payload.
     final = work.resize(
         (max(256, int(work.size[0] * 0.5)), max(256, int(work.size[1] * 0.5))),
-        Image.LANCZOS,
+        RESAMPLE_LANCZOS,
     )
     b = BytesIO()
     final.save(b, format="JPEG", quality=35, optimize=True)
     raw = b.getvalue()
+    if len(raw) > max_bytes:
+        import logging as _logging
+        _logging.getLogger(__name__).warning(
+            "_encode_image_for_api: final fallback still exceeds max_bytes "
+            "(%d > %d); API call may be rejected — consider reducing DPI or "
+            "enabling region-split to process smaller image tiles.",
+            len(raw), max_bytes,
+        )
     return ("image/jpeg", base64.b64encode(raw).decode("utf-8"), len(raw))
 
 
@@ -215,6 +227,55 @@ def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _try_repair_with_instructor(client: anthropic.Anthropic, bad_text: str, model: str, context: str) -> Optional[Dict[str, Any]]:
+    """
+    Last-resort JSON repair using instructor + Anthropic.
+
+    Called only when ALL of our own JSON fixers have already failed.
+    Makes one extra API call (cheap — text only, no image) asking Claude to
+    reformat the malformed output into valid JSON.
+
+    Why instructor here:
+    - instructor.from_anthropic() uses tool_use under the hood, which forces
+      the model to return structured output matching the Pydantic schema.
+    - We get a guaranteed-valid dict back, never another JSONDecodeError.
+
+    Returns the repaired dict on success, None if instructor is unavailable
+    or the repair call itself fails.
+    """
+    try:
+        import instructor
+        from pydantic import BaseModel, Field
+
+        class _Repaired(BaseModel):
+            structures: list = Field(default_factory=list)
+
+        ic = instructor.from_anthropic(client)
+        result = ic.messages.create(
+            model=model,
+            max_tokens=4096,
+            temperature=0.0,
+            messages=[{
+                "role": "user",
+                "content": (
+                    "The text below is a malformed JSON response from a rebar extraction step. "
+                    "It failed to parse. Please extract any valid rebar structure data from it "
+                    "and return it as a properly formatted JSON object with a 'structures' array. "
+                    "If no valid data can be recovered, return an empty structures list.\n\n"
+                    f"MALFORMED TEXT:\n{bad_text[:3000]}"
+                ),
+            }],
+            response_model=_Repaired,
+        )
+        return {"structures": result.structures}
+    except ImportError:
+        logger.debug("instructor not available — skipping JSON repair attempt.")
+        return None
+    except Exception as repair_err:
+        logger.debug("%s: instructor JSON repair failed: %s", context, repair_err)
+        return None
+
+
 def _is_likely_dns_or_network_resolution_error(err: Exception) -> bool:
     """
     Detect infrastructure-level connectivity failures that retries cannot fix.
@@ -252,6 +313,7 @@ class ClaudeExtractor:
         api_key: Optional[str] = None,
         model: str = "claude-sonnet-4-5-20250929",
         debug_dir: Optional[Path] = None,
+        token_budget: Optional[int] = None,
     ):
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
@@ -273,6 +335,22 @@ class ClaudeExtractor:
         self._cooldown_until_ts = 0.0
         self._rate_limit_hits = 0
         self._last_rate_limit_ts = 0.0
+
+        # ── Truncation tracking ──────────────────────────────────────────────
+        # After every _call(), this is set to the Anthropic stop_reason string
+        # ("end_turn" | "max_tokens" | "stop_sequence" | None).
+        # Callers can check this to detect responses that were cut short.
+        self._last_stop_reason: Optional[str] = None
+
+        # ── Token budget (item 4) ────────────────────────────────────────────
+        # Per-job budget read from env; overridden by constructor arg.
+        _env_budget = os.getenv("CNSTRUCT_TOKEN_BUDGET_PER_JOB", "")
+        _default_budget = int(_env_budget) if _env_budget.strip().isdigit() else None
+        self._token_budget: Optional[int] = token_budget or _default_budget
+        self._tokens_used: int = 0          # cumulative input+output tokens this extractor
+        self._budget_warn_pct = 0.80        # warn at 80% of budget
+        self._budget_warned: bool = False
+        self.token_usage_log: list[Dict[str, Any]] = []  # per-call usage records
 
     def _extract_retry_after_seconds(self, err: Exception) -> Optional[float]:
         """
@@ -411,26 +489,27 @@ class ClaudeExtractor:
         for attempt in range(1, max_attempts + 1):
             try:
                 self._apply_request_pacing(context)
+                message_payload: Any = [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": img,
+                                },
+                            },
+                            {"type": "text", "text": prompt},
+                        ],
+                    }
+                ]
                 resp = self.client.messages.create(
                     model=self.model,
                     max_tokens=max_tokens,
                     temperature=0.0,
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "image",
-                                    "source": {
-                                        "type": "base64",
-                                        "media_type": media_type,
-                                        "data": img,
-                                    },
-                                },
-                                {"type": "text", "text": prompt},
-                            ],
-                        }
-                    ],
+                    messages=message_payload,
                 )
                 break
             except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
@@ -561,7 +640,64 @@ class ClaudeExtractor:
             )
             return {"structures": []}
 
-        txt = _clean_json_text(resp.content[0].text)
+        # ── Stop reason (truncation detection) ──────────────────────────────
+        self._last_stop_reason = getattr(resp, "stop_reason", None)
+        if self._last_stop_reason == "max_tokens":
+            logger.warning(
+                "%s: response TRUNCATED by max_tokens limit — extraction may be incomplete.",
+                context,
+            )
+
+        # ── Token tracking (item 4) ───────────────────────────────────────────
+        usage = getattr(resp, "usage", None)
+        _in_toks  = int(getattr(usage, "input_tokens",  0) or 0) if usage else 0
+        _out_toks = int(getattr(usage, "output_tokens", 0) or 0) if usage else 0
+        _call_tokens = _in_toks + _out_toks
+        self._tokens_used += _call_tokens
+        _usage_record = {
+            "context": context,
+            "input_tokens": _in_toks,
+            "output_tokens": _out_toks,
+            "total": _call_tokens,
+            "running_total": self._tokens_used,
+            "stop_reason": self._last_stop_reason,
+            "ts": datetime.now().isoformat(),
+        }
+        self.token_usage_log.append(_usage_record)
+        self._write_debug_file(
+            f"calls/{slug}/usage.json",
+            json.dumps(_usage_record, indent=2),
+        )
+        logger.debug(
+            "%s: tokens this call=%d (in=%d out=%d), running total=%d",
+            context, _call_tokens, _in_toks, _out_toks, self._tokens_used,
+        )
+
+        # Budget check
+        if self._token_budget:
+            _used_pct = self._tokens_used / self._token_budget
+            if not self._budget_warned and _used_pct >= self._budget_warn_pct:
+                self._budget_warned = True
+                logger.warning(
+                    "Token budget WARNING: used %d / %d tokens (%.0f%%) for context=%s",
+                    self._tokens_used, self._token_budget, _used_pct * 100, context,
+                )
+            if self._tokens_used >= self._token_budget:
+                logger.error(
+                    "Token budget EXCEEDED: %d >= %d — aborting further LLM calls.",
+                    self._tokens_used, self._token_budget,
+                )
+                raise RuntimeError(
+                    f"Token budget exhausted ({self._tokens_used} >= {self._token_budget} tokens). "
+                    "Partial results have been saved. Increase CNSTRUCT_TOKEN_BUDGET_PER_JOB to process this job."
+                )
+
+        text_parts = []
+        for block in resp.content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str) and text:
+                text_parts.append(text)
+        txt = _clean_json_text("".join(text_parts))
         logger.debug(f"{context}: Claude returned {len(txt)} chars")
         self._write_debug_file(f"calls/{slug}/response_raw.txt", txt)
 
@@ -642,7 +778,29 @@ class ClaudeExtractor:
                     indent=2,
                 ),
             )
-            logger.warning(f"{context}: JSON decode failed: {e}. Saved to out_bad_json.txt. Returning empty structures.")
+            logger.warning(f"{context}: JSON decode failed: {e}. Saved to out_bad_json.txt. Trying instructor repair...")
+
+            # Last-resort: use instructor to repair malformed JSON.
+            # Only fires when both json.loads() and _try_extract_first_json_object() have failed.
+            repaired = _try_repair_with_instructor(self.client, txt, self.model, context)
+            if repaired is not None:
+                self._write_debug_file(
+                    f"calls/{slug}/response_parsed.json",
+                    json.dumps(repaired, indent=2),
+                )
+                self._append_error_csv(
+                    {
+                        "timestamp": datetime.now().isoformat(),
+                        "context": context,
+                        "stage": "json_parse_instructor_repaired",
+                        "error_type": "JSONDecodeErrorInstructorRepaired",
+                        "error_message": str(e)[:400],
+                    }
+                )
+                logger.warning("%s: JSON parse failed but instructor repair succeeded.", context)
+                return repaired
+
+            logger.warning(f"{context}: All JSON recovery attempts failed. Returning empty structures.")
             return {"structures": []}
 
     def extract_region(self, crop: Image.Image, region_id: str = "unknown") -> Dict[str, Any]:

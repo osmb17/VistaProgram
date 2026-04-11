@@ -49,9 +49,9 @@ def build_addendum_diff(old_df: pd.DataFrame, new_df: pd.DataFrame) -> Dict[str,
     new_map: Dict[str, List[pd.Series]] = defaultdict(list)
 
     for _, row in old.iterrows():
-        old_map[row["__sig__"]].append(row)
+        old_map[str(row.get("__sig__", ""))].append(row)
     for _, row in new.iterrows():
-        new_map[row["__sig__"]].append(row)
+        new_map[str(row.get("__sig__", ""))].append(row)
 
     old_sigs = set(old_map.keys())
     new_sigs = set(new_map.keys())
@@ -90,4 +90,3 @@ def build_addendum_diff(old_df: pd.DataFrame, new_df: pd.DataFrame) -> Dict[str,
             "quantity_changes": qty_changes,
         },
     }
-

@@ -3,7 +3,7 @@
 **Version:** 1.0
 **Status:** FROZEN — do not change column names, types, or file paths without bumping version and updating consumers (web app, regression scorer, review dashboard).
 
-This document defines every artifact the pipeline writes per job. The web app and any downstream tooling must consume these files exactly as specified here.
+This document defines every artifact the pipeline writes per job. The web app and any downstream tooling must consume these files exactly as specified here. prretty much a big legend of what you get
 
 ---
 

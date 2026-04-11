@@ -1,0 +1,100 @@
+"""
+Tests for API key authentication middleware.
+"""
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+def _make_secured_client(key: str) -> TestClient:
+    """Helper: create a client pointing at an app configured with api_key."""
+    os.environ["CNSTRUCT_API_KEY"] = key
+    try:
+        from src.cnstruct_api import create_app
+        with tempfile.TemporaryDirectory() as d:
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            return TestClient(app, raise_server_exceptions=False)
+    finally:
+        os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_auth_rejects_missing_key():
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "test-secret-key"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                resp = c.get("/api/v1/jobs")
+                assert resp.status_code == 401
+                assert "API key" in resp.json().get("detail", "")
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_auth_rejects_wrong_key():
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "correct-key"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                resp = c.get("/api/v1/jobs", headers={"X-API-Key": "wrong-key"})
+                assert resp.status_code == 401
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_auth_accepts_correct_key():
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "my-secret"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                resp = c.get("/api/v1/jobs", headers={"X-API-Key": "my-secret"})
+                assert resp.status_code == 200
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_health_bypasses_auth():
+    """Health must respond 200 even with wrong/missing key."""
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "some-key"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                assert c.get("/api/v1/health").status_code == 200
+                assert c.get("/api/v1/health", headers={"X-API-Key": "bad"}).status_code == 200
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)

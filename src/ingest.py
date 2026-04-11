@@ -1,8 +1,11 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+import logging
 import fitz  # PyMuPDF
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class PageArtifact:
@@ -66,3 +69,268 @@ def ocr_words_for_page(image_path: Path) -> List[Dict[str, Any]]:
         w = float(data["width"][i]); h = float(data["height"][i])
         words.append({"text": txt, "bbox": [x, y, x+w, y+h], "source":"ocr", "conf": max(0.0, min(1.0, conf/100.0))})
     return words
+
+
+# ---------------------------------------------------------------------------
+# pdfplumber — vector-layer table extraction (MIT license)
+# ---------------------------------------------------------------------------
+# Reads tables directly from the PDF's text/path layer without rasterizing.
+# Much faster and more accurate than OCR for digital (non-scanned) PDFs.
+# Falls back gracefully if pdfplumber is not installed.
+# ---------------------------------------------------------------------------
+
+def extract_tables_from_page_pdfplumber(
+    pdf_path: Path,
+    page_number: int,          # 1-based
+    table_settings: Optional[Dict[str, Any]] = None,
+) -> List[List[List[Optional[str]]]]:
+    """
+    Extract tables from a single PDF page using pdfplumber's vector-layer parser.
+
+    Returns a list of tables; each table is a list of rows; each row is a list
+    of cell strings (or None for empty cells).  Returns [] if no tables found
+    or if pdfplumber is unavailable.
+
+    Args:
+        pdf_path:       Path to the source PDF.
+        page_number:    1-based page index.
+        table_settings: Optional pdfplumber table-extraction settings dict.
+                        Pass None to use pdfplumber's smart defaults.
+    """
+    try:
+        import pdfplumber
+    except ImportError:
+        logger.debug("pdfplumber not installed — skipping vector table extraction.")
+        return []
+
+    try:
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            if page_number < 1 or page_number > len(pdf.pages):
+                logger.warning(
+                    "pdfplumber: page_number %d out of range (PDF has %d pages).",
+                    page_number, len(pdf.pages),
+                )
+                return []
+
+            page = pdf.pages[page_number - 1]  # pdfplumber uses 0-based index
+            kwargs = {"table_settings": table_settings} if table_settings else {}
+            tables = page.extract_tables(**kwargs)
+            logger.info(
+                "pdfplumber: page %d — extracted %d table(s).",
+                page_number, len(tables),
+            )
+            return tables or []
+    except Exception as exc:
+        logger.warning("pdfplumber: error on page %d: %s", page_number, exc)
+        return []
+
+
+def extract_words_from_page_pdfplumber(
+    pdf_path: Path,
+    page_number: int,  # 1-based
+) -> List[Dict[str, Any]]:
+    """
+    Extract words with bounding boxes from a single PDF page using pdfplumber.
+
+    Returns the same [{text, bbox, source, conf}] schema used by
+    render_pdf_to_pages() / ocr_words_for_page() for easy interchange.
+    """
+    try:
+        import pdfplumber
+    except ImportError:
+        logger.debug("pdfplumber not installed — skipping word extraction.")
+        return []
+
+    try:
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            if page_number < 1 or page_number > len(pdf.pages):
+                return []
+
+            page = pdf.pages[page_number - 1]
+            raw = page.extract_words() or []
+            words = []
+            for w in raw:
+                words.append({
+                    "text": w.get("text", ""),
+                    "bbox": [
+                        float(w.get("x0", 0)),
+                        float(w.get("top", 0)),
+                        float(w.get("x1", 0)),
+                        float(w.get("bottom", 0)),
+                    ],
+                    "source": "pdfplumber",
+                    "conf": 1.0,
+                })
+            return words
+    except Exception as exc:
+        logger.warning("pdfplumber words: error on page %d: %s", page_number, exc)
+        return []
+
+
+# ---------------------------------------------------------------------------
+# camelot — lattice + stream table extraction (MIT license)
+# ---------------------------------------------------------------------------
+# Offers two algorithms:
+#   "lattice" — uses visible grid lines (ideal for bar schedules with borders)
+#   "stream"  — uses whitespace gaps (better for borderless tables)
+# Returns pandas DataFrames via camelot.core.TableList.
+# ---------------------------------------------------------------------------
+
+def extract_tables_camelot(
+    pdf_path: Path,
+    page_number: int,          # 1-based
+    flavor: str = "lattice",   # "lattice" or "stream"
+) -> List[Any]:
+    """
+    Extract tables from a single PDF page using camelot.
+
+    Returns a list of pandas DataFrames (one per detected table).
+    Returns [] if camelot is unavailable or no tables are found.
+
+    Args:
+        pdf_path:    Path to the source PDF.
+        page_number: 1-based page index.
+        flavor:      "lattice" for grid-bordered tables (bar schedules),
+                     "stream" for whitespace-delimited tables.
+    """
+    try:
+        import camelot
+    except ImportError:
+        logger.debug("camelot not installed — skipping camelot table extraction.")
+        return []
+
+    try:
+        tables = camelot.read_pdf(  # type: ignore[attr-defined]
+            str(pdf_path),
+            pages=str(page_number),
+            flavor=flavor,
+        )
+        logger.info(
+            "camelot (%s): page %d — found %d table(s).",
+            flavor, page_number, len(tables),
+        )
+        return [t.df for t in tables]
+    except Exception as exc:
+        logger.warning("camelot (%s): error on page %d: %s", flavor, page_number, exc)
+        return []
+
+
+# ---------------------------------------------------------------------------
+# surya-ocr — neural OCR engine (GPL-3.0, opt-in via env var)
+# ---------------------------------------------------------------------------
+# Better than pytesseract on construction drawings with dense annotations,
+# hand-written marks, or low-contrast text.
+#
+# Opt-in: set VISTA_OCR_ENGINE=surya in the environment.
+# Models are cached at module level after the first load to avoid reloading
+# them on every page (models are ~200 MB each and take ~3 s to load).
+# ---------------------------------------------------------------------------
+
+# Module-level cache — populated on first call, reused for all subsequent pages.
+_surya_det_model: Any = None
+_surya_det_processor: Any = None
+_surya_rec_model: Any = None
+_surya_rec_processor: Any = None
+_surya_models_loaded: bool = False
+
+
+def _load_surya_models() -> bool:
+    """
+    Load surya OCR models into module-level cache.
+    Returns True on success, False if surya is unavailable.
+    """
+    global _surya_det_model, _surya_det_processor
+    global _surya_rec_model, _surya_rec_processor, _surya_models_loaded
+
+    if _surya_models_loaded:
+        return True
+
+    try:
+        from surya.model.detection.model import load_model as load_det_model
+        from surya.model.detection.processor import load_processor as load_det_processor  # type: ignore[attr-defined]
+        from surya.model.recognition.model import load_model as load_rec_model  # type: ignore[import-untyped]
+        from surya.model.recognition.processor import load_processor as load_rec_processor  # type: ignore[attr-defined]
+
+        logger.info("Loading surya OCR models (first use — may take a few seconds)...")
+        _surya_det_model = load_det_model()
+        _surya_det_processor = load_det_processor()
+        _surya_rec_model = load_rec_model()
+        _surya_rec_processor = load_rec_processor()
+        _surya_models_loaded = True
+        logger.info("surya OCR models loaded and cached.")
+        return True
+    except ImportError:
+        logger.debug("surya-ocr not installed — neural OCR unavailable.")
+        return False
+    except Exception as exc:
+        logger.warning("surya model load failed: %s", exc)
+        return False
+
+
+def ocr_words_for_page_surya(image_path: Path) -> List[Dict[str, Any]]:
+    """
+    Run surya neural OCR on a page image and return words with bounding boxes.
+
+    Returns the same [{text, bbox, source, conf}] schema used by the rest of
+    the pipeline.  Falls back silently to [] if surya is unavailable.
+
+    Intended usage — in pipeline code:
+        import os
+        from .ingest import ocr_words_for_page, ocr_words_for_page_surya
+
+        if os.environ.get("VISTA_OCR_ENGINE") == "surya":
+            words = ocr_words_for_page_surya(artifact.image_path)
+        else:
+            words = ocr_words_for_page(artifact.image_path)
+    """
+    if not _load_surya_models():
+        return []
+
+    try:
+        from PIL import Image as PILImage
+        from surya.ocr import run_ocr
+
+        img = PILImage.open(str(image_path)).convert("RGB")
+        # surya expects a list of images and a list of language lists
+        results = run_ocr(
+            [img],
+            [["en"]],
+            _surya_det_model,
+            _surya_det_processor,
+            _surya_rec_model,
+            _surya_rec_processor,
+        )
+
+        words: List[Dict[str, Any]] = []
+        if not results:
+            return words
+
+        page_result = results[0]
+        for line in getattr(page_result, "text_lines", []):
+            text = getattr(line, "text", "").strip()
+            if not text:
+                continue
+            conf = float(getattr(line, "confidence", 0.9))
+            bbox_obj = getattr(line, "bbox", None)
+            if bbox_obj is not None:
+                # surya bbox is [x0, y0, x1, y1]
+                bbox = [float(v) for v in bbox_obj]
+            else:
+                bbox = [0.0, 0.0, 0.0, 0.0]
+
+            words.append({
+                "text": text,
+                "bbox": bbox,
+                "source": "surya",
+                "conf": max(0.0, min(1.0, conf)),
+            })
+
+        logger.info(
+            "surya OCR: %s — extracted %d text lines.",
+            image_path.name, len(words),
+        )
+        return words
+
+    except Exception as exc:
+        logger.warning("surya OCR error on %s: %s", image_path, exc)
+        return []

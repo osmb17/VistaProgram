@@ -1,0 +1,221 @@
+name: Regression CI
+
+on:
+  pull_request:
+    branches: [main, master, develop]
+    paths:
+      # Only trigger when extraction logic or prompts change
+      - "src/bar_takeoff.py"
+      - "src/prompts_bar_takeoff.py"
+      - "src/rebar_calculator.py"
+      - "src/cross_page_resolver.py"
+      - "src/pipeline.py"
+      - "data/gold/**"
+  push:
+    branches: [main, master]
+    paths:
+      - "src/bar_takeoff.py"
+      - "src/prompts_bar_takeoff.py"
+      - "src/rebar_calculator.py"
+      - "src/cross_page_resolver.py"
+      - "src/pipeline.py"
+  workflow_dispatch:
+    inputs:
+      update_baseline:
+        description: "Update baseline after passing run (yes/no)"
+        required: false
+        default: "no"
+
+jobs:
+  regression:
+    name: Rebar Accuracy Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run simple regression
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          VISTA_TWO_PASS: "1"
+        run: |
+          python -m src.cli regress \
+            --gold-dir "data/gold/simple_examples" \
+            --out "out/ci_simple" \
+            --model "claude-sonnet-4-5-20250929" \
+            --case-retries 2 \
+            --retry-backoff-seconds 3.0
+
+      - name: Run extended regression
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          VISTA_TWO_PASS: "1"
+        run: |
+          python -m src.cli regress \
+            --gold-dir "data/gold/extended_examples" \
+            --out "out/ci_extended" \
+            --model "claude-sonnet-4-5-20250929" \
+            --pair-status "confirmed" \
+            --case-retries 2 \
+            --retry-backoff-seconds 3.0
+
+      - name: Accuracy CI guard
+        run: |
+          python3 scripts/check_regression.py \
+            --simple   out/ci_simple/summary.csv \
+            --extended out/ci_extended/summary.csv
+
+      - name: Update baseline (on workflow_dispatch with update_baseline=yes)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.update_baseline == 'yes'
+        run: |
+          python3 scripts/check_regression.py \
+            --simple   out/ci_simple/summary.csv \
+            --extended out/ci_extended/summary.csv \
+            --update-baseline
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/regression/regression_baseline.json
+          git commit -m "ci: update regression baseline after confirmed improvement [skip ci]"
+          git push
+
+      - name: Upload regression artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-results-${{ github.run_number }}
+          path: |
+            out/ci_simple/summary.csv
+            out/ci_extended/summary.csv
+            out/ci_simple/accuracy_report.csv
+            out/ci_extended/accuracy_report.csv
+          retention-days: 30
+
+      - name: Post summary to PR
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            // ── Helpers ────────────────────────────────────────────────────────
+            function readCsv(csvPath) {
+              try {
+                const lines = fs.readFileSync(csvPath, 'utf8').trim().split('\n');
+                if (lines.length < 2) return [];
+                const headers = lines[0].split(',').map(h => h.trim());
+                return lines.slice(1).map(line => {
+                  const vals = line.split(',');
+                  const obj = {};
+                  headers.forEach((h, i) => { obj[h] = (vals[i] ?? '').trim(); });
+                  return obj;
+                });
+              } catch { return []; }
+            }
+
+            function readBaseline() {
+              try {
+                return JSON.parse(fs.readFileSync('data/regression/regression_baseline.json', 'utf8'));
+              } catch { return {}; }
+            }
+
+            function fmtDelta(newVal, baseVal) {
+              if (baseVal === undefined || baseVal === null) return `${newVal}`;
+              const delta = parseFloat(newVal) - parseFloat(baseVal);
+              const sign = delta >= 0 ? '+' : '';
+              const icon = delta >= -0.02 ? (delta >= 0 ? '✅' : '⚠️') : '❌';
+              return `${parseFloat(newVal).toFixed(4)} (${sign}${delta.toFixed(4)}) ${icon}`;
+            }
+
+            function buildSuiteTable(suiteRows, baseline) {
+              const s = suiteRows[0] || {};
+              const b = baseline || {};
+              let t = `| Metric | This PR | Baseline | Δ |\n|--------|---------|----------|-|\n`;
+              const metrics = [
+                ['macro_qty_size_f1',       'Macro qty+size F1'],
+                ['micro_qty_size_f1',       'Micro qty+size F1'],
+                ['macro_mark_f1',           'Macro mark F1'],
+                ['macro_qty_size_precision','Macro precision'],
+                ['macro_qty_size_recall',   'Macro recall'],
+              ];
+              for (const [key, label] of metrics) {
+                const cur = s[key] ?? 'N/A';
+                const base = b[key] !== undefined ? parseFloat(b[key]).toFixed(4) : '—';
+                const deltaStr = (cur !== 'N/A' && base !== '—') ? fmtDelta(cur, base) : cur;
+                t += `| ${label} | ${deltaStr} | ${base} | |\n`;
+              }
+              return t;
+            }
+
+            function buildPerCaseTable(reportRows) {
+              // Show top 10 worst F1 and up to 5 most improved cases
+              if (!reportRows.length) return '_No per-case data available._\n';
+              const scored = reportRows.filter(r => r.scored_for_accuracy === 'True');
+              if (!scored.length) return '_No scoreable cases._\n';
+
+              scored.sort((a, b) => parseFloat(a.qty_size_f1 || '0') - parseFloat(b.qty_size_f1 || '0'));
+              const worst = scored.slice(0, Math.min(8, scored.length));
+
+              let t = `<details>\n<summary>Per-case scores (worst ${worst.length})</summary>\n\n`;
+              t += `| Case | qty+size F1 | mark F1 | Status |\n|------|------------|---------|--------|\n`;
+              for (const r of worst) {
+                const name = (r.input_pdf || '').split('/').pop().replace('.pdf','');
+                const f1 = parseFloat(r.qty_size_f1 || '0').toFixed(3);
+                const mf1 = parseFloat(r.mark_f1 || '0').toFixed(3);
+                const icon = parseFloat(f1) >= 0.5 ? '🟡' : '🔴';
+                t += `| ${name} | ${f1} ${icon} | ${mf1} | ${r.status} |\n`;
+              }
+              t += `\n</details>\n`;
+              return t;
+            }
+
+            // ── Read data ──────────────────────────────────────────────────────
+            const baseline = readBaseline();
+            const simpleRows   = readCsv('out/ci_simple/summary.csv');
+            const extendedRows = readCsv('out/ci_extended/summary.csv');
+            const simpleReport   = readCsv('out/ci_simple/accuracy_report.csv');
+            const extendedReport = readCsv('out/ci_extended/accuracy_report.csv');
+
+            // ── Build comment body ─────────────────────────────────────────────
+            let body = `## 📊 Regression CI Results\n\n`;
+            body += `**Commit:** \`${context.sha.slice(0, 8)}\`  `;
+            body += `**Run:** [#${context.runNumber}](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n\n`;
+
+            if (simpleRows.length) {
+              const s = simpleRows[0];
+              body += `### Simple Examples — ${s.pairs_scored || '?'}/${s.pairs_tested || '?'} scored\n`;
+              body += buildSuiteTable(simpleRows, baseline.simple);
+              body += '\n';
+              body += buildPerCaseTable(simpleReport);
+              body += '\n';
+            }
+
+            if (extendedRows.length) {
+              const s = extendedRows[0];
+              body += `### Extended Examples — ${s.pairs_scored || '?'}/${s.pairs_tested || '?'} scored\n`;
+              body += buildSuiteTable(extendedRows, baseline.extended);
+              body += '\n';
+              body += buildPerCaseTable(extendedReport);
+              body += '\n';
+            }
+
+            body += `> ⚠️ tolerance window: ±0.02 per metric. `;
+            body += `Baseline locked in \`data/regression/regression_baseline.json\`. `;
+            body += `Run with \`--update-baseline\` to advance it after confirmed improvement.\n`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });

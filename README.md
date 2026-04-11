@@ -6,10 +6,17 @@ Extracts rebar schedules from structural drawing PDFs using Claude Vision. Uploa
 
 ## Setup (one-time, Mac)
 
+Python 3.11 is required. Older interpreters, especially 3.9, can trigger noisy
+Pylance/Pyright errors and dependency import failures even when the code parses.
+
 ```bash
+# If python3.11 is not installed yet:
+brew install python@3.11
+
 # 1. Create virtualenv and install dependencies
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
+python -m pip install -U pip
 pip install -r requirements.txt
 
 # 2. Add your Anthropic API key
@@ -142,14 +149,22 @@ Used to benchmark accuracy against known-good gold barlists.
 
 # Or call the CLI directly
 python -m src.cli regress \
-  --gold-dir data/gold/simple_examples \
+  --gold-dir data/gold/clean_examples \
+  --manifest data/gold/clean_examples/pair_manifest_simple.csv \
   --out out/regress_mar09_simple \
   --model claude-sonnet-4-5-20250929
 
 # Extended examples (confirmed pairs only)
 python -m src.cli regress \
-  --gold-dir data/gold/extended_examples \
+  --gold-dir data/gold/clean_examples \
+  --manifest data/gold/clean_examples/pair_manifest_extended.csv \
   --out out/regress_mar09_extended \
+  --pair-status confirmed
+
+# One combined clean-input suite
+python -m src.cli regress \
+  --gold-dir data/gold/clean_examples \
+  --out out/regress_mar09_clean \
   --pair-status confirmed
 
 # Include candidate pairs too
@@ -199,8 +214,10 @@ src/
   schema.py               # Output data models
 data/
   gold/
-    simple_examples/      # Regression test cases (simple)
-    extended_examples/    # Regression test cases (complex)
+    clean_examples/       # Shared clean drawing inputs + manifests
+    barlistexpected/      # Shared expected gold PDFs / .gold.csv files
+    simple_examples.left/ # Legacy pre-clean input/expected bundle (backup)
+    extended_examples.left/ # Legacy pre-clean input/expected bundle (backup)
 out/                      # All job outputs (gitignored)
 run_regression.sh         # Convenience wrapper for regression runs
 ```

@@ -20,9 +20,10 @@ RAW_KEYWORDS = [
 
     # ── Footings / foundations ────────────────────────────────────────────────
     "FOOTING","FTG","FTNG",
-    "STRIP FOOTING","SPREAD FOOTING","CONTINUOUS FOOTING",
+    "STRIP FOOTING","SPREAD FOOTING","CONTINUOUS FOOTING","ISOLATED FOOTING",
     "PILE CAP","MAT FOUNDATION","GRADE BEAM","GRADEBEAM",
     "MAT SLAB","MAT REINF","FOUNDATION",
+    "PILE FOOTING","PILE FOUNDATION","FLOATING SLAB","FLOATING FOUNDATION",
 
     # ── Walls ─────────────────────────────────────────────────────────────────
     "WALL","RETAINING WALL","STEM WALL","SHEAR WALL",
@@ -42,10 +43,13 @@ RAW_KEYWORDS = [
     "THICKENED EDGE","THICKENED SLAB",
 
     # ── Beams / girders ───────────────────────────────────────────────────────
-    "BEAM","GIRDER","GRADE BEAM","SPANDREL",
+    "BEAM","GIRDER","GRADE BEAM","SPANDREL","SPANDREL BEAM",
+    "TRANSFER BEAM","TRANSFER GIRDER","HEADER","LINTEL",
 
     # ── Columns / piers / pedestals ───────────────────────────────────────────
     "COLUMN","COL.","COL","PIER","PEDESTAL","PILE","DRILLED SHAFT",
+    "PIER CAP","COLUMN CAP","COLUMN BASE","BASE PLATE",
+    "CAISSON","CAISSONS","AUGER CAST","ACIP","DRIVEN PILE","DRILLED PILE",
 
     # ── Culverts / box structures ─────────────────────────────────────────────
     "BOX CULVERT","RCB","REINFORCED CONCRETE BOX","RCB CULVERT","RCB BARREL",
@@ -70,6 +74,12 @@ RAW_KEYWORDS = [
     "EMBED","EMBEDMENT","EMBEDDED PLATE","ANCHOR DOWEL",
     "CONCRETE BASE","CONCRETE PEDESTAL","CONCRETE SEAT",
     "EQUIPMENT PAD","EQUIPMENT BASE",
+    "THRUST BLOCK","THRUST BLOCKS","PIPE ENCASEMENT","PIPE COLLAR",
+    "BREAKAWAY WALL","CANTILEVER WALL","CANTILEVER RETAINING",
+    "HAUNCH","HAUNCHES","FILLET","CHAMFER",
+    "SPILLWAY","WEIR","FLUME","STILLING BASIN",
+    "BRIDGE DECK","BRIDGE ABUTMENT","APPROACH SLAB",
+    "TRAFFIC BARRIER","JERSEY BARRIER","CONCRETE BARRIER",
 
     # ── Bar configuration / layout callouts ───────────────────────────────────
     "T&B","TOP & BOT","TOP & BOTTOM","TOP AND BOTTOM",
@@ -79,6 +89,9 @@ RAW_KEYWORDS = [
     "TOP MAT","BOTTOM MAT","TOP OF WALL","BOTTOM OF WALL","BOW","TOW",
     "TRANSVERSE","TRANSV","TRANS.","LONGITUDINAL","LONG.","HORIZ.","VERT.",
     "HORIZONTAL","VERTICAL","BF","FF","BF/FF","NEAR FACE","FAR FACE",
+    "WELDED WIRE","WWF","WIRE FABRIC","WELDED WIRE FABRIC","WWR",
+    "WIRE MESH","WIRE REINFORCEMENT","WELDED WIRE REINFORCEMENT",
+    "DISTRIBUTED REBAR","DIST. REBAR","DISTRIB REBAR",
 
     # ── Splices / development / hooks ─────────────────────────────────────────
     "LAP","LAP SPLICE","SPLICE","DEVELOPMENT LENGTH","LD","DEV. LENGTH",
@@ -179,20 +192,6 @@ def page_is_rebar_relevant(words: list) -> bool:
     return False
 
 
-def page_is_ignorable(words: list) -> bool:
-    """
-    Return True if the page is dominated by non-rebar content.
-    Only fires when the page has NO rebar keywords but HAS ignore tokens.
-    Used for fast skip of demolition/MEP/arch/signage sheets.
-    """
-    ignore_set = {normalize_token(k) for k in IGNORE_PAGE_TOKENS}
-    word_texts = {normalize_token(w.get("text", "")) for w in words}
-    has_rebar = page_is_rebar_relevant(words)
-    if has_rebar:
-        return False  # Never skip a page that has rebar keywords
-    hits = ignore_set & word_texts
-    return len(hits) >= 2  # Must hit at least 2 ignore tokens before skipping
-
 
 def route_page_for_rebar(words: list, sparse_word_threshold: int = 40, min_ignore_hits: int = 2) -> dict:
     """
@@ -242,10 +241,24 @@ def route_page_for_rebar(words: list, sparse_word_threshold: int = 40, min_ignor
     ignore_hits_count = len(ignore_hits)
 
     # Decision tree:
-    # 1) Any rebar signal => process
-    # 2) No rebar + sparse text => process (allow fallback extraction to recover)
-    # 3) No rebar + strong ignore signal => skip_noise
+    # 1) Strong ignore signal (non-rebar page type) => skip_noise — checked FIRST
+    #    so that a sparse electrical/mechanical page is never accidentally processed.
+    #    Rationale: a page titled "ELECTRICAL PLAN" with 20 words is still irrelevant
+    #    even though it's sparse; checking ignore before sparse prevents wasted LLM calls.
+    # 2) Any rebar signal => process
+    # 3) No rebar + sparse text => process (allow fallback extraction to recover)
     # 4) No rebar + enough text but no focus signal => skip_low_signal
+    if ignore_hits_count >= max(1, int(min_ignore_hits)) and rebar_hits_count == 0:
+        return {
+            "action": "skip_noise",
+            "reason": "ignore_keyword_hits",
+            "word_count": word_count,
+            "rebar_hits_count": rebar_hits_count,
+            "ignore_hits_count": ignore_hits_count,
+            "rebar_hits_sample": rebar_hits[:12],
+            "ignore_hits_sample": ignore_hits[:12],
+        }
+
     if rebar_hits_count > 0:
         return {
             "action": "process",
@@ -261,17 +274,6 @@ def route_page_for_rebar(words: list, sparse_word_threshold: int = 40, min_ignor
         return {
             "action": "process",
             "reason": "sparse_text_bypass",
-            "word_count": word_count,
-            "rebar_hits_count": rebar_hits_count,
-            "ignore_hits_count": ignore_hits_count,
-            "rebar_hits_sample": rebar_hits[:12],
-            "ignore_hits_sample": ignore_hits[:12],
-        }
-
-    if ignore_hits_count >= max(1, int(min_ignore_hits)):
-        return {
-            "action": "skip_noise",
-            "reason": "ignore_keyword_hits",
             "word_count": word_count,
             "rebar_hits_count": rebar_hits_count,
             "ignore_hits_count": ignore_hits_count,

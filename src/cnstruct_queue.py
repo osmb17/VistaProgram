@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
-from typing import Optional
 
+logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_NAME = "cnstruct"
+
+# ── Active thread registry for local-mode watchdog ────────────────────────────
+_active_threads: dict[str, threading.Thread] = {}
+_threads_lock = threading.Lock()
 
 
 def enqueue_pipeline_job(
@@ -17,23 +22,25 @@ def enqueue_pipeline_job(
     queue_name: str = DEFAULT_QUEUE_NAME,
 ) -> str:
     """
-    Enqueue a pipeline job on Redis/RQ.
+    Enqueue a pipeline job on Redis/RQ or local thread.
 
-    Returns the RQ task id so API callers can correlate queue-level state.
+    Returns the task id so API callers can correlate queue-level state.
     """
     # Local in-process fallback mode for environments without Redis.
-    # Use: --redis-url local://inproc
     if str(redis_url).startswith("local://"):
         from .cnstruct_tasks import process_job
 
         task_id = f"local-{uuid.uuid4().hex[:12]}"
         t = threading.Thread(
-            target=process_job,
-            args=(job_id, db_path, out_root, model),
+            target=_local_job_wrapper,
+            args=(task_id, job_id, db_path, out_root, model),
             name=f"cnstruct-{job_id}",
             daemon=True,
         )
+        with _threads_lock:
+            _active_threads[task_id] = t
         t.start()
+        logger.info("Enqueued local job %s (task_id=%s)", job_id, task_id)
         return task_id
 
     try:
@@ -56,3 +63,19 @@ def enqueue_pipeline_job(
         failure_ttl=604800,
     )
     return str(job.id)
+
+
+def _local_job_wrapper(task_id: str, job_id: str, db_path: str, out_root: str, model: str) -> None:
+    """Wraps process_job so we can clean up the thread registry when done."""
+    from .cnstruct_tasks import process_job
+    try:
+        process_job(job_id, db_path, out_root, model)
+    finally:
+        with _threads_lock:
+            _active_threads.pop(task_id, None)
+
+
+def get_local_queue_depth() -> int:
+    """Return number of active local-mode job threads."""
+    with _threads_lock:
+        return sum(1 for t in _active_threads.values() if t.is_alive())

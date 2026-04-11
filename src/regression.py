@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import csv
 import re
 import traceback
@@ -39,7 +39,47 @@ class Pair:
     expected_pdf: str
 
 
-def _extract_expected_signatures(expected_pdf: Path) -> Tuple[Counter, Set[str]]:
+def _normalize_bar_size_token(size_raw: str) -> str:
+    t = str(size_raw or "").strip().upper().replace(" ", "")
+    if t.startswith("F#"):
+        t = "#" + t[2:]
+    elif t.startswith("F") and len(t) > 1 and t[1:].isdigit():
+        t = "#" + t[1:]
+    elif t.isdigit():
+        t = f"#{t}"
+    return t
+
+
+def _extract_expected_signatures_from_csv(expected_csv: Path) -> Tuple[Counter, Set[str]]:
+    """
+    Extract expected signatures from a hand-verified gold CSV when present.
+
+    Supported columns:
+    - Quantity
+    - BarSize
+    - BarMark
+    """
+    qty_size_counter: Counter = Counter()
+    marks: Set[str] = set()
+
+    with open(expected_csv, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            qty_raw = str(row.get("Quantity", "")).strip()
+            size_raw = _normalize_bar_size_token(str(row.get("BarSize", "")))
+            if qty_raw and size_raw and qty_raw.lower() != "nan" and size_raw.lower() != "nan":
+                try:
+                    qty_size_counter[(int(float(qty_raw)), size_raw)] += 1
+                except Exception:
+                    pass
+
+            mark = str(row.get("BarMark", "")).strip().upper()
+            if mark and mark not in {"AUTO", "NAN"}:
+                marks.add(mark)
+
+    return qty_size_counter, marks
+
+
+def _extract_expected_signatures_from_pdf(expected_pdf: Path) -> Tuple[Counter, Set[str]]:
     """
     Extract expected signatures from a "gold" PDF.
 
@@ -48,7 +88,8 @@ def _extract_expected_signatures(expected_pdf: Path) -> Tuple[Counter, Set[str]]
     - unique bar marks set
     """
     doc = fitz.open(expected_pdf)
-    text = "\n".join((doc[p].get_text("text") or "") for p in range(len(doc))).upper()
+    page_text = [str(doc[p].get_text("text") or "") for p in range(len(doc))]
+    text = "\n".join(page_text).upper()
 
     qty_size_counter: Counter = Counter()
     for qty, size_num in QTY_SIZE_PATTERN.findall(text):
@@ -56,6 +97,25 @@ def _extract_expected_signatures(expected_pdf: Path) -> Tuple[Counter, Set[str]]
 
     marks = set(MARK_PATTERN.findall(text))
     return qty_size_counter, marks
+
+
+def _extract_expected_signatures(expected_pdf: Path) -> Tuple[Counter, Set[str]]:
+    """
+    Extract expected signatures from the gold artifact for a case.
+
+    Priority:
+    1. Sibling hand-verified .gold.csv file when present
+    2. The gold PDF itself
+    """
+    if expected_pdf.suffix.lower() == ".csv":
+        return _extract_expected_signatures_from_csv(expected_pdf)
+
+    gold_csv = expected_pdf.with_suffix(".gold.csv")
+    if gold_csv.exists():
+        logger.info("Using gold CSV override for regression scoring: %s", gold_csv.name)
+        return _extract_expected_signatures_from_csv(gold_csv)
+
+    return _extract_expected_signatures_from_pdf(expected_pdf)
 
 
 def _extract_pred_signatures(barlist_csv: Path) -> Tuple[Counter, Set[str], int]:
@@ -445,11 +505,12 @@ def run_regression(
         tp_sum = 0.0
         pred_sum = 0
         exp_sum = 0
-        for _, r in scored_df.iterrows():
+        scored_records = cast(List[Dict[str, Any]], getattr(scored_df, "to_dict")(orient="records"))
+        for r in scored_records:
             # Recover TP using recall * expected_count for micro aggregate.
-            tp_sum += float(r["qty_size_recall"]) * int(r["exp_qty_size_items"])
-            pred_sum += int(r["pred_qty_size_items"])
-            exp_sum += int(r["exp_qty_size_items"])
+            tp_sum += float(r.get("qty_size_recall") or 0.0) * int(r.get("exp_qty_size_items") or 0)
+            pred_sum += int(r.get("pred_qty_size_items") or 0)
+            exp_sum += int(r.get("exp_qty_size_items") or 0)
 
         micro_prec = tp_sum / pred_sum if pred_sum else 0.0
         micro_rec = tp_sum / exp_sum if exp_sum else 0.0
@@ -465,27 +526,42 @@ def run_regression(
             (scored_df["pred_marks"] > 0) | (scored_df["exp_marks"] > 0)
         ]
 
+        status_values = [str(v) for v in report_df["status"].tolist()]
+        qty_size_precision_values = [float(v) for v in scored_df["qty_size_precision"].tolist()]
+        qty_size_recall_values = [float(v) for v in scored_df["qty_size_recall"].tolist()]
+        qty_size_f1_values = [float(v) for v in scored_df["qty_size_f1"].tolist()]
+        mark_f1_values = [float(v) for v in mark_scored_df["mark_f1"].tolist()]
+        dropped_structures_total_values = [int(v) for v in report_df["dropped_structures_total"].tolist()]
+        dropped_noise_schedule_values = [int(v) for v in report_df["dropped_noise_schedule_table"].tolist()]
+        dropped_noise_pipe_values = [int(v) for v in report_df["dropped_noise_pipe_penetration_detail"].tolist()]
+        dropped_noise_wall_values = [int(v) for v in report_df["dropped_noise_wall_corner_detail"].tolist()]
+        dropped_noise_unknown_values = [int(v) for v in report_df["dropped_noise_unknown_non_estimating"].tolist()]
+        dropped_other_values = [int(v) for v in report_df["dropped_other"].tolist()]
+
         summary = {
             "pairs_tested": int(len(report_df)),
             "pairs_scored": int(len(scored_df)),
             "mark_scored_cases": int(len(mark_scored_df)),
-            "status_ok": int((report_df["status"] == "ok").sum()),
-            "status_no_gold_signatures": int((report_df["status"] == "no_gold_signatures").sum()),
-            "status_failed": int((~report_df["status"].isin(["ok", "no_gold_signatures"])).sum()),
-            "macro_qty_size_precision": round(float(scored_df["qty_size_precision"].mean()), 4) if len(scored_df) else 0.0,
-            "macro_qty_size_recall": round(float(scored_df["qty_size_recall"].mean()), 4) if len(scored_df) else 0.0,
-            "macro_qty_size_f1": round(float(scored_df["qty_size_f1"].mean()), 4) if len(scored_df) else 0.0,
-            "macro_mark_f1": round(float(mark_scored_df["mark_f1"].mean()), 4) if len(mark_scored_df) else 0.0,
+            "status_ok": sum(1 for v in status_values if v == "ok"),
+            "status_no_gold_signatures": sum(1 for v in status_values if v == "no_gold_signatures"),
+            "status_failed": sum(1 for v in status_values if v not in {"ok", "no_gold_signatures"}),
+            "macro_qty_size_precision": round(sum(qty_size_precision_values) / len(qty_size_precision_values), 4) if qty_size_precision_values else 0.0,
+            "macro_qty_size_recall": round(sum(qty_size_recall_values) / len(qty_size_recall_values), 4) if qty_size_recall_values else 0.0,
+            "macro_qty_size_f1": round(sum(qty_size_f1_values) / len(qty_size_f1_values), 4) if qty_size_f1_values else 0.0,
+            "macro_mark_f1": round(sum(mark_f1_values) / len(mark_f1_values), 4) if mark_f1_values else 0.0,
             "micro_qty_size_precision": round(micro_prec, 4),
             "micro_qty_size_recall": round(micro_rec, 4),
             "micro_qty_size_f1": round(micro_f1, 4),
-            "dropped_structures_total": int(report_df["dropped_structures_total"].sum()),
-            "dropped_noise_schedule_table": int(report_df["dropped_noise_schedule_table"].sum()),
-            "dropped_noise_pipe_penetration_detail": int(report_df["dropped_noise_pipe_penetration_detail"].sum()),
-            "dropped_noise_wall_corner_detail": int(report_df["dropped_noise_wall_corner_detail"].sum()),
-            "dropped_noise_unknown_non_estimating": int(report_df["dropped_noise_unknown_non_estimating"].sum()),
-            "dropped_other": int(report_df["dropped_other"].sum()),
-            "avg_dropped_structures_per_case": round(float(report_df["dropped_structures_total"].mean()), 4),
+            "dropped_structures_total": sum(dropped_structures_total_values),
+            "dropped_noise_schedule_table": sum(dropped_noise_schedule_values),
+            "dropped_noise_pipe_penetration_detail": sum(dropped_noise_pipe_values),
+            "dropped_noise_wall_corner_detail": sum(dropped_noise_wall_values),
+            "dropped_noise_unknown_non_estimating": sum(dropped_noise_unknown_values),
+            "dropped_other": sum(dropped_other_values),
+            "avg_dropped_structures_per_case": round(
+                sum(float(v) for v in dropped_structures_total_values) / max(1, len(dropped_structures_total_values)),
+                4,
+            ),
         }
 
     pd.DataFrame([summary]).to_csv(out_dir / "summary.csv", index=False)

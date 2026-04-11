@@ -1,28 +1,116 @@
 from __future__ import annotations
 
+import asyncio
+import collections
+import io
+import json
+import logging
 import os
 import shutil
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.middleware.base import BaseHTTPMiddleware
+
+_api_logger = logging.getLogger(__name__)
 
 from .cnstruct_diff import build_addendum_diff
-from .cnstruct_queue import enqueue_pipeline_job
+from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
 from .llm_claude import ClaudeExtractor
+from .logging_config import configure_logging, compress_old_debug_dirs
+
+
+# ── Allowed model names whitelist ─────────────────────────────────────────────
+# Only these Claude model strings are accepted from clients.
+# Update when Anthropic releases new model versions.
+_ALLOWED_MODELS = {
+    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-4-6",
+    "claude-opus-4-5-20251101",
+    "claude-haiku-4-5-20251001",
+    "claude-3-5-sonnet-20241022",
+    "claude-3-5-haiku-20241022",
+    "claude-3-opus-20240229",
+    "claude-3-haiku-20240307",
+}
+
+
+# ── API key authentication middleware ─────────────────────────────────────────
+class _ApiKeyMiddleware(BaseHTTPMiddleware):
+    """
+    Require `X-API-Key: <key>` header on all /api/v1/* routes when
+    CNSTRUCT_API_KEY is set.  Exemptions:
+      - /api/v1/health  (load-balancer probes must not require auth)
+      - /               (dashboard HTML)
+      - Any non-/api/v1 path
+
+    The key is compared with a constant-time comparison to prevent
+    timing-attack enumeration.
+    """
+
+    _EXEMPT_PATHS = {"/api/v1/health"}
+
+    def __init__(self, app, api_key: str):
+        super().__init__(app)
+        self._key = api_key
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/v1/") and path not in self._EXEMPT_PATHS:
+            provided = request.headers.get("X-API-Key", "")
+            # Use constant-time comparison to avoid timing-based key enumeration.
+            import hmac as _hmac
+            if not provided or not _hmac.compare_digest(provided, self._key):
+                _api_logger.warning(
+                    "auth_failure path=%s ip=%s",
+                    path,
+                    request.client.host if request.client else "unknown",
+                )
+                return JSONResponse(
+                    {"detail": "Invalid or missing API key. Set X-API-Key header."},
+                    status_code=401,
+                )
+        return await call_next(request)
+
+
+# ── Upload rate limiting (per-IP sliding window) ──────────────────────────────
+_upload_windows: Dict[str, collections.deque] = {}
+_upload_lock = threading.Lock()
+
+
+def _check_upload_rate_limit(client_ip: str, max_per_hour: int) -> bool:
+    """
+    Return True if the request is within the allowed rate.
+    Uses a sliding 1-hour window stored in memory.
+    Thread-safe — called from async upload handler (runs in threadpool).
+    """
+    now = time.monotonic()
+    window_secs = 3600.0
+    with _upload_lock:
+        dq = _upload_windows.setdefault(client_ip, collections.deque())
+        while dq and dq[0] < now - window_secs:
+            dq.popleft()
+        if len(dq) >= max_per_hour:
+            return False
+        dq.append(now)
+        return True
 
 
 class JobOut(BaseModel):
     job_id: str
     status: str
     message: Optional[str] = None
+    error: Optional[str] = None        # human-readable failure reason (item 3)
     filename: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -37,10 +125,79 @@ class AddendumIn(BaseModel):
 
 class ChatIn(BaseModel):
     job_id: str
-    question: str
+    question: str  # validated to max 2000 chars in endpoint
+
+
+class RowOverrideIn(BaseModel):
+    field: str
+    new_value: str
+    feed_to_gold: bool = False
+
+
+class ReprocessIn(BaseModel):
+    model: Optional[str] = None
+    ocr: Optional[bool] = None
+    pages: Optional[str] = None
+
+
+import re as _re
+
+# ── Input sanitization helpers (item 5) ──────────────────────────────────────
+
+def _sanitize_filename(raw: str, max_len: int = 200) -> str:
+    """
+    Return a filesystem-safe version of an uploaded filename.
+
+    Rules:
+    - Keep only alphanumeric, dash, underscore, dot, and space characters
+    - Collapse runs of spaces/underscores to a single underscore
+    - Strip leading/trailing dots and spaces
+    - Enforce max_len limit on stem (preserving extension)
+    - Guarantee the result is non-empty; fall back to "upload.pdf"
+    """
+    if not raw:
+        return "upload.pdf"
+    # Split extension safely
+    name = Path(raw).name  # drop any directory component
+    stem, _, ext = name.rpartition(".")
+    if not stem:
+        stem = name
+        ext = ""
+    else:
+        ext = "." + ext.lower()
+
+    # Allow: letters, digits, dash, underscore, space, dot (but not leading/trailing)
+    cleaned = _re.sub(r"[^\w\s\-.]", "_", stem)
+    cleaned = _re.sub(r"[\s_]+", "_", cleaned).strip("_. ")
+    if not cleaned:
+        cleaned = "upload"
+    # Truncate to preserve room for extension
+    cleaned = cleaned[: max(1, max_len - len(ext))]
+    return cleaned + ext
+
+
+def _make_job_id(ts: str, stem: str, suffix: str = "") -> str:
+    """Build a safe, length-bounded job ID from timestamp + filename stem."""
+    safe_stem = _re.sub(r"[^\w\-]", "_", stem)[:60]
+    base = f"CN_{ts}_{safe_stem}"
+    if suffix:
+        base += f"_{suffix}"
+    return base[:96]
+
+
+def _validate_job_id(job_id: str) -> bool:
+    """Return True if job_id matches expected CN_ format or legacy UUID format."""
+    if not job_id or len(job_id) > 128:
+        return False
+    return bool(_re.match(r"^[A-Za-z0-9_\-]+$", job_id))
 
 
 def _parse_pages_arg(pages: str) -> Optional[List[int]]:
+    """Parse a pages string like "1,2,3" or "1-5" or "1,3-5,7".
+
+    Raises HTTPException 422 on malformed input (e.g. "1-3-5" → int("3-5") would
+    previously raise ValueError and produce a confusing 500 response).
+    """
     if not pages:
         return None
     out: List[int] = []
@@ -48,19 +205,31 @@ def _parse_pages_arg(pages: str) -> Optional[List[int]]:
         p = part.strip()
         if not p:
             continue
-        if "-" in p:
-            a, b = p.split("-", 1)
-            out.extend(range(int(a), int(b) + 1))
-        else:
-            out.append(int(p))
+        try:
+            if "-" in p:
+                a, b = p.split("-", 1)
+                out.extend(range(int(a), int(b) + 1))
+            else:
+                out.append(int(p))
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid pages value: '{p}'. Use format like '1,2,3' or '1-5'.",
+            )
     return sorted(set(out)) if out else None
 
 
 def _job_to_out(job: Dict[str, Any]) -> JobOut:
+    # Provide a human-readable failure reason from the error field (item 3)
+    error_str = job.get("error")
+    if error_str:
+        # Trim to last 500 chars of traceback for readability
+        error_str = str(error_str).strip()[-500:]
     return JobOut(
         job_id=str(job["job_id"]),
         status=str(job["status"]),
         message=job.get("message"),
+        error=error_str,
         filename=job.get("filename"),
         created_at=job.get("created_at"),
         updated_at=job.get("updated_at"),
@@ -79,7 +248,7 @@ def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
 def create_app(
     out_root: Path = Path("out/cnstruct_jobs"),
     db_path: Path = Path("out/cnstruct/cnstruct.db"),
-    redis_url: str = "redis://127.0.0.1:6379/0",
+    redis_url: str = "local://inproc",
     queue_name: str = "cnstruct",
 ) -> FastAPI:
     load_dotenv()
@@ -87,16 +256,53 @@ def create_app(
     db_path = Path(db_path)
     out_root.mkdir(parents=True, exist_ok=True)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    preview_mode = str(os.getenv("CNSTRUCT_PREVIEW_MODE", "1")).strip().lower() not in {"0", "false", "no"}
+    execution_redis_url = "local://inproc" if preview_mode else redis_url
 
+    configure_logging()
     store = JobStore(db_path)
-    app = FastAPI(title="Cnstruct API", version="0.1.0")
+
+    # Compress old debug dirs on startup (non-blocking; runs in background)
+    import threading as _threading
+    _threading.Thread(
+        target=compress_old_debug_dirs,
+        args=(out_root,),
+        daemon=True,
+        name="log-retention",
+    ).start()
+
+    app = FastAPI(
+        title="Cnstruct API",
+        version="0.1.0",
+        # Hide OpenAPI schema in production to avoid leaking internal route details.
+        docs_url=None if os.getenv("CNSTRUCT_HIDE_DOCS", "0").strip() not in {"0", "false"} else "/docs",
+        redoc_url=None,
+    )
+
+    # ── CORS ─────────────────────────────────────────────────────────────────
+    # Default: localhost origins only (safe for local dev / Docker).
+    # Set CNSTRUCT_ALLOWED_ORIGINS=https://app.example.com for production.
+    # Use "*" explicitly only if you truly need a public, unauthenticated API.
+    _cors_origins_env = os.getenv("CNSTRUCT_ALLOWED_ORIGINS", "http://localhost:8081,http://127.0.0.1:8081").strip()
+    _cors_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
+    if not _cors_origins:
+        _cors_origins = ["http://localhost:8081", "http://127.0.0.1:8081"]
+    _cors_credentials = "*" not in _cors_origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=_cors_origins,
+        allow_credentials=_cors_credentials,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-API-Key", "Authorization"],
     )
+
+    # ── API key authentication ────────────────────────────────────────────────
+    # Set CNSTRUCT_API_KEY to require auth on all /api/v1/* routes (except /health).
+    # Leave unset (or empty) for local/dev use — all routes are open.
+    _api_key = os.getenv("CNSTRUCT_API_KEY", "").strip()
+    if _api_key:
+        app.add_middleware(_ApiKeyMiddleware, api_key=_api_key)
+        _api_logger.info("API key authentication enabled.")
 
     def _dashboard_html() -> str:
         return """<!doctype html>
@@ -104,134 +310,628 @@ def create_app(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cnstruct</title>
+  <title>cnstruct</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23000'/><text x='16' y='22' font-family='system-ui' font-size='14' font-weight='700' fill='%23fff' text-anchor='middle'>CN</text></svg>">
   <style>
     :root {
-      --bg: #f3f5f7;
-      --card: #ffffff;
-      --ink: #1f2a33;
-      --muted: #6d7a86;
-      --line: #d7dee5;
-      --accent: #0f766e;
-      --danger: #b42318;
+      --bg: #ffffff;
+      --surface: #f7f7f8;
+      --surface2: #eeeff1;
+      --border: #d4d4d8;
+      --border-strong: #a1a1aa;
+      --ink: #18181b;
+      --bright: #000000;
+      --muted: #a1a1aa;
+      --dim: #71717a;
+      --accent: #000000;
+      --accent-dim: #3f3f46;
+      --accent-bg: rgba(0,0,0,0.04);
+      --green: #16a34a;
+      --red: #dc2626;
+      --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, 'Liberation Mono', monospace;
+      --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
     }
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      margin: 0;
-      font: 14px/1.4 "Avenir Next", "Segoe UI", sans-serif;
       color: var(--ink);
-      background: linear-gradient(180deg, #f8fafb, var(--bg));
+      font: 13px/1.45 var(--sans);
+      background: var(--bg);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 1200px; margin: 20px auto; padding: 0 16px; }
-    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-    .brand { font-weight: 700; letter-spacing: 0.3px; font-size: 22px; }
-    .muted { color: var(--muted); }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 14px;
-      box-shadow: 0 1px 2px rgba(16,24,40,.04);
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #ccc; border-radius: 99px; }
+
+    .shell {
+      max-width: 1300px;
+      margin: 0 auto;
+      min-height: 100vh;
+      position: relative;
+      padding-top: 44px;
     }
-    h3 { margin: 0 0 10px; font-size: 15px; }
-    input, select, button, textarea {
-      width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
-      background: #fff; color: var(--ink);
+
+    /* ── Top bar ── */
+    .top-bar {
+      background: #000;
+      border-bottom: 1px solid #222;
+      padding: 0 20px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
     }
-    textarea { min-height: 70px; resize: vertical; }
+    .logo {
+      background: #fff; color: #000;
+      font-family: var(--mono); font-weight: 800; font-size: 10px;
+      letter-spacing: -0.5px; padding: 3px 6px; border-radius: 5px; line-height: 1;
+    }
+    .logo-text { font-family: var(--mono); font-size: 13px; font-weight: 700; color: #fff; }
+    .logo-sep { color: #71717a; font-size: 12px; margin: 0 2px; }
+    .logo-mod { font-family: var(--mono); font-size: 12px; color: #a1a1aa; }
+    .top-actions { margin-left: auto; display: flex; gap: 8px; }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      position: fixed;
+      top: 44px; left: 0;
+      width: 260px;
+      height: calc(100vh - 44px);
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      z-index: 20;
+      padding: 0;
+      display: flex; flex-direction: column;
+      transform: translateX(-100%);
+      transition: transform .22s ease-out;
+    }
+    .shell.left-open .sidebar { transform: translateX(0); }
+    .sb-head {
+      padding: 12px 14px 8px;
+      font-family: var(--mono); font-size: 10px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .sb-body { padding: 10px 12px; display: grid; gap: 6px; }
+    .side-note { font-family: var(--mono); font-size: 10px; color: var(--muted); padding: 10px 14px; border-top: 1px solid var(--border); margin-top: auto; }
+
+    /* ── Buttons ── */
     button {
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      font-weight: 600;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 14px;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--mono); font-size: 11px; font-weight: 600;
       cursor: pointer;
+      transition: border-color .2s ease-out, background .2s ease-out, opacity .2s ease-out;
     }
-    button.secondary { background: #475467; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-    .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-    .table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-    table { width: 100%; border-collapse: collapse; background: #fff; }
-    th, td { padding: 8px; border-bottom: 1px solid #edf1f5; text-align: left; font-size: 12px; vertical-align: top; }
-    th { position: sticky; top: 0; background: #f8fafc; z-index: 1; }
-    .status { font-weight: 600; }
-    .s-completed { color: #067647; }
-    .s-failed { color: var(--danger); }
+    button:hover { border-color: var(--border-strong); background: var(--surface2); }
+    .btn-primary {
+      background: #000; color: #fff; border-color: #000;
+      text-transform: uppercase; letter-spacing: 0.06em;
+    }
+    .btn-primary:hover { opacity: 0.82; background: #000; }
+    .btn-primary[disabled] { opacity: 0.35; cursor: not-allowed; }
+    .btn-ghost {
+      background: none; border-color: #52525b; color: #d4d4d8;
+      text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px;
+    }
+    .btn-ghost:hover { color: #fff; border-color: #fff; }
+    .rail-btn {
+      width: 32px; height: 32px; padding: 0;
+      border-radius: 7px;
+      display: grid; place-items: center;
+      font-size: 14px; color: #fff;
+    }
+
+    /* ── Pills ── */
     .pill {
-      display: inline-block; padding: 2px 8px; border-radius: 999px; background: #f2f4f7; border: 1px solid #e4e7ec; font-size: 11px;
+      display: inline-flex; align-items: center; gap: 5px;
+      border-radius: 20px; padding: 2px 10px;
+      font-family: var(--mono); font-size: 9px; font-weight: 700;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--dim); white-space: nowrap;
     }
+    .pill.good { color: var(--green); border-color: rgba(22,163,74,0.3); }
+    .pill.bad { color: var(--red); border-color: rgba(220,38,38,0.3); }
+    .pill.warn { color: #d97706; border-color: rgba(217,119,6,0.3); }
+
+    /* ── Labels ── */
+    .section-label {
+      font-family: var(--mono); font-size: 9px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--muted); margin-bottom: 6px;
+    }
+    .muted { color: var(--muted); }
+
+    /* ── Main ── */
+    .main-area {
+      padding: 24px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    /* ── Hero ── */
+    .hero {
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero h1 {
+      font-family: var(--sans);
+      font-size: 22px; font-weight: 700;
+      color: var(--bright);
+      letter-spacing: -0.5px;
+      margin-bottom: 4px;
+    }
+    .hero p {
+      font-size: 13px; color: var(--dim);
+      font-family: var(--sans);
+    }
+
+    /* ── Composer ── */
+    .composer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+      transition: border-color .2s ease-out, box-shadow .2s ease-out;
+    }
+    .composer:focus-within {
+      border-color: var(--border-strong);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.09);
+    }
+    .composer-row {
+      display: grid;
+      grid-template-columns: 34px 1fr 42px;
+      gap: 8px; align-items: center;
+    }
+    .file-btn {
+      width: 34px; height: 34px; padding: 0;
+      border-radius: 8px;
+      display: grid; place-items: center;
+      font-size: 16px; color: var(--bright);
+    }
+    .composer textarea {
+      width: 100%;
+      min-height: 48px; max-height: 140px;
+      resize: vertical;
+      border: none; background: transparent;
+      font: 13px/1.5 var(--sans);
+      color: var(--ink); outline: none;
+      padding: 8px 4px;
+    }
+    .composer textarea::placeholder { color: var(--muted); font-family: var(--sans); }
+    .send-btn {
+      width: 38px; height: 38px; padding: 0;
+      border-radius: 9px;
+      font-size: 16px; color: var(--bright);
+    }
+    .composer-tools {
+      margin-top: 10px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .file-chip {
+      font-family: var(--mono); font-size: 11px;
+      padding: 5px 12px; border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--dim);
+      flex: 1; min-width: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      transition: border-color .2s ease-out;
+    }
+    .file-chip.empty { color: var(--muted); }
+    .file-chip.loaded { border-color: var(--border-strong); color: var(--ink); }
+    input[type=file] { display: none; }
+
+    /* ── Chips ── */
+    .chip-row {
+      display: flex; flex-wrap: wrap; gap: 6px;
+      margin-bottom: 16px;
+    }
+    .chip {
+      border: 1px solid var(--border); border-radius: 20px;
+      padding: 5px 13px; background: var(--surface);
+      font-family: var(--mono); font-size: 9px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--dim); cursor: pointer;
+      transition: color .2s ease-out, border-color .2s ease-out, background .2s ease-out;
+    }
+    .chip:hover { color: var(--bright); border-color: var(--bright); background: var(--surface2); }
+
+    /* ── Card ── */
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+      overflow: hidden;
+    }
+    .card-head {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface2);
+    }
+    .card-head h3 {
+      font-family: var(--mono); font-size: 10px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--dim);
+    }
+    .card-body { padding: 16px; }
+
+    /* ── Chat log ── */
+    .chat-log {
+      min-height: 300px; max-height: 420px;
+      overflow: auto;
+      display: grid; gap: 6px; align-content: start;
+      padding: 14px;
+    }
+    .bubble {
+      padding: 10px 14px; border-radius: 10px;
+      border: 1px solid var(--border);
+      font-family: var(--mono); font-size: 12px;
+      white-space: pre-wrap; word-break: break-word;
+      background: var(--surface);
+      color: var(--dim);
+    }
+    .bubble.user {
+      background: #000;
+      border-color: #000;
+      color: #fff;
+    }
+
+    /* ── Status strip ── */
+    .status-strip {
+      display: grid; gap: 12px;
+      padding: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .status-head {
+      display: flex; justify-content: space-between;
+      align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .status-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .progress-track {
+      width: 100%; height: 3px;
+      background: var(--surface2);
+      border-radius: 99px; overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%; width: 0%;
+      background: #000;
+      transition: width .35s ease-out;
+      border-radius: 99px;
+    }
+    .progress-grid { display: grid; gap: 5px; }
+    .progress-row {
+      display: flex; justify-content: space-between;
+      align-items: center; gap: 10px;
+      padding: 7px 12px;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface);
+      font-size: 12px;
+      transition: background .2s ease-out;
+    }
+    .progress-row.done { background: var(--surface2); }
+    .progress-row .state {
+      font-family: var(--mono); font-size: 9px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    /* ── Artifact / meta rows ── */
+    .artifact-list, .meta-list { display: grid; gap: 5px; }
+    .artifact-row, .meta-row {
+      display: flex; justify-content: space-between;
+      gap: 12px; padding: 7px 12px;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface); font-size: 12px;
+    }
+    .artifact-list.inline { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .artifact-list.inline .artifact-row { align-items: center; }
+    .artifact-row a {
+      font-family: var(--mono); font-size: 10px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--bright); text-decoration: none;
+    }
+    .artifact-row a:hover { text-decoration: underline; }
+
+    .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    input, select {
+      width: 100%;
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 12px;
+      background: var(--bg); color: var(--ink);
+      font: 12px/1.4 var(--mono);
+      outline: none;
+      transition: border-color .2s ease-out;
+    }
+    input:focus { border-color: var(--bright); }
+    input::placeholder { color: var(--muted); }
+    .checkbox {
+      display: inline-flex; align-items: center; gap: 7px;
+      font-family: var(--mono); font-size: 11px; color: var(--dim);
+    }
+    .checkbox input { width: auto; accent-color: #000; }
     pre {
-      white-space: pre-wrap; word-break: break-word; margin: 0;
-      background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
-      max-height: 280px; overflow: auto;
+      margin: 0; padding: 12px;
+      border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11px;
+      color: var(--dim);
+      white-space: pre-wrap; word-break: break-word;
+      overflow: auto; max-height: 260px;
     }
-    .full { grid-column: 1 / -1; }
+
+    /* ── Modal ── */
+    .modal-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.35);
+      display: none; align-items: center; justify-content: center;
+      z-index: 40; padding: 18px;
+      backdrop-filter: blur(2px);
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(100%, 480px);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      display: grid; gap: 14px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.15);
+    }
+    .modal-head {
+      display: flex; justify-content: space-between;
+      align-items: start; gap: 12px;
+    }
+    .modal-title {
+      font-family: var(--mono); font-size: 14px; font-weight: 700;
+      color: var(--bright);
+    }
+    .modal-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: 3px; }
+    .close-btn { width: 28px; height: 28px; padding: 0; font-size: 13px; border-radius: 7px; }
+    .model-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .model-pill {
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--dim); border-radius: 8px;
+      padding: 7px 14px; cursor: pointer;
+      font: 11px/1.2 var(--mono);
+      text-transform: uppercase; letter-spacing: 0.06em;
+      transition: background .2s ease-out, border-color .2s ease-out, color .2s ease-out;
+    }
+    .model-pill.active {
+      background: #000; border-color: #000; color: #fff;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+    @media (max-width: 1080px) {
+      .sidebar { width: calc(100vw - 24px); }
+    }
+    @media (max-width: 720px) {
+      .main-area { padding: 14px; }
+      .composer-row { grid-template-columns: 34px 1fr; }
+      .send-btn { grid-column: 2; justify-self: end; }
+      .mini-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="top">
-      <div>
-        <div class="brand">Cnstruct</div>
-        <div class="muted">Upload plans, process rebar takeoff, chat, and run addendum diffs.</div>
+
+<div class="top-bar">
+  <button class="rail-btn" onclick="toggleLeftRail()" title="Jobs">&#9776;</button>
+  <span class="logo">CN</span>
+  <span class="logo-text">cnstruct</span>
+  <span class="logo-sep">/</span>
+  <span class="logo-mod">production api</span>
+  <div class="top-actions">
+    <button class="btn-ghost" onclick="openFilePicker()">+ NEW RUN</button>
+    <button class="btn-ghost" onclick="clearWorkspace()">CLEAR</button>
+  </div>
+</div>
+
+<div class="shell" id="shell">
+  <aside class="sidebar">
+    <div class="sb-head">Job History</div>
+    <div style="padding:8px 12px;border-bottom:1px solid var(--border);">
+      <input id="sbSearch" placeholder="Search filename…" oninput="debounceSbSearch()" style="font-size:11px;padding:5px 10px;" />
+    </div>
+    <div style="padding:6px 12px;border-bottom:1px solid var(--border);display:flex;gap:4px;flex-wrap:wrap;">
+      <button class="chip" onclick="setSbFilter('')" id="sbFAll" style="font-size:9px;padding:3px 8px;">All</button>
+      <button class="chip" onclick="setSbFilter('processing')" id="sbFProc" style="font-size:9px;padding:3px 8px;">Running</button>
+      <button class="chip" onclick="setSbFilter('completed')" id="sbFDone" style="font-size:9px;padding:3px 8px;">Done</button>
+      <button class="chip" onclick="setSbFilter('failed')" id="sbFFail" style="font-size:9px;padding:3px 8px;">Failed</button>
+    </div>
+    <div style="padding:6px 12px;border-bottom:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <span style="font-size:9px;color:var(--dim);white-space:nowrap;">Date range:</span>
+      <input type="date" id="sbAfter" onchange="debounceSbSearch()" title="After date"
+             style="font-size:9px;padding:3px 5px;flex:1;min-width:0;" />
+      <span style="font-size:9px;color:var(--dim);">–</span>
+      <input type="date" id="sbBefore" onchange="debounceSbSearch()" title="Before date"
+             style="font-size:9px;padding:3px 5px;flex:1;min-width:0;" />
+      <button onclick="clearSbDates()" title="Clear dates"
+              style="font-size:9px;padding:2px 6px;line-height:1;">✕</button>
+    </div>
+    <div class="sb-body" id="sbJobList" style="overflow:auto;max-height:calc(100vh - 265px);gap:4px;"></div>
+    <div class="side-note" id="sbNote">Loading…</div>
+  </aside>
+
+  <div class="main-area">
+    <section class="hero">
+      <h1>cnstruct</h1>
+      <p>Production API &mdash; rebar extraction, chat, addendum diff</p>
+    </section>
+
+    <section class="composer">
+      <div class="composer-row">
+        <input type="file" id="file" name="file" accept=".pdf" multiple style="display:none" onchange="updateSelectedFile()" />
+        <button class="file-btn" onclick="openFilePicker()" title="Add file">+</button>
+        <textarea id="chatQ" placeholder="Ask about quantities, bar bends, review flags, addendums, or a specific structure..."></textarea>
+        <button class="send-btn" onclick="handleSend()">&uarr;</button>
       </div>
-      <div><button class="secondary" onclick="refreshJobs()">Refresh Jobs</button></div>
+      <div class="composer-tools">
+        <div id="fileChip" class="file-chip empty">No file selected</div>
+      </div>
+    </section>
+
+    <div class="chip-row">
+      <button class="chip" onclick="setPrompt('Summarize the selected job and list the main structures with any missing information.')">Summary</button>
+      <button class="chip" onclick="setPrompt('List all review-flagged bars in the selected job and explain why they need review.')">Review Flags</button>
+      <button class="chip" onclick="setPrompt('Explain the barlist for the selected job like a rebar detailer would.')">Barlist</button>
+      <button class="chip" onclick="setPrompt('Find all hoop, tie, and spiral bars in the selected job and summarize their sizes and counts.')">Cage Steel</button>
+      <button class="chip" onclick="primeDiffPrompt()">Addendum Diff</button>
     </div>
 
-    <div class="grid">
-      <section class="card">
-        <h3>Upload Job</h3>
-        <form id="uploadForm">
-          <div class="row">
-            <input type="file" id="file" name="file" accept=".pdf" required />
-            <input id="pages" name="pages" placeholder="Pages (optional), e.g. 1-5,8" />
+    <div class="card">
+      <div class="card-head">
+        <h3>Console</h3>
+        <div class="status-meta">
+          <div id="selectedJobPill" class="pill">No job selected</div>
+          <div id="jobStatusPill" class="pill">unknown</div>
+        </div>
+      </div>
+      <div id="chatLog" class="chat-log">
+        <div class="bubble">Upload a PDF to start a new run, or use this console to work from the current session once outputs exist.</div>
+      </div>
+
+      <div class="status-strip">
+        <div class="status-head">
+          <div class="section-label">Run Progress</div>
+          <div id="progressStage" style="font-family:var(--mono);font-size:11px;color:var(--dim)">Waiting for upload</div>
+        </div>
+        <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+        <div class="progress-grid" id="progressGrid">
+          <div class="progress-row"><span>Upload received</span><span class="state">pending</span></div>
+          <div class="progress-row"><span>Extraction running</span><span class="state">pending</span></div>
+          <div class="progress-row"><span>Outputs exported</span><span class="state">pending</span></div>
+        </div>
+
+        <div class="mini-grid">
+          <div>
+            <div class="section-label">Selected Job</div>
+            <div class="meta-list" id="jobMeta">
+              <div class="meta-row"><span class="muted">Job</span><span>None</span></div>
+            </div>
           </div>
-          <div class="row">
-            <input id="model" name="model" value="claude-sonnet-4-5-20250929" />
-            <label class="pill"><input id="ocr" name="ocr" type="checkbox" style="width:auto; margin-right:8px;" />Force OCR</label>
+          <div>
+            <div class="section-label">Outputs</div>
+            <div id="artifactList" class="artifact-list inline">
+              <div class="artifact-row"><span class="muted">No job selected</span><span></span></div>
+            </div>
           </div>
-          <button type="submit">Upload + Queue</button>
-        </form>
-        <div id="uploadResult" class="muted" style="margin-top:8px;"></div>
-      </section>
-
-      <section class="card">
-        <h3>Addendum Diff</h3>
-        <div class="row">
-          <input id="oldJob" placeholder="Old job id" />
-          <input id="newJob" placeholder="New job id" />
         </div>
-        <button onclick="runDiff()">Compare</button>
-        <pre id="diffOut" style="margin-top:8px;"></pre>
-      </section>
 
-      <section class="card full">
-        <h3>Jobs</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Job ID</th><th>Status</th><th>Message</th><th>Updated</th><th>Artifacts</th>
-              </tr>
-            </thead>
-            <tbody id="jobsBody"></tbody>
-          </table>
+        <div>
+          <div class="section-label">Job Actions</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <button onclick="reprocessCurrentJob()" id="btnReprocess" style="font-size:10px;padding:5px 12px;" disabled>REPROCESS</button>
+            <button onclick="exportXlsx()" id="btnXlsx" style="font-size:10px;padding:5px 12px;" disabled>EXPORT XLSX</button>
+            <button onclick="exportPdf()" id="btnPdf" style="font-size:10px;padding:5px 12px;" disabled>EXPORT PDF</button>
+            <button onclick="acceptAllRows(false)" id="btnAcceptAll" style="font-size:10px;padding:5px 12px;color:var(--green);border-color:rgba(34,197,94,0.35);" disabled>ACCEPT ALL</button>
+            <button onclick="acceptAllRows(true)" id="btnAcceptReviewed" style="font-size:10px;padding:5px 12px;color:var(--green);border-color:rgba(34,197,94,0.35);" disabled>ACCEPT REVIEWED</button>
+            <button onclick="deleteCurrentJob()" id="btnDelete" style="font-size:10px;padding:5px 12px;color:var(--red);border-color:rgba(220,38,38,0.3);" disabled>DELETE</button>
+          </div>
         </div>
-      </section>
 
-      <section class="card full">
-        <h3>AI Support Chat</h3>
-        <div class="row3">
-          <input id="chatJobId" placeholder="Job id" />
-          <textarea id="chatQ" placeholder="Ask about bars, structures, review flags, changes..."></textarea>
-          <button onclick="askChat()">Ask</button>
+        <div>
+          <div class="section-label">Revision Compare</div>
+          <div class="mini-grid">
+            <input id="oldJob" placeholder="Old job id" />
+            <input id="newJob" placeholder="New job id" />
+          </div>
+          <div style="margin-top:8px; display:flex; gap:8px;">
+            <button onclick="runDiff()">COMPARE REVISIONS</button>
+          </div>
+          <pre id="diffOut" style="margin-top:8px;">No diff run yet.</pre>
         </div>
-        <pre id="chatOut"></pre>
-      </section>
+      </div>
     </div>
   </div>
+</div>
+
+<div id="uploadModal" class="modal-backdrop" onclick="closeUploadModal(event)">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">New Run</div>
+        <div class="modal-sub" id="modalFileName">No file selected</div>
+      </div>
+      <button class="close-btn" onclick="closeUploadModal()">&times;</button>
+    </div>
+    <input id="pages" name="pages" placeholder="Pages, e.g. 1-5,8" />
+    <div>
+      <div class="section-label">Model</div>
+      <div class="model-pills">
+        <button id="model45" class="model-pill active" onclick="setUploadModel('claude-sonnet-4-5-20250929')">Claude 4.5</button>
+        <button id="model46" class="model-pill" onclick="setUploadModel('claude-sonnet-4-6')">Claude 4.6</button>
+      </div>
+    </div>
+    <label class="checkbox"><input id="ocr" name="ocr" type="checkbox" /> Force OCR</label>
+    <div class="modal-actions">
+      <button onclick="closeUploadModal()">Cancel</button>
+      <button class="btn-primary" onclick="confirmUploadSettings()">USE THESE SETTINGS</button>
+    </div>
+  </div>
+</div>
 
   <script>
+    let selectedJobId = '';
+    let pendingModel = 'claude-sonnet-4-5-20250929';
+    let uploadReady = false;
+    let _sseSource = null;
+    let _sbFilterStatus = '';
+    let _sbSearchTimer = null;
+
+    function toggleLeftRail() {
+      document.getElementById('shell').classList.toggle('left-open');
+    }
+
+    function openFilePicker() {
+      document.getElementById('file').click();
+    }
+
+    function setUploadModel(value) {
+      pendingModel = value;
+      document.getElementById('model45').classList.toggle('active', value === 'claude-sonnet-4-5-20250929');
+      document.getElementById('model46').classList.toggle('active', value === 'claude-sonnet-4-6');
+    }
+
+    function openUploadModal() {
+      document.getElementById('uploadModal').classList.add('open');
+      const files = document.getElementById('file').files;
+      document.getElementById('modalFileName').textContent =
+        files.length === 1 ? files[0].name : `${files.length} files selected`;
+    }
+
+    function closeUploadModal(evt) {
+      if (evt && evt.target && evt.target.id !== 'uploadModal') return;
+      document.getElementById('uploadModal').classList.remove('open');
+    }
+
+    function confirmUploadSettings() {
+      uploadReady = document.getElementById('file').files.length > 0;
+      closeUploadModal();
+    }
+
+    function handleSend() {
+      if (uploadReady) {
+        uploadJob();
+      } else {
+        askChat();
+      }
+    }
+
     async function api(url, opts={}) {
       const res = await fetch(url, opts);
       const ct = res.headers.get('content-type') || '';
@@ -252,62 +952,213 @@ def create_app(
         .replaceAll("'", '&#39;');
     }
 
-    async function refreshJobs() {
-      const body = document.getElementById('jobsBody');
-      body.innerHTML = '<tr><td colspan="5" class="muted">Loading...</td></tr>';
+    function statusClass(status) {
+      const s = String(status || '').toLowerCase();
+      if (s === 'completed') return 'good';
+      if (s === 'failed') return 'bad';
+      if (s === 'partial') return 'warn';
+      return '';
+    }
+
+    function computeProgress(job, artifacts) {
+      const status = String(job?.status || '').toLowerCase();
+      const message = String(job?.message || '');
+      const rows = [
+        { label: 'Upload received', done: !!job?.job_id, state: !!job?.job_id ? 'done' : 'pending' },
+        {
+          label: 'Extraction running',
+          done: status === 'processing' || status === 'completed',
+          state: status === 'processing' ? 'active' : (status === 'completed' ? 'done' : 'pending')
+        },
+        {
+          label: 'Outputs exported',
+          done: status === 'completed' || (Array.isArray(artifacts) && artifacts.some(a => a.exists)),
+          state: status === 'failed' ? 'blocked' : ((status === 'completed' || (Array.isArray(artifacts) && artifacts.some(a => a.exists))) ? 'done' : 'pending')
+        },
+      ];
+      let pct = 0;
+      let stage = 'Waiting for upload';
+      if (status === 'queued') {
+        pct = 12;
+        stage = 'Queued for processing';
+      } else if (status === 'processing' || status === 'running') {
+        pct = 58;
+        stage = message || 'Extraction in progress';
+      } else if (status === 'completed') {
+        pct = 100;
+        stage = message || 'Outputs ready';
+      } else if (status === 'failed') {
+        pct = 100;
+        stage = message || 'Run failed';
+      } else if (job?.job_id) {
+        pct = 18;
+        stage = message || 'Job created';
+      }
+      return { pct, stage, rows };
+    }
+
+    function renderProgress(job, artifacts=[]) {
+      const progress = computeProgress(job, artifacts);
+      document.getElementById('progressBar').style.width = `${progress.pct}%`;
+      document.getElementById('progressStage').textContent = progress.stage;
+      document.getElementById('progressGrid').innerHTML = progress.rows.map(r => `
+        <div class="progress-row ${r.done ? 'done' : ''}">
+          <span>${esc(r.label)}</span>
+          <span class="state">${esc(r.state)}</span>
+        </div>
+      `).join('');
+    }
+
+    function addBubble(text, kind='assistant') {
+      const log = document.getElementById('chatLog');
+      const el = document.createElement('div');
+      el.className = `bubble ${kind}`;
+      el.textContent = text;
+      log.appendChild(el);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function setPrompt(text) {
+      document.getElementById('chatQ').value = text;
+      document.getElementById('chatQ').focus();
+    }
+
+    function primeDiffPrompt() {
+      const oldId = document.getElementById('oldJob').value.trim();
+      const newId = document.getElementById('newJob').value.trim();
+      setPrompt(`Compare addendum changes between ${oldId || 'the old job'} and ${newId || 'the new job'} and summarize what changed in the barlist.`)
+    }
+
+    function updateSelectedFile() {
+      const files = document.getElementById('file').files;
+      const chip = document.getElementById('fileChip');
+      if (!files || files.length === 0) {
+        chip.textContent = 'No file selected';
+        chip.classList.add('empty');
+        chip.classList.remove('loaded');
+        uploadReady = false;
+        return;
+      }
+      chip.textContent = files.length === 1 ? files[0].name : `${files.length} PDFs selected`;
+      chip.classList.remove('empty');
+      chip.classList.add('loaded');
+      uploadReady = false;
+      openUploadModal();
+    }
+
+    function clearWorkspace() {
+      selectedJobId = '';
+      document.getElementById('selectedJobPill').textContent = 'No job selected';
+      document.getElementById('jobStatusPill').textContent = 'unknown';
+      document.getElementById('jobStatusPill').className = 'pill';
+      document.getElementById('chatQ').value = '';
+      document.getElementById('oldJob').value = '';
+      document.getElementById('newJob').value = '';
+      document.getElementById('diffOut').textContent = 'No diff run yet.';
+      document.getElementById('chatLog').innerHTML =
+        '<div class="bubble">Upload a PDF to start a new run, or use this console to work from the current session once outputs exist.</div>';
+      document.getElementById('file').value = '';
+      document.getElementById('pages').value = '';
+      document.getElementById('ocr').checked = false;
+      setUploadModel('claude-sonnet-4-5-20250929');
+      updateSelectedFile();
+      loadJobDetails('');
+    }
+
+    async function selectJob(jobId) {
+      selectedJobId = jobId;
+      document.getElementById('selectedJobPill').textContent = jobId || 'No job selected';
+      document.getElementById('newJob').value = jobId;
+      await loadJobDetails(jobId);
+    }
+
+    async function loadJobDetails(jobId) {
+      const meta = document.getElementById('jobMeta');
+      const artifacts = document.getElementById('artifactList');
+      const statusPill = document.getElementById('jobStatusPill');
+      if (!jobId) {
+        meta.innerHTML = '<div class="meta-row"><span class="muted">Job</span><span>None</span></div>';
+        artifacts.innerHTML = '<div class="artifact-row"><span class="muted">No job selected</span><span></span></div>';
+        renderProgress(null, []);
+        return;
+      }
       try {
-        const jobs = await api('/api/v1/jobs?limit=200');
-        if (!jobs.length) {
-          body.innerHTML = '<tr><td colspan="5" class="muted">No jobs yet.</td></tr>';
-          return;
-        }
-        body.innerHTML = jobs.map(j => {
-          const statusClass = 's-' + String(j.status || '').toLowerCase();
-          const art = [
-            ['barlist.csv', `/api/v1/jobs/${encodeURIComponent(j.job_id)}/download/barlist.csv`],
-            ['structures.csv', `/api/v1/jobs/${encodeURIComponent(j.job_id)}/download/structures.csv`],
-            ['review_queue.csv', `/api/v1/jobs/${encodeURIComponent(j.job_id)}/download/review_queue.csv`],
-            ['interactive_report.html', `/api/v1/jobs/${encodeURIComponent(j.job_id)}/download/interactive_report.html`],
-          ];
-          const links = art.map(([n, u]) => `<a href="${u}" target="_blank">${n}</a>`).join(' | ');
-          return `<tr>
-            <td><code>${esc(j.job_id)}</code></td>
-            <td class="status ${statusClass}">${esc(j.status)}</td>
-            <td>${esc(j.message || '')}</td>
-            <td>${esc(j.updated_at || '')}</td>
-            <td>${links}</td>
-          </tr>`;
-        }).join('');
+        const job = await api(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+        const art = await api(`/api/v1/jobs/${encodeURIComponent(jobId)}/artifacts`);
+        statusPill.textContent = job.status || 'unknown';
+        statusPill.className = `pill ${statusClass(job.status)}`;
+        meta.innerHTML = `
+          <div class="meta-row"><span class="muted">Filename</span><span>${esc(job.filename || '')}</span></div>
+          <div class="meta-row"><span class="muted">Updated</span><span>${esc(job.updated_at || '')}</span></div>
+          <div class="meta-row"><span class="muted">Model</span><span>${esc(job.model || '')}</span></div>
+          <div class="meta-row"><span class="muted">OCR</span><span>${job.ocr ? 'On' : 'Off'}</span></div>
+          <div class="meta-row"><span class="muted">Message</span><span>${esc(job.message || '')}</span></div>
+          ${job.status === 'failed' && job.error ? `
+          <div class="meta-row" style="grid-column:1/-1;">
+            <span class="muted">Error</span>
+            <span style="color:var(--red);font-family:var(--mono);font-size:10px;white-space:pre-wrap;word-break:break-all;">${esc(job.error)}</span>
+          </div>` : ''}
+        `;
+        const labelMap = {
+          'barlist_interactive.html': 'Interactive Barlist',
+          'barlist.csv': 'Barlist CSV',
+          'structures.csv': 'Structures CSV',
+          'review_queue.csv': 'Review Queue',
+          'audit.json': 'Audit JSON',
+        };
+        artifacts.innerHTML = art.artifacts.map(a => `
+          <div class="artifact-row">
+            <span>${esc(labelMap[a.name] || a.name)}</span>
+            <span>${a.exists ? `<a href="${a.download_url}" target="_blank">Open</a>` : '<span class="muted">Pending</span>'}</span>
+          </div>
+        `).join('');
+        renderProgress(job, art.artifacts || []);
       } catch (e) {
-        body.innerHTML = `<tr><td colspan="5" style="color:#b42318;">${esc(e.message)}</td></tr>`;
+        meta.innerHTML = `<div class="meta-row"><span class="muted">Error</span><span>${esc(e.message)}</span></div>`;
+        artifacts.innerHTML = '<div class="artifact-row"><span class="muted">Artifacts unavailable</span><span></span></div>';
+        renderProgress({ status: 'failed', message: e.message }, []);
       }
     }
 
-    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const out = document.getElementById('uploadResult');
-      out.textContent = 'Uploading...';
-      try {
-        const fd = new FormData();
-        const file = document.getElementById('file').files[0];
-        if (!file) throw new Error('Choose a PDF first');
-        fd.append('file', file);
-        fd.append('model', document.getElementById('model').value || 'claude-sonnet-4-5-20250929');
-        fd.append('pages', document.getElementById('pages').value || '');
-        fd.append('ocr', document.getElementById('ocr').checked ? 'true' : 'false');
-        const job = await api('/api/v1/jobs/upload', { method: 'POST', body: fd });
-        out.innerHTML = `Queued: <code>${esc(job.job_id)}</code> (${esc(job.status)})`;
-        document.getElementById('chatJobId').value = job.job_id;
-        document.getElementById('newJob').value = job.job_id;
-        await refreshJobs();
-      } catch (e2) {
-        out.innerHTML = `<span style="color:#b42318;">${esc(e2.message)}</span>`;
+    async function uploadJob() {
+      const files = document.getElementById('file').files;
+      if (!files || files.length === 0) {
+        addBubble('Choose a PDF first.', 'assistant');
+        return;
       }
-    });
+      if (!uploadReady) {
+        addBubble('Choose upload settings first.', 'assistant');
+        return;
+      }
+      const model = pendingModel || 'claude-sonnet-4-5-20250929';
+      const pages = document.getElementById('pages').value || '';
+      const ocr = document.getElementById('ocr').checked ? 'true' : 'false';
+      const total = files.length;
+      let lastJobId = null;
+      for (let i = 0; i < total; i++) {
+        const file = files[i];
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('model', model);
+          fd.append('pages', pages);
+          fd.append('ocr', ocr);
+          const job = await api('/api/v1/jobs/upload', { method: 'POST', body: fd });
+          addBubble(
+            `${total > 1 ? `(${i + 1}/${total}) ` : ''}Queued ${esc(file.name)} → job ${job.job_id}.`,
+            'assistant'
+          );
+          lastJobId = job.job_id;
+        } catch (e) {
+          addBubble(`Upload failed for ${esc(file.name)}: ${e.message}`, 'assistant');
+        }
+      }
+      if (lastJobId) await selectJob(lastJobId);
+    }
 
     async function runDiff() {
       const out = document.getElementById('diffOut');
-      out.textContent = 'Comparing...';
+      out.textContent = 'Comparing revisions...';
       try {
         const old_job_id = document.getElementById('oldJob').value.trim();
         const new_job_id = document.getElementById('newJob').value.trim();
@@ -323,24 +1174,205 @@ def create_app(
     }
 
     async function askChat() {
-      const out = document.getElementById('chatOut');
-      out.textContent = 'Thinking...';
+      const question = document.getElementById('chatQ').value.trim();
+      const job_id = selectedJobId;
+      if (!job_id) {
+        addBubble('Select a job first so chat has context.', 'assistant');
+        return;
+      }
+      if (!question) return;
+      addBubble(question, 'user');
+      document.getElementById('chatQ').value = '';
       try {
-        const job_id = document.getElementById('chatJobId').value.trim();
-        const question = document.getElementById('chatQ').value.trim();
         const data = await api('/api/v1/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ job_id, question })
         });
-        out.textContent = data.answer || '';
+        addBubble(data.answer || 'No answer returned.', 'assistant');
       } catch (e) {
-        out.textContent = 'Error: ' + e.message;
+        const msg = String(e.message || '');
+        if (msg.toLowerCase().includes('job not completed') || msg.toLowerCase().includes('barlist missing')) {
+          addBubble('This set is still processing. Wait for outputs to finish, or open a completed job to chat against its barlist.', 'assistant');
+        } else {
+          addBubble(`Chat failed: ${msg}`, 'assistant');
+        }
       }
     }
 
-    refreshJobs();
-    setInterval(refreshJobs, 12000);
+    // ── Sidebar job list ────────────────────────────────────────────────────
+    function debounceSbSearch() {
+      clearTimeout(_sbSearchTimer);
+      _sbSearchTimer = setTimeout(loadSidebar, 300);
+    }
+
+    function setSbFilter(status) {
+      _sbFilterStatus = status;
+      ['All','Proc','Done','Fail'].forEach(s => {
+        const el = document.getElementById(`sbF${s}`);
+        if (el) el.style.borderColor = '';
+      });
+      const map = {'':'sbFAll','processing':'sbFProc','completed':'sbFDone','failed':'sbFFail'};
+      const active = document.getElementById(map[status]);
+      if (active) active.style.borderColor = 'var(--bright)';
+      loadSidebar();
+    }
+
+    async function loadSidebar() {
+      const q = (document.getElementById('sbSearch')?.value || '').trim();
+      const after = (document.getElementById('sbAfter')?.value || '').trim();
+      const before = (document.getElementById('sbBefore')?.value || '').trim();
+      let url = '/api/v1/jobs?limit=50';
+      if (q) url += `&q=${encodeURIComponent(q)}`;
+      if (_sbFilterStatus) url += `&status=${encodeURIComponent(_sbFilterStatus)}`;
+      if (after) url += `&after=${encodeURIComponent(after)}`;
+      if (before) url += `&before=${encodeURIComponent(before)}`;
+      try {
+        const jobs = await api(url);
+        const list = document.getElementById('sbJobList');
+        const note = document.getElementById('sbNote');
+        if (!jobs || !jobs.length) {
+          list.innerHTML = '';
+          note.textContent = q ? 'No matches.' : 'No jobs yet.';
+          return;
+        }
+        note.textContent = `${jobs.length} job(s)`;
+        list.innerHTML = jobs.map(j => `
+          <div onclick="selectJob('${esc(j.job_id)}')"
+               style="padding:8px 12px;border-radius:8px;border:1px solid var(--border);cursor:pointer;
+                      background:${j.job_id===selectedJobId?'var(--surface2)':'var(--bg)'};
+                      transition:background .15s ease-out;"
+               onmouseover="this.style.background='var(--surface2)'"
+               onmouseout="this.style.background='${j.job_id===selectedJobId?'var(--surface2)':'var(--bg)'}'">
+            <div style="font-family:var(--mono);font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${esc(j.filename || j.job_id)}
+            </div>
+            <div style="display:flex;justify-content:space-between;margin-top:3px;">
+              <span class="pill ${statusClass(j.status)}" style="font-size:8px;padding:1px 7px;">${esc(j.status)}</span>
+              <span style="font-family:var(--mono);font-size:9px;color:var(--muted);">${esc((j.updated_at||'').slice(0,10))}</span>
+            </div>
+          </div>
+        `).join('');
+      } catch (e) {
+        const note = document.getElementById('sbNote');
+        if (note) note.textContent = 'Error loading jobs.';
+      }
+    }
+
+    // ── SSE progress subscription ────────────────────────────────────────────
+    function subscribeSSE(jobId) {
+      if (_sseSource) { _sseSource.close(); _sseSource = null; }
+      if (!jobId) return;
+      _sseSource = new EventSource(`/api/v1/jobs/${encodeURIComponent(jobId)}/stream`);
+      _sseSource.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          const pct = ev.pct || 0;
+          document.getElementById('progressBar').style.width = `${pct}%`;
+          document.getElementById('progressStage').textContent = ev.message || ev.stage || '';
+          if (ev.stage === 'completed' || ev.stage === 'failed') {
+            _sseSource.close(); _sseSource = null;
+            loadJobDetails(jobId);
+            loadSidebar();
+          }
+        } catch(_) {}
+      };
+      _sseSource.onerror = () => {
+        if (_sseSource) { _sseSource.close(); _sseSource = null; }
+      };
+    }
+
+    // ── Job actions ─────────────────────────────────────────────────────────
+    async function deleteCurrentJob() {
+      if (!selectedJobId) return;
+      if (!confirm(`Delete job ${selectedJobId} and all its files? This cannot be undone.`)) return;
+      try {
+        await api(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}`, { method: 'DELETE' });
+        addBubble(`Job ${selectedJobId} deleted.`, 'assistant');
+        clearWorkspace();
+        loadSidebar();
+      } catch (e) {
+        addBubble(`Delete failed: ${e.message}`, 'assistant');
+      }
+    }
+
+    async function reprocessCurrentJob() {
+      if (!selectedJobId) return;
+      const model = pendingModel || 'claude-sonnet-4-5-20250929';
+      try {
+        const job = await api(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/reprocess`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model }),
+        });
+        addBubble(`Reprocess started → new job ${job.job_id}`, 'assistant');
+        await selectJob(job.job_id);
+        loadSidebar();
+      } catch (e) {
+        addBubble(`Reprocess failed: ${e.message}`, 'assistant');
+      }
+    }
+
+    function exportXlsx() {
+      if (!selectedJobId) return;
+      window.open(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/export/xlsx`, '_blank');
+    }
+
+    function exportPdf() {
+      if (!selectedJobId) return;
+      window.open(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/export/pdf`, '_blank');
+    }
+
+    async function acceptAllRows(reviewedOnly) {
+      if (!selectedJobId) return;
+      const label = reviewedOnly ? 'reviewed' : 'all';
+      if (!confirm(`Accept ${label} rows for this job? This will clear their NeedsReview flags.`)) return;
+      try {
+        const res = await api(
+          `/api/v1/jobs/${encodeURIComponent(selectedJobId)}/accept?reviewed_only=${reviewedOnly}`,
+          { method: 'POST' }
+        );
+        addBubble(`✓ Accepted ${res.accepted} row(s) — NeedsReview cleared.`, 'assistant');
+        await selectJob(selectedJobId);  // refresh job view
+      } catch (e) {
+        addBubble(`Accept failed: ${e.message}`, 'assistant');
+      }
+    }
+
+    function clearSbDates() {
+      const a = document.getElementById('sbAfter');
+      const b = document.getElementById('sbBefore');
+      if (a) a.value = '';
+      if (b) b.value = '';
+      loadSidebar();
+    }
+
+    function _setJobActionButtons(enabled) {
+      ['btnReprocess','btnXlsx','btnPdf','btnAcceptAll','btnAcceptReviewed','btnDelete'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !enabled;
+      });
+    }
+
+    setUploadModel('claude-sonnet-4-5-20250929');
+    updateSelectedFile();
+    renderProgress(null, []);
+
+    // Extended selectJob to wire SSE + action buttons
+    const _origSelectJob = selectJob;
+    selectJob = async function(jobId) {
+      _setJobActionButtons(!!jobId);
+      subscribeSSE(jobId);
+      await _origSelectJob(jobId);
+    };
+
+    // Sidebar + polling
+    loadSidebar();
+    setSbFilter('');
+    setInterval(() => {
+      if (selectedJobId) loadJobDetails(selectedJobId);
+      loadSidebar();
+    }, 12000);
   </script>
 </body>
 </html>"""
@@ -351,37 +1383,141 @@ def create_app(
 
     @app.get("/api/v1/health")
     def health() -> Dict[str, Any]:
-        return {"ok": True, "name": "Cnstruct"}
+        agg = store.get_aggregate_metrics()
+        hb = store.get_heartbeat()
+        worker_ok = True
+        worker_last_seen = None
+        if hb:
+            worker_last_seen = hb.get("last_seen")
+            try:
+                from datetime import timezone
+                last_dt = datetime.fromisoformat(str(worker_last_seen).replace("Z", "+00:00"))
+                age_s = (datetime.now(timezone.utc) - last_dt).total_seconds()
+                worker_ok = age_s < 120   # stale if >2min
+            except Exception:
+                pass
+        queue_depth = agg["queue_depth"] or get_local_queue_depth()
+        return {
+            "ok": True,
+            "name": "Cnstruct",
+            "mode": ("preview" if preview_mode else "queue"),
+            "execution": execution_redis_url,
+            "queue_depth": queue_depth,
+            "db_ok": True,
+            "worker_ok": worker_ok,
+            "worker_last_seen": worker_last_seen,
+            "alert_queue_overload": queue_depth > 10,
+            "stats": agg,
+        }
 
     @app.get("/api/v1/jobs", response_model=List[JobOut])
-    def list_jobs(limit: int = 100) -> List[JobOut]:
-        rows = store.list_jobs(limit=max(1, min(int(limit), 500)))
+    def list_jobs(
+        limit: int = 100,
+        q: Optional[str] = Query(None, description="Filename substring search"),
+        status: Optional[str] = Query(None, description="Filter by status"),
+        after: Optional[str] = Query(None, description="Only jobs created after this ISO date"),
+        before: Optional[str] = Query(None, description="Only jobs created before this ISO date"),
+    ) -> List[JobOut]:
+        rows = store.list_jobs(
+            limit=max(1, min(int(limit), 500)),
+            q=q,
+            status=status,
+            after=after,
+            before=before,
+        )
         return [_job_to_out(r) for r in rows]
 
     @app.post("/api/v1/jobs/upload", response_model=JobOut)
     async def upload_job(
+        request: Request,
         file: UploadFile = File(...),
         model: str = Form("claude-sonnet-4-5-20250929"),
         ocr: bool = Form(False),
         pages: str = Form(""),
     ) -> JobOut:
-        if not file.filename or not file.filename.lower().endswith(".pdf"):
-            raise HTTPException(status_code=400, detail="Only PDF files are supported")
+        # ── Rate limiting ─────────────────────────────────────────────────────
+        _max_uploads_per_hour = int(os.getenv("CNSTRUCT_MAX_UPLOADS_PER_HOUR", "20"))
+        _client_ip = (request.client.host if request.client else "unknown")
+        if not _check_upload_rate_limit(_client_ip, _max_uploads_per_hour):
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded: max {_max_uploads_per_hour} uploads per hour per IP. Try again later.",
+            )
+
+        # ── Model whitelist ───────────────────────────────────────────────────
+        if model not in _ALLOWED_MODELS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported model '{model}'. Allowed: {sorted(_ALLOWED_MODELS)}",
+            )
+
+        # ── 2. File validation ────────────────────────────────────────────────
+        _max_mb = int(os.getenv("CNSTRUCT_MAX_UPLOAD_MB", "50"))
+        _max_pages = int(os.getenv("CNSTRUCT_MAX_PAGES_PER_JOB", "200"))
+
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="No filename provided")
+
+        # Sanitize filename before any path construction (item 5)
+        safe_name = _sanitize_filename(file.filename)
+        if not safe_name.lower().endswith(".pdf"):
+            raise HTTPException(status_code=400, detail="Only PDF files are supported (.pdf extension required)")
+
+        # Read entire upload into memory for validation before writing to disk
+        content = await file.read()
+
+        # Size check
+        if len(content) > _max_mb * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large: {len(content)/1024/1024:.1f} MB exceeds {_max_mb} MB limit",
+            )
+
+        # MIME check via PDF magic bytes (%PDF header)
+        if not content[:4] == b"%PDF":
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid file: not a PDF (missing %PDF header). Check the file type.",
+            )
+
+        # Page count guard — open with fitz for a zero-render count
+        try:
+            import fitz as _fitz  # type: ignore
+            _doc = _fitz.open(stream=content, filetype="pdf")
+            _page_count = _doc.page_count
+            _doc.close()
+            if _page_count > _max_pages:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"PDF has {_page_count} pages which exceeds the {_max_pages}-page limit. "
+                        f"Use the 'pages' field to process a specific range, or split the PDF first."
+                    ),
+                )
+        except HTTPException:
+            raise
+        except Exception as _fitz_err:
+            # Log internal error details server-side only — don't expose to client.
+            _api_logger.warning("PDF open failed for upload: %s", _fitz_err)
+            raise HTTPException(
+                status_code=400,
+                detail="Could not read PDF. The file may be corrupt, password-protected, or an unsupported variant.",
+            )
 
         ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        stem = Path(file.filename).stem.replace(" ", "_")
-        job_id = f"CN_{ts}_{stem}"[:96]
+        stem = Path(safe_name).stem
+        job_id = _make_job_id(ts, stem)
         job_dir = out_root / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
 
-        input_pdf = job_dir / file.filename
-        with open(input_pdf, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+        input_pdf = job_dir / safe_name
+        with open(input_pdf, "wb") as fh:
+            fh.write(content)
 
         page_list = _parse_pages_arg(pages)
         job = store.create_job(
             job_id=job_id,
-            filename=file.filename,
+            filename=safe_name,
             pdf_path=str(input_pdf),
             out_dir=str(job_dir),
             model=model,
@@ -395,14 +1531,17 @@ def create_app(
                 db_path=str(db_path),
                 out_root=str(out_root),
                 model=model,
-                redis_url=redis_url,
+                redis_url=execution_redis_url,
                 queue_name=queue_name,
             )
-            store.update_job_status(job_id, "queued", message=f"Queued on {queue_name} ({rq_id})")
+            if preview_mode:
+                store.update_job_status(job_id, "processing", message=f"Running in local preview ({rq_id})")
+            else:
+                store.update_job_status(job_id, "queued", message=f"Queued on {queue_name} ({rq_id})")
         except Exception as exc:
-            # Keep failure explicit so users do not think processing started.
+            _api_logger.exception("Queue enqueue failed for job %s", job_id)
             store.update_job_status(job_id, "failed", message="Queue enqueue failed", error=str(exc))
-            raise HTTPException(status_code=500, detail=f"Queue enqueue failed: {exc}")
+            raise HTTPException(status_code=500, detail="Failed to queue job for processing. Please try again.")
 
         fresh = store.get_job(job_id)
         if not fresh:
@@ -411,6 +1550,8 @@ def create_app(
 
     @app.get("/api/v1/jobs/{job_id}", response_model=JobOut)
     def get_job(job_id: str) -> JobOut:
+        if not _validate_job_id(job_id):
+            raise HTTPException(status_code=400, detail="Invalid job ID format")
         row = store.get_job(job_id)
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
@@ -423,10 +1564,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found")
         out_dir = Path(row["out_dir"])
         artifacts = [
+            "barlist_interactive.html",
             "barlist.csv",
             "structures.csv",
             "review_queue.csv",
-            "interactive_report.html",
             "audit.json",
         ]
         return {
@@ -445,10 +1586,10 @@ def create_app(
     @app.get("/api/v1/jobs/{job_id}/download/{name}")
     def download_artifact(job_id: str, name: str) -> FileResponse:
         allowed = {
+            "barlist_interactive.html",
             "barlist.csv",
             "structures.csv",
             "review_queue.csv",
-            "interactive_report.html",
             "audit.json",
             "summary.csv",
             "accuracy_report.csv",
@@ -481,6 +1622,9 @@ def create_app(
 
     @app.post("/api/v1/chat")
     def chat(payload: ChatIn) -> Dict[str, str]:
+        # Hard cap on question length — prevents prompt injection via very long inputs.
+        if len(payload.question) > 2000:
+            raise HTTPException(status_code=400, detail="Question too long (max 2000 characters)")
         row = store.get_job(payload.job_id)
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
@@ -490,12 +1634,18 @@ def create_app(
             raise HTTPException(status_code=400, detail="Job not completed or barlist missing")
 
         sample = df.head(40).fillna("").to_dict(orient="records")
+        structure_labels = df.get("StructureLabel")
+        if structure_labels is None:
+            structure_labels = pd.Series(dtype=str)
+        needs_review_series = df.get("NeedsReview")
+        if needs_review_series is None:
+            needs_review_series = pd.Series(dtype=bool)
         summary = {
             "rows": int(len(df)),
-            "structures": int(df.get("StructureLabel", pd.Series(dtype=str)).astype(str).nunique()),
+            "structures": int(structure_labels.astype(str).nunique()),
             "review_rows": int(
                 (
-                    df.get("NeedsReview", pd.Series(dtype=bool))
+                    needs_review_series
                     .astype(str)
                     .str.lower()
                     .isin({"true", "1", "yes"})
@@ -529,12 +1679,452 @@ def create_app(
                 if txt:
                     answer += txt
             answer = answer.strip() or "No answer returned."
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Chat failed: {exc}")
+        except Exception:
+            # Log the full error server-side; return a generic message to the client
+            # to avoid leaking API keys, model names, or stack traces.
+            _api_logger.exception("Chat LLM call failed for job %s", payload.job_id)
+            raise HTTPException(
+                status_code=500,
+                detail="Chat request failed. Please try again in a moment.",
+            )
 
         store.append_chat(payload.job_id, "user", payload.question)
         store.append_chat(payload.job_id, "assistant", answer)
         return {"answer": answer}
+
+    # ── 11. SSE real-time progress stream ────────────────────────────────────
+    @app.get("/api/v1/jobs/{job_id}/stream")
+    async def stream_progress(job_id: str):
+        """
+        Server-Sent Events endpoint. Streams job progress milestones until the
+        job reaches a terminal state (completed/failed) or the client disconnects.
+        """
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        async def event_generator():
+            last_id = 0
+            terminal = {"completed", "failed"}
+            idle_intervals = 0
+            max_idle = 120   # give up after ~120×1s = 2 min of no new events
+            while idle_intervals < max_idle:
+                events = store.get_progress_since(job_id, since_id=last_id)
+                if events:
+                    idle_intervals = 0
+                    for ev in events:
+                        last_id = ev["id"]
+                        data = json.dumps({
+                            "stage":        ev["stage"],
+                            "message":      ev["message"] or "",
+                            "pct":          ev["pct"],
+                            "page_current": ev["page_current"],
+                            "page_total":   ev["page_total"],
+                            "ts":           ev["ts"],
+                        })
+                        yield f"id:{last_id}\ndata:{data}\n\n"
+                        if ev["stage"] in terminal:
+                            return
+                else:
+                    idle_intervals += 1
+                    # Also check job status directly (in case progress events were missed)
+                    current = store.get_job(job_id)
+                    if current and current.get("status") in terminal:
+                        status = current["status"]
+                        data = json.dumps({"stage": status, "message": current.get("message", ""), "pct": 100})
+                        yield f"data:{data}\n\n"
+                        return
+                    yield f": heartbeat\n\n"
+                await asyncio.sleep(1)
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
+    # ── 11. Current progress snapshot (polling fallback) ─────────────────────
+    @app.get("/api/v1/jobs/{job_id}/progress")
+    def get_progress(job_id: str) -> Dict[str, Any]:
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        latest = store.get_latest_progress(job_id)
+        metrics = store.get_metrics(job_id)
+        return {
+            "job_id": job_id,
+            "status": row["status"],
+            "message": row.get("message"),
+            "latest_event": latest,
+            "metrics": metrics,
+        }
+
+    # ── 13. Delete job ────────────────────────────────────────────────────────
+    @app.delete("/api/v1/jobs/{job_id}")
+    def delete_job(job_id: str) -> Dict[str, Any]:
+        job = store.delete_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        # Remove output files
+        out_dir = Path(job.get("out_dir", ""))
+        if out_dir.exists():
+            try:
+                shutil.rmtree(str(out_dir))
+            except Exception as exc:
+                return {"ok": False, "job_id": job_id, "warning": f"DB deleted but files remain: {exc}"}
+        return {"ok": True, "job_id": job_id, "deleted": True}
+
+    # ── 13. Reprocess job ────────────────────────────────────────────────────
+    @app.post("/api/v1/jobs/{job_id}/reprocess", response_model=JobOut)
+    def reprocess_job(job_id: str, payload: ReprocessIn) -> JobOut:
+        """Re-run an existing job with optional new settings (model/ocr/pages)."""
+        original = store.get_job(job_id)
+        if not original:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if original.get("status") in ("queued", "processing"):
+            raise HTTPException(status_code=409, detail="Job is still running")
+
+        # Build new job id using original stem + reprocess timestamp
+        ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        stem = Path(original["filename"]).stem.replace(" ", "_")
+        new_job_id = f"CN_{ts}_{stem}_reprocess"[:96]
+        new_job_dir = out_root / new_job_id
+        new_job_dir.mkdir(parents=True, exist_ok=True)
+
+        # Copy original PDF into new job dir
+        orig_pdf = Path(original["pdf_path"])
+        new_pdf = new_job_dir / orig_pdf.name
+        shutil.copy2(str(orig_pdf), str(new_pdf))
+
+        model = payload.model or original.get("model") or "claude-sonnet-4-5-20250929"
+        ocr = payload.ocr if payload.ocr is not None else bool(original.get("ocr", False))
+        page_list = _parse_pages_arg(payload.pages or "") or original.get("pages")
+
+        new_job = store.create_job(
+            job_id=new_job_id,
+            filename=original["filename"],
+            pdf_path=str(new_pdf),
+            out_dir=str(new_job_dir),
+            model=model,
+            ocr=ocr,
+            pages=page_list,
+        )
+        try:
+            rq_id = enqueue_pipeline_job(
+                job_id=new_job_id,
+                db_path=str(db_path),
+                out_root=str(out_root),
+                model=model,
+                redis_url=execution_redis_url,
+                queue_name=queue_name,
+            )
+            store.update_job_status(new_job_id, "processing", message=f"Reprocess started ({rq_id})")
+        except Exception as exc:
+            _api_logger.exception("Reprocess enqueue failed for job %s", new_job_id)
+            store.update_job_status(new_job_id, "failed", message="Queue enqueue failed", error=str(exc))
+            raise HTTPException(status_code=500, detail="Failed to queue reprocess job. Please try again.")
+
+        fresh = store.get_job(new_job_id)
+        if not fresh:
+            raise HTTPException(status_code=500, detail="Reprocess job created but metadata read failed")
+        return _job_to_out(fresh)
+
+    # ── 12. Barlist rows (with overrides applied) ─────────────────────────────
+    @app.get("/api/v1/jobs/{job_id}/rows")
+    def get_barlist_rows(job_id: str) -> Dict[str, Any]:
+        """Return barlist rows with any user overrides merged in."""
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        try:
+            df = _load_barlist(row)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+        overrides = store.get_overrides(job_id)
+        # Build override lookup: {row_idx: {field: new_value}}
+        ov_map: Dict[int, Dict[str, str]] = {}
+        for ov in overrides:
+            ov_map.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
+        rows_out = []
+        for i, r in enumerate(df.fillna("").to_dict(orient="records")):
+            if i in ov_map:
+                r.update(ov_map[i])
+                r["_overridden"] = True
+            else:
+                r["_overridden"] = False
+            r["_row_idx"] = i
+            rows_out.append(r)
+        return {"job_id": job_id, "total": len(rows_out), "rows": rows_out}
+
+    # ── 12. Override a barlist row field ──────────────────────────────────────
+    @app.patch("/api/v1/jobs/{job_id}/rows/{row_idx}")
+    def override_row(job_id: str, row_idx: int, payload: RowOverrideIn) -> Dict[str, Any]:
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        # Read current value
+        try:
+            df = _load_barlist(row)
+            if row_idx >= len(df):
+                raise HTTPException(status_code=400, detail=f"row_idx {row_idx} out of range")
+            old_value = str(df.iloc[row_idx].get(payload.field, ""))
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+        store.upsert_override(
+            job_id=job_id,
+            row_idx=row_idx,
+            field=payload.field,
+            old_value=old_value,
+            new_value=payload.new_value,
+            feed_to_gold=payload.feed_to_gold,
+        )
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "row_idx": row_idx,
+            "field": payload.field,
+            "old_value": old_value,
+            "new_value": payload.new_value,
+        }
+
+    # ── 12. Accept all / accept reviewed ─────────────────────────────────────
+    @app.post("/api/v1/jobs/{job_id}/accept")
+    def accept_rows(job_id: str, reviewed_only: bool = False) -> Dict[str, Any]:
+        """Mark needs_review=False for all (or only reviewed) rows."""
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        try:
+            df = _load_barlist(row)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+        accepted = 0
+        for i, r in df.fillna("").iterrows():
+            needs_review = str(r.get("NeedsReview", "false")).lower() in {"true", "1", "yes"}
+            if not reviewed_only or needs_review:
+                store.upsert_override(
+                    job_id=job_id,
+                    row_idx=int(i),  # type: ignore[arg-type]
+                    field="NeedsReview",
+                    old_value=str(r.get("NeedsReview", "")),
+                    new_value="false",
+                    feed_to_gold=False,
+                )
+                accepted += 1
+        return {"ok": True, "accepted": accepted}
+
+    # ── 14. Excel export ─────────────────────────────────────────────────────
+    @app.get("/api/v1/jobs/{job_id}/export/xlsx")
+    def export_xlsx(job_id: str) -> StreamingResponse:
+        """Export barlist + summary as a formatted Excel workbook."""
+        try:
+            import openpyxl
+            from openpyxl.styles import Alignment, Font, PatternFill
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="openpyxl not installed. Run: pip install openpyxl"
+            )
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        try:
+            df = _load_barlist(row)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+
+        # Apply overrides
+        overrides = store.get_overrides(job_id)
+        for ov in overrides:
+            ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
+            if field in df.columns and ridx < len(df):
+                df.at[ridx, field] = new_val
+
+        wb = openpyxl.Workbook()
+
+        # ── Sheet 1: Barlist ──────────────────────────────────────────────
+        ws = wb.active
+        ws.title = "Barlist"
+        header_fill = PatternFill(start_color="000000", end_color="000000", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True, size=9)
+        for ci, col in enumerate(df.columns, 1):
+            cell = ws.cell(row=1, column=ci, value=col)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center")
+        for ri, r in enumerate(df.itertuples(index=False), 2):
+            for ci, val in enumerate(r, 1):
+                ws.cell(row=ri, column=ci, value=val)
+        # Auto-width (capped at 40)
+        for col in ws.columns:
+            max_len = max((len(str(c.value or "")) for c in col), default=8)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 2, 40)
+        ws.freeze_panes = "A2"
+
+        # ── Sheet 2: Vista Steel format ───────────────────────────────────
+        vista_cols = ["BarMark", "Quantity", "BarSize", "BendType", "DimA", "DimB", "DimG",
+                      "EstCutLength", "FabCutLength", "Spacing", "Location", "StructureLabel"]
+        ws2 = wb.create_sheet(title="Vista Steel")
+        for ci, col in enumerate(vista_cols, 1):
+            cell = ws2.cell(row=1, column=ci, value=col)
+            cell.fill = header_fill
+            cell.font = header_font
+        for ri, r in enumerate(df.fillna("").itertuples(index=False), 2):
+            row_dict = df.fillna("").iloc[ri - 2].to_dict()
+            for ci, col in enumerate(vista_cols, 1):
+                ws2.cell(row=ri, column=ci, value=row_dict.get(col, ""))
+        ws2.freeze_panes = "A2"
+
+        # ── Sheet 3: Summary ──────────────────────────────────────────────
+        ws3 = wb.create_sheet(title="Summary")
+        metrics = store.get_metrics(job_id) or {}
+        summary_rows = [
+            ("Job ID", job_id),
+            ("Filename", row.get("filename", "")),
+            ("Status", row.get("status", "")),
+            ("Model", row.get("model", "")),
+            ("OCR", str(row.get("ocr", False))),
+            ("Created", row.get("created_at", "")),
+            ("Processing Time (s)", metrics.get("processing_seconds", "")),
+            ("Total Bars", len(df)),
+            ("Structures", df.get("StructureLabel", pd.Series()).nunique() if "StructureLabel" in df.columns else ""),
+            ("Needs Review", int((df.get("NeedsReview", pd.Series()).astype(str).str.lower().isin({"true","1","yes"})).sum()) if "NeedsReview" in df.columns else ""),
+        ]
+        for ri, (k, v) in enumerate(summary_rows, 1):
+            ws3.cell(row=ri, column=1, value=k).font = Font(bold=True)
+            ws3.cell(row=ri, column=2, value=v)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        safe_stem = Path(row.get("filename", "barlist")).stem.replace(" ", "_")
+        filename = f"{safe_stem}_barlist.xlsx"
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # ── 15. PDF barlist export ────────────────────────────────────────────────
+    @app.get("/api/v1/jobs/{job_id}/export/pdf")
+    def export_pdf(job_id: str) -> StreamingResponse:
+        """Export barlist as a print-ready PDF table."""
+        try:
+            from fpdf import FPDF  # type: ignore[import]
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="fpdf2 not installed. Run: pip install fpdf2"
+            )
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        try:
+            df = _load_barlist(row)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+
+        # Apply overrides
+        overrides = store.get_overrides(job_id)
+        for ov in overrides:
+            ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
+            if field in df.columns and ridx < len(df):
+                df.at[ridx, field] = new_val
+
+        # Columns to include (subset — wide tables would overflow landscape)
+        _PDF_COLS = [
+            "BarMark", "Quantity", "BarSize", "BendType",
+            "DimA", "DimB", "EstCutLength", "Spacing",
+            "Location", "StructureLabel", "NeedsReview",
+        ]
+        pdf_cols = [c for c in _PDF_COLS if c in df.columns]
+        display_df = df[pdf_cols].fillna("")
+
+        pdf = FPDF(orientation="L", unit="mm", format="A3")
+        pdf.set_auto_page_break(auto=True, margin=12)
+        pdf.add_page()
+
+        # ── Title block ────────────────────────────────────────────────────
+        pdf.set_font("Helvetica", "B", 14)
+        pdf.cell(0, 8, "Cnstruct — Rebar Barlist", ln=True, align="C")
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(0, 5, f"Job: {job_id}   File: {row.get('filename', '')}   "
+                       f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+                 ln=True, align="C")
+        pdf.ln(3)
+
+        # ── Column widths — distribute page width proportionally ──────────
+        page_w = pdf.w - 2 * pdf.l_margin
+        _MIN_COL_W = {"BarMark": 18, "Quantity": 16, "BarSize": 16,
+                      "BendType": 20, "DimA": 14, "DimB": 14,
+                      "EstCutLength": 22, "Spacing": 18,
+                      "Location": 40, "StructureLabel": 40, "NeedsReview": 18}
+        raw_widths = [_MIN_COL_W.get(c, 24) for c in pdf_cols]
+        total_raw = sum(raw_widths)
+        col_widths = [w * page_w / total_raw for w in raw_widths]
+
+        # ── Header row ─────────────────────────────────────────────────────
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_fill_color(30, 30, 30)
+        pdf.set_text_color(255, 255, 255)
+        for col, cw in zip(pdf_cols, col_widths):
+            pdf.cell(cw, 6, col, border=1, fill=True, align="C")
+        pdf.ln()
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font("Helvetica", "", 7)
+
+        # ── Data rows ──────────────────────────────────────────────────────
+        row_fill = False
+        for _, r in display_df.iterrows():
+            if row_fill:
+                pdf.set_fill_color(240, 240, 240)
+            else:
+                pdf.set_fill_color(255, 255, 255)
+            needs_review = str(r.get("NeedsReview", "")).lower() in {"true", "1", "yes"}
+            for col, cw in zip(pdf_cols, col_widths):
+                val = str(r[col]) if col in r.index else ""
+                # Highlight review rows in light amber
+                if needs_review:
+                    pdf.set_fill_color(255, 240, 200)
+                pdf.cell(cw, 5, val[:30], border=1, fill=True, align="C")
+                if needs_review:
+                    pdf.set_fill_color(255, 255, 255) if not row_fill else pdf.set_fill_color(240, 240, 240)
+            pdf.ln()
+            row_fill = not row_fill
+
+        # ── Summary footer ─────────────────────────────────────────────────
+        pdf.ln(3)
+        pdf.set_font("Helvetica", "I", 8)
+        needs_rev_count = int(
+            (display_df.get("NeedsReview", pd.Series()).astype(str)
+             .str.lower().isin({"true", "1", "yes"})).sum()
+        ) if "NeedsReview" in display_df.columns else 0
+        pdf.cell(0, 5, f"Total bars: {len(display_df)}   Needs review: {needs_rev_count}", ln=True)
+
+        buf = io.BytesIO(pdf.output())
+        buf.seek(0)
+        safe_stem = Path(row.get("filename", "barlist")).stem.replace(" ", "_")
+        filename = f"{safe_stem}_barlist.pdf"
+        return StreamingResponse(
+            buf,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # ── 16. System metrics dashboard ─────────────────────────────────────────
+    @app.get("/api/v1/admin/metrics")
+    def admin_metrics() -> Dict[str, Any]:
+        agg = store.get_aggregate_metrics()
+        hb = store.get_heartbeat()
+        return {
+            "aggregate": agg,
+            "worker_heartbeat": hb,
+            "queue_depth_local": get_local_queue_depth(),
+        }
 
     return app
 

@@ -17,15 +17,22 @@ from .export import export_all
 from .detail_refs import extract_detail_links  # Milestone 2
 from .bar_takeoff import extract_bar_takeoff  # Milestone 3
 from .keywords import route_page_for_rebar  # Step 2 page routing
-from .cross_page_resolver import resolve_cross_page_links   # Step 3: cross-sheet tracing
+from .cross_page_resolver import resolve_cross_page_links, build_governing_detail_map  # Step 3: cross-sheet tracing
 from .region_splitter import split_page_into_regions, crop_region_to_file, translate_bar_bboxes  # Step 4: multi-drawing page split
 
-# Configure logger for pipeline debugging
+# Configure logger for pipeline debugging.
+# NOTE: Do NOT call logging.basicConfig() here — this module is imported by FastAPI
+# and a module-level basicConfig() call fires at import time, overwriting uvicorn's
+# log format. Call configure_pipeline_logging() from CLI entrypoints only.
 logger = logging.getLogger(__name__)
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+
+
+def configure_pipeline_logging() -> None:
+    """Configure root logger for CLI use. Call from main entrypoint only."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
 
 # Auto-OCR fallback thresholds.
 # Why these exist:
@@ -42,33 +49,55 @@ def _deduplicate_bars(bar_records: list) -> list:
     the same structure detail (e.g., two region crops that both include the same
     "Valve Vault Plan View" and extract identical callouts from it).
 
-    Deduplication key: (structure_label, structure_ref, bar_size, quantity, description).
-    The first occurrence of each unique key is kept; subsequent duplicates are dropped.
+    Deduplication key includes bar identity and traceability fields so we do NOT
+    collapse distinct bars that happen to share qty/size/length.
 
     Why this matters:
     - Region splitter occasionally sends overlapping image crops to the LLM.
     - Both crops then extract the same structure → inflated pred_qty_size_items.
     - Inflated predictions hurt precision without adding any TP.
     """
-    seen: set = set()
-    kept = []
+    best_by_key = {}
+    key_order = []
     for bar in bar_records:
         key = (
-            str(getattr(bar, "structure_label", "") or "").strip().lower(),
-            str(getattr(bar, "structure_ref",   "") or "").strip().lower(),
-            str(getattr(bar, "bar_size",         "") or "").strip().lower(),
-            str(getattr(bar, "quantity",         "") or "").strip(),
-            str(getattr(bar, "description",      "") or "").strip().lower(),
+            str(getattr(bar, "structure_label",   "") or "").strip().lower(),
+            str(getattr(bar, "structure_ref",     "") or "").strip().lower(),
+            str(getattr(bar, "plan_view_ref",     "") or "").strip().lower(),
+            str(getattr(bar, "governing_detail_ref", "") or "").strip().lower(),
+            str(getattr(bar, "section_ref",       "") or "").strip().lower(),
+            str(getattr(bar, "bar_mark",          "") or "").strip().lower(),
+            str(getattr(bar, "bar_size",          "") or "").strip().lower(),
+            str(getattr(bar, "quantity",          "") or "").strip(),
+            str(getattr(bar, "cut_length",        "") or "").strip(),
+            str(getattr(bar, "spacing",           "") or "").strip().lower(),
+            str(getattr(bar, "location",          "") or "").strip().lower(),
+            str(getattr(bar, "description",       "") or "").strip().lower(),
         )
-        if key in seen:
+        preference = (
+            bool(str(getattr(bar, "bar_mark", "") or "").strip().lower() not in {"", "auto", "nan"}),
+            not bool(getattr(bar, "needs_review", False)),
+            float(getattr(bar, "confidence", 0.0) or 0.0),
+            bool(getattr(bar, "bbox_xywh", None)),
+        )
+        if key in best_by_key:
+            existing = best_by_key[key]
+            existing_pref = (
+                bool(str(getattr(existing, "bar_mark", "") or "").strip().lower() not in {"", "auto", "nan"}),
+                not bool(getattr(existing, "needs_review", False)),
+                float(getattr(existing, "confidence", 0.0) or 0.0),
+                bool(getattr(existing, "bbox_xywh", None)),
+            )
+            if preference > existing_pref:
+                best_by_key[key] = bar
             logger.info(
-                "Deduplicating bar row: label=%s ref=%s bs=%s qty=%s desc=%s",
-                key[0], key[1], key[2], key[3], key[4],
+                "Deduplicating bar row: label=%s ref=%s mark=%s bs=%s qty=%s loc=%s",
+                key[0], key[1], key[5], key[6], key[7], key[10],
             )
             continue
-        seen.add(key)
-        kept.append(bar)
-    return kept
+        best_by_key[key] = bar
+        key_order.append(key)
+    return [best_by_key[key] for key in key_order]
 
 
 def _bar_records_quality_score(bar_records) -> tuple:
@@ -76,21 +105,26 @@ def _bar_records_quality_score(bar_records) -> tuple:
     Compute deterministic quality score for a bar-record set.
 
     Higher tuple is better, prioritized by:
-    1) count of explicit marks (non-auto)
-    2) count of clean rows (needs_review == False)
-    3) total row count
+    1) count of clean rows (needs_review == False)
+    2) total row count
+    3) count of explicit marks (non-auto)
+
+    Why:
+    - For region-vs-whole-page selection, recall matters more than mark density.
+    - A smaller marked result should not beat a larger clean result purely
+      because it happens to carry more marks.
     """
-    marked = 0
     clean = 0
     total = 0
+    marked = 0
     for r in bar_records or []:
         total += 1
         mark = str(getattr(r, "bar_mark", "") or "").strip().lower()
-        if mark and mark not in {"auto", "nan"}:
-            marked += 1
         if not bool(getattr(r, "needs_review", False)):
             clean += 1
-    return (marked, clean, total)
+        if mark and mark not in {"auto", "nan"}:
+            marked += 1
+    return (clean, total, marked)
 
 
 def crop(img: Image.Image, bbox_xywh):
@@ -226,7 +260,20 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         dpi: int = 300,
         model: str = "claude-sonnet-4-5-20250929",
         ocr: bool = False,
-        trial_tag: Optional[str] = None) -> None:
+        trial_tag: Optional[str] = None,
+        progress_cb=None) -> None:
+    """
+    progress_cb(stage, message, pct, page_current=None, page_total=None)
+    Called at key pipeline milestones so callers can stream progress to the UI.
+    Pass None to disable (CLI/regression mode).
+    """
+
+    def _progress(stage: str, message: str, pct: int, page_current=None, page_total=None):
+        if progress_cb:
+            try:
+                progress_cb(stage, message, pct, page_current=page_current, page_total=page_total)
+            except Exception:
+                pass  # never let progress reporting break the pipeline
 
     out_dir.mkdir(parents=True, exist_ok=True)
     # Reset per-run routing debug so reusing the same out_dir does not append
@@ -238,26 +285,48 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         except Exception as e:
             logger.warning("Could not reset page routing debug file %s: %s", page_routing_csv, e)
 
+    _progress("rendering_pdf", "Rendering PDF pages…", 5)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
 
     # Route all LLM diagnostics into out/<job>/debug for reproducible triage.
     # This keeps failure artifacts next to outputs, which makes regression
     # debugging much faster (no hunting across temp folders).
-    extractor = ClaudeExtractor(model=model, debug_dir=out_dir / "debug")
+    # Token budget from env (item 4)
+    _budget_str = str(os.getenv("CNSTRUCT_TOKEN_BUDGET_PER_JOB", "")).strip()
+    _token_budget = int(_budget_str) if _budget_str.isdigit() else None
+    extractor = ClaudeExtractor(model=model, debug_dir=out_dir / "debug", token_budget=_token_budget)
     all_records = []
     all_links = []   # Milestone 2: detail/callout links
     all_bars = []    # Milestone 3: bar takeoff
     all_page_words: dict = {}  # Step 3: {page_number: words} for cross-page resolver
+    all_page_maps: dict = {}   # Step 3: {page_number: page_map} from two-pass Pass 1
+    processed_pages: set = set()  # Step 3b: tracks pages that completed first-pass bar takeoff
 
     # Trial stats
     fallback_count = 0
     json_error_count = 0
 
+    # Determine active pages for ETA / progress pct calculation
+    _active_pages = [p for p in page_artifacts if not pages or p.page_number in pages]
+    _total_pages = max(len(_active_pages), 1)
+    _page_idx = 0
+
+    _progress("routing_pages", f"Routing {_total_pages} page(s)…", 10)
+
     for p in tqdm(page_artifacts, desc="Pages"):
         if pages and p.page_number not in pages:
             continue
 
+        _page_idx += 1
+        _pct = 10 + int(70 * _page_idx / _total_pages)   # pages span 10→80%
+        _progress(
+            "extracting",
+            f"Extracting page {_page_idx} of {_total_pages}…",
+            _pct,
+            page_current=_page_idx,
+            page_total=_total_pages,
+        )
         logger.info(f"=== Processing Page {p.page_number} ===")
         page_img = Image.open(p.image_path).convert("RGB")
 
@@ -468,7 +537,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
 
             if len(drawing_regions) <= 1:
                 # Single drawing (or whole page) — run bar takeoff on full page image as before.
-                page_bars = extract_bar_takeoff(
+                page_bars, _pm = extract_bar_takeoff(
                     structures=merged,
                     page_number=p.page_number,
                     words=p.words,
@@ -479,6 +548,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     extractor=extractor,
                     use_llm_fallback=False,
                 )
+                if _pm:
+                    all_page_maps[p.page_number] = _pm
             else:
                 # Multiple distinct drawings — crop and extract each independently,
                 # then translate crop-relative bboxes back to full-page coords.
@@ -491,7 +562,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     crop_path = crop_region_to_file(
                         p.image_path, drawing_region, out_dir, p.page_number, r_idx
                     )
-                    region_bars = extract_bar_takeoff(
+                    region_bars, _pm_r = extract_bar_takeoff(
                         structures=merged,
                         page_number=p.page_number,
                         words=p.words,
@@ -503,6 +574,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         extractor=extractor,
                         use_llm_fallback=False,
                     )
+                    if _pm_r and p.page_number not in all_page_maps:
+                        all_page_maps[p.page_number] = _pm_r
                     # Shift bar bboxes from crop coords → full-page coords
                     translate_bar_bboxes(region_bars, drawing_region)
                     page_bars.extend(region_bars)
@@ -539,7 +612,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         p.page_number,
                         region_score,
                     )
-                    whole_page_bars = extract_bar_takeoff(
+                    whole_page_bars, _pm_w = extract_bar_takeoff(
                         structures=merged,
                         page_number=p.page_number,
                         words=p.words,
@@ -550,6 +623,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         extractor=extractor,
                         use_llm_fallback=False,
                     )
+                    if _pm_w and p.page_number not in all_page_maps:
+                        all_page_maps[p.page_number] = _pm_w
                     whole_score = _bar_records_quality_score(whole_page_bars)
                     if whole_score > region_score:
                         logger.info(
@@ -568,15 +643,20 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         )
 
             all_bars.extend(page_bars)
+            processed_pages.add(p.page_number)
             logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")
 
-    # Count JSON errors from log file
+    # Count JSON errors from log file.
+    # NOTE: bad_json.txt is written to out_dir/debug/ by the LLM extractor.
+    # Do NOT read from CWD "out_bad_json.txt" — that file never exists.
+    bad_json_path = os.path.join(out_dir, "debug", "bad_json.txt")
     try:
-        with open("out_bad_json.txt", "r") as f:
+        with open(bad_json_path, "r") as f:
             json_error_count = f.read().count("=== JSON PARSE ERROR")
     except FileNotFoundError:
         json_error_count = 0
 
+    _progress("cross_page", "Resolving cross-page references…", 82)
     # ── Step 3: Cross-page detail reference resolution ─────────────────────
     # Match plan-view detail callouts (e.g., "1/S301") found by Milestone 2
     # to the actual detail pages across the full plan set.
@@ -591,16 +671,103 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                 page_words=all_page_words,
                 job_id=job_id,
                 out_dir=out_dir,
+                page_maps=all_page_maps if all_page_maps else None,
             )
         except Exception as e:
             logger.warning("Cross-page resolver failed (non-fatal): %s", e)
     else:
         logger.info("Skipping cross-page resolver: no links or no page words available.")
 
+    # ── Step 3b: Second-pass bar takeoff on resolved detail pages ──────────────
+    # cross_page_resolver may have matched callouts (e.g., "SEE DETAIL 3/S-4")
+    # to pages that were SKIPPED in the first pass because they lacked enough
+    # rebar keywords — detail sheets often contain only a few words like
+    # "DETAIL 1" and the actual rebar callouts.  We run extract_bar_takeoff
+    # on those pages now so governing-detail rebar is never left on the table.
+    if cross_links:
+        gov_map = build_governing_detail_map(cross_links)
+        # Derive unique target pages not already covered by first-pass processing
+        detail_target_pages = {
+            pg for pg in gov_map.values()
+            if pg not in processed_pages
+        }
+        if detail_target_pages:
+            artifact_by_page = {pa.page_number: pa for pa in page_artifacts}
+            logger.info(
+                "Step 3b: Running second-pass bar takeoff on %d resolved detail page(s): %s",
+                len(detail_target_pages),
+                sorted(detail_target_pages),
+            )
+            detail_bars_count = 0
+            for target_pg in sorted(detail_target_pages):
+                pa = artifact_by_page.get(target_pg)
+                if pa is None:
+                    logger.warning(
+                        "Step 3b: No artifact found for detail target page %d — skipping.",
+                        target_pg,
+                    )
+                    continue
+                logger.info("Step 3b: Bar takeoff on detail page %d...", target_pg)
+                detail_bars, _pm_d = extract_bar_takeoff(
+                    structures=[],
+                    page_number=pa.page_number,
+                    words=pa.words,
+                    page_width=pa.width,
+                    page_height=pa.height,
+                    page_img_path=pa.image_path,
+                    job_id=job_id,
+                    extractor=extractor,
+                    use_llm_fallback=False,
+                )
+                if _pm_d and pa.page_number not in all_page_maps:
+                    all_page_maps[pa.page_number] = _pm_d
+                if detail_bars:
+                    all_bars.extend(detail_bars)
+                    detail_bars_count += len(detail_bars)
+                    logger.info(
+                        "Step 3b: Detail page %d yielded %d bar record(s).",
+                        target_pg, len(detail_bars),
+                    )
+                else:
+                    # A targeted detail page returning zero bars is suspicious —
+                    # it may be blank, image-only, or the takeoff prompt failed to
+                    # recognise the structure.  Warn so estimators can investigate.
+                    logger.warning(
+                        "Step 3b: Detail page %d was specifically resolved from a "
+                        "cross-page callout but returned NO bars — page may be blank, "
+                        "image-only, or incorrectly targeted.  Manual review recommended.",
+                        target_pg,
+                    )
+            logger.info(
+                "Step 3b: Second-pass complete — %d extra bar record(s) from %d detail page(s).",
+                detail_bars_count, len(detail_target_pages),
+            )
+        else:
+            logger.info("Step 3b: All resolved detail pages were already processed in first pass.")
+
     # Export final results once at the end (not per-page).
+    _progress("calculating", "Running rebar calculations and exporting…", 90)
     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
+    _progress("done", "Outputs ready", 100)
     logger.info(f"Results exported to {out_dir}")
+
+    # Write token usage summary for cost tracking (item 4)
+    try:
+        import json as _json
+        _token_summary = {
+            "total_tokens": extractor._tokens_used,
+            "llm_calls": extractor._call_counter,
+            "budget": extractor._token_budget,
+            "per_call": extractor.token_usage_log,
+        }
+        _token_path = out_dir / "debug" / "token_usage.json"
+        _token_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(_token_path, "w") as _f:
+            _json.dump(_token_summary, _f, indent=2)
+        logger.info("Token usage: %d tokens across %d calls", extractor._tokens_used, extractor._call_counter)
+    except Exception as _te:
+        logger.warning("Could not write token usage summary: %s", _te)
 
     # Trial summary
     needs_review_count = sum(1 for r in all_records if r.needs_review)
@@ -616,7 +783,12 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     print(f"Total bars:             {len(all_bars)}")
     print(f"Bars need review:       {bars_review_count} ({100*bars_review_count/max(1,len(all_bars)):.1f}%)")
     cross_resolved = sum(1 for cl in cross_links if cl.resolved)
+    detail_second_pass = len({
+        pg for pg in (build_governing_detail_map(cross_links).values() if cross_links else [])
+        if pg not in processed_pages
+    }) if cross_links else 0
     print(f"Cross-page links:       {len(cross_links)} found, {cross_resolved} resolved")
+    print(f"Detail second-pass:     {detail_second_pass} page(s) re-extracted for governing details")
     print(f"Fallback triggered:     {fallback_count} page(s)")
     print(f"JSON parse errors:      {json_error_count}")
     if trial_tag:

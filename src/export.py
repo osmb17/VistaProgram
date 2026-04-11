@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional, cast
 import pandas as pd
 import json
 import re
@@ -12,7 +12,13 @@ COLUMNS = [
   "EvidenceText","BBox","Confidence","NeedsReview","NeedsReviewReason","ExtractionSource","RegionID"
 ]
 
-def export_all(records: List[StructureRecord], out_dir: Path, trial_tag: str = None, detail_links: Optional[List[DetailLink]] = None, bar_records: Optional[List[BarRecord]] = None):
+def export_all(
+    records: List[StructureRecord],
+    out_dir: Path,
+    trial_tag: Optional[str] = None,
+    detail_links: Optional[List[DetailLink]] = None,
+    bar_records: Optional[List[BarRecord]] = None,
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Sort records for stable output ordering
@@ -78,28 +84,6 @@ def export_all(records: List[StructureRecord], out_dir: Path, trial_tag: str = N
         # from the generated barlist rows. This is intentionally derived from
         # current outputs so we do not alter extraction logic.
         export_structure_measurements(bar_records, records, out_dir)
-
-    # Interactive visual report:
-    # Always emit this artifact, even when some tables are empty.
-    # Why:
-    # - Gives users a single "open this file" page for run review.
-    # - Keeps the run output self-documenting and easier to demo/share.
-    export_interactive_report(
-        records=records,
-        detail_links=(detail_links or []),
-        bar_records=(bar_records or []),
-        out_dir=out_dir,
-    )
-
-    # Sections A–E estimator/detailer report:
-    # Structured output matching the workflow: candidate items → confirmed items
-    # → barlist → traceability → missing info/assumptions.
-    export_sections_report(
-        records=records,
-        detail_links=(detail_links or []),
-        bar_records=(bar_records or []),
-        out_dir=out_dir,
-    )
 
     # Interactive barlist HTML:
     # Always emitted when bar records are present. Self-contained file with
@@ -167,7 +151,8 @@ def export_structure_inventory(structures_df: pd.DataFrame, out_dir: Path) -> No
     work["LocationRef"] = work["LocationRef"].fillna("unspecified")
     work["ElementLabel"] = work["ElementLabel"].fillna("")
     work["NeedsReview"] = work["NeedsReview"].fillna(False).astype(bool)
-    work["Confidence"] = pd.to_numeric(work["Confidence"], errors="coerce").fillna(0.0)
+    confidence_numeric = pd.Series(pd.to_numeric(work["Confidence"], errors="coerce"), index=work.index)
+    work["Confidence"] = confidence_numeric.fillna(0.0).astype(float)
 
     # Group by the exact inventory dimensions estimator teams care about now:
     # type + location.
@@ -193,27 +178,36 @@ def export_structure_inventory(structures_df: pd.DataFrame, out_dir: Path) -> No
     grouped["AvgConfidence"] = grouped["AvgConfidence"].round(4)
     grouped["MinConfidence"] = grouped["MinConfidence"].round(4)
 
+    grouped_cols = [
+        "ElementType",
+        "LocationRef",
+        "GroupCount",
+        "NeedsReviewCount",
+        "NeedsReviewPct",
+        "AvgConfidence",
+        "MinConfidence",
+        "Pages",
+        "Labels",
+    ]
     grouped = grouped[
-        [
-            "ElementType",
-            "LocationRef",
-            "GroupCount",
-            "NeedsReviewCount",
-            "NeedsReviewPct",
-            "AvgConfidence",
-            "MinConfidence",
-            "Pages",
-            "Labels",
-        ]
-    ].sort_values(
-        by=["NeedsReviewPct", "GroupCount", "ElementType", "LocationRef"],
-        ascending=[False, False, True, True],
+        grouped_cols
+    ]
+    grouped_records = cast(List[dict[str, Any]], getattr(grouped, "to_dict")(orient="records"))
+    grouped_records.sort(
+        key=lambda row: (
+            -float(row.get("NeedsReviewPct") or 0.0),
+            -int(row.get("GroupCount") or 0),
+            str(row.get("ElementType") or ""),
+            str(row.get("LocationRef") or ""),
+        )
     )
+    grouped = pd.DataFrame(grouped_records, columns=grouped_cols)
     grouped.to_csv(inventory_path, index=False)
 
     # Small summary file is useful for quick run health checks and UI widgets.
     total_structures = int(len(work))
-    total_review = int(work["NeedsReview"].sum())
+    total_review = sum(1 for v in work["NeedsReview"].tolist() if bool(v))
+    confidence_values = [float(v) for v in work["Confidence"].tolist()]
     summary = pd.DataFrame(
         [
             {
@@ -221,7 +215,7 @@ def export_structure_inventory(structures_df: pd.DataFrame, out_dir: Path) -> No
                 "UniqueTypeLocationGroups": int(len(grouped)),
                 "TotalNeedsReview": total_review,
                 "NeedsReviewPct": round(total_review / max(1, total_structures), 4),
-                "AvgConfidence": round(float(work["Confidence"].mean()), 4),
+                "AvgConfidence": round(sum(confidence_values) / max(1, len(confidence_values)), 4),
             }
         ]
     )
@@ -288,7 +282,8 @@ BAR_COLUMNS = [
     # Backward-compat aliases kept for scoring/review code
     "CutLength", "CutLengthRaw", "CutLengthFinal",
     # ── QC ────────────────────────────────────────────────────────────────────
-    "EvidenceText", "BBox", "Confidence", "NeedsReview", "NeedsReviewReason"
+    "EvidenceText", "BBox", "Confidence", "NeedsReview", "NeedsReviewReason",
+    "ResolvedFromSource", "SourceEvidenceCount", "ConflictCount", "ConflictSummary"
 ]
 
 def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
@@ -346,7 +341,11 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
             "BBox": None if bar.bbox_xywh is None else ",".join(map(str, bar.bbox_xywh)),
             "Confidence": bar.confidence,
             "NeedsReview": bar.needs_review,
-            "NeedsReviewReason": bar.needs_review_reason
+            "NeedsReviewReason": bar.needs_review_reason,
+            "ResolvedFromSource": bar.resolved_from_source,
+            "SourceEvidenceCount": bar.source_evidence_count,
+            "ConflictCount": bar.conflict_count,
+            "ConflictSummary": bar.conflict_summary,
         })
 
     df = pd.DataFrame(rows, columns=BAR_COLUMNS)
@@ -416,6 +415,7 @@ def _risk_score_for_bar(bar: BarRecord) -> int:
         "missing_location_and_description": 8.0,
         "zero_quantity": 20.0,
         "zero_length": 20.0,
+        "source_conflict": 18.0,
     }
     for tok in _review_reason_tokens(bar.needs_review_reason):
         score += weights.get(tok, 5.0)
@@ -786,31 +786,39 @@ def export_structure_measurements(
     agg["NeedsReviewReason"] = agg.apply(_review_reasons_for_row, axis=1)
     agg["NeedsReview"] = agg["NeedsReview"] | (agg["NeedsReviewReason"].str.len() > 0)
 
+    final_cols = [
+        "JobID",
+        "PageNumber",
+        "StructureKey",
+        "StructureRef",
+        "StructureLabel",
+        "ElementType",
+        "LocationRef",
+        "StructureDimensionsRaw",
+        "DimsSource",
+        "LengthIn",
+        "WidthIn",
+        "AreaSqFt",
+        "DimsParseOK",
+        "DimsParseReason",
+        "NeedsReview",
+        "NeedsReviewReason",
+        "AvgBarConfidence",
+        "BarRowsUsed",
+    ]
     final = agg[
-        [
-            "JobID",
-            "PageNumber",
-            "StructureKey",
-            "StructureRef",
-            "StructureLabel",
-            "ElementType",
-            "LocationRef",
-            "StructureDimensionsRaw",
-            "DimsSource",
-            "LengthIn",
-            "WidthIn",
-            "AreaSqFt",
-            "DimsParseOK",
-            "DimsParseReason",
-            "NeedsReview",
-            "NeedsReviewReason",
-            "AvgBarConfidence",
-            "BarRowsUsed",
-        ]
-    ].sort_values(
-        by=["PageNumber", "ElementType", "LocationRef", "StructureLabel"],
-        ascending=[True, True, True, True],
+        final_cols
+    ]
+    final_records = cast(List[dict[str, Any]], getattr(final, "to_dict")(orient="records"))
+    final_records.sort(
+        key=lambda row: (
+            int(row.get("PageNumber") or 0),
+            str(row.get("ElementType") or ""),
+            str(row.get("LocationRef") or ""),
+            str(row.get("StructureLabel") or ""),
+        )
     )
+    final = pd.DataFrame(final_records, columns=final_cols)
     final.to_csv(out_path, index=False)
 
 

@@ -31,7 +31,7 @@ def decide(page_is_scanned: bool, words: List[Dict[str,Any]], regions_count:int,
     
     #Regions found but extracted 0 structures -> whole_page
     if regions_count > 0 and len(region_results) == 0:
-        return FallbackDecision(True, "regions_but_zero_strucutres", found)
+        return FallbackDecision(True, "regions_but_zero_structures", found)
     
     #Scanned page and OCR weak -> whole_page
     if page_is_scanned and (not words or len(words)<50):

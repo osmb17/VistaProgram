@@ -1,17 +1,42 @@
 from __future__ import annotations
 import argparse
+import csv
 import os
 import socket
 import sys
 from pathlib import Path
 from typing import List, Optional
-import csv
 
-from dotenv import load_dotenv
 
-from .pipeline import run
-from .regression import run_regression
-from .webapp import run_server
+MIN_PYTHON = (3, 11)
+
+
+def _require_supported_python() -> None:
+    """
+    Fail fast with a clear message when the active interpreter is too old.
+
+    Why this exists:
+    - The repo's editor/type-check config targets Python 3.11.
+    - Several dependencies and annotations behave poorly on older interpreters,
+      which shows up as noisy IDE diagnostics and import-time failures.
+    """
+    if sys.version_info >= MIN_PYTHON:
+        return
+
+    detected = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    required = ".".join(str(x) for x in MIN_PYTHON)
+    msg = (
+        f"Cnstruct requires Python {required}+.\n"
+        f"Detected interpreter: {detected}\n\n"
+        "Recreate the virtual environment with Python 3.11, then reinstall deps:\n"
+        "  brew install python@3.11\n"
+        "  rm -rf .venv\n"
+        "  /opt/homebrew/bin/python3.11 -m venv .venv\n"
+        "  source .venv/bin/activate\n"
+        "  python -m pip install -U pip\n"
+        "  pip install -r requirements.txt\n"
+    )
+    raise SystemExit(msg)
 
 def parse_pages(s: str) -> Optional[List[int]]:
     if not s:
@@ -37,6 +62,8 @@ def _run_preflight(model: str) -> None:
     - 0: all checks passed
     - 1: one or more checks failed
     """
+    from dotenv import load_dotenv
+
     ok = True
 
     # --- Check 1: API key present ---
@@ -69,7 +96,12 @@ def _run_preflight(model: str) -> None:
                 max_tokens=8,
                 messages=[{"role": "user", "content": "Reply with: ok"}],
             )
-            reply = (resp.content[0].text or "").strip().lower()
+            reply = ""
+            for block in resp.content:
+                text = getattr(block, "text", None)
+                if isinstance(text, str) and text.strip():
+                    reply = text.strip().lower()
+                    break
             print(f"  [PASS] Model '{model}' reachable — response: '{reply}'")
         except Exception as e:
             print(f"  [FAIL] Model call failed: {type(e).__name__}: {e}")
@@ -214,6 +246,10 @@ def _stitch_jobs(job_dirs: list, out_dir: Path, job_id: str = "") -> None:
 
 
 def main():
+    _require_supported_python()
+
+    from dotenv import load_dotenv
+
     # Load .env as the very first thing so all subcommands see the key.
     # This is defensive: llm_claude.py also calls load_dotenv() at import time,
     # but that relies on CWD being the project root. Calling it here is explicit
@@ -248,19 +284,12 @@ def main():
     rg.add_argument("--case-retries", type=int, default=2, help="Retries per case for transient failures")
     rg.add_argument("--retry-backoff-seconds", type=float, default=3.0, help="Backoff between case retries")
 
-    wb = sub.add_parser("web", help="Run local web UI for upload/run/review")
-    wb.add_argument("--host", default="127.0.0.1")
-    wb.add_argument("--port", type=int, default=8080)
-    wb.add_argument("--out-root", default="out/web_jobs")
-    wb.add_argument("--model", default="claude-sonnet-4-5-20250929")
-    wb.add_argument("--dpi", type=int, default=300)
-
     api = sub.add_parser("api", help="Run Cnstruct FastAPI backend (queue + DB)")
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8081)
     api.add_argument("--out-root", default="out/cnstruct_jobs")
     api.add_argument("--db", default="out/cnstruct/cnstruct.db")
-    api.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
+    api.add_argument("--redis-url", default="local://inproc")
     api.add_argument("--queue-name", default="cnstruct")
 
     wk = sub.add_parser("worker", help="Run Cnstruct background worker (RQ)")
@@ -281,9 +310,13 @@ def main():
         _run_preflight(args.model)
         return  # sys.exit() is called inside _run_preflight
     if args.cmd == "run":
+        from .pipeline import run
+
         run(Path(args.pdf), Path(args.out), args.job_id, parse_pages(args.pages),
             dpi=args.dpi, model=args.model, ocr=args.ocr, trial_tag=args.trial_tag)
     elif args.cmd == "regress":
+        from .regression import run_regression
+
         manifest = Path(args.manifest) if args.manifest else None
         pair_statuses = {s.strip().lower() for s in str(args.pair_status).split(",") if s.strip()}
         run_regression(
@@ -298,14 +331,6 @@ def main():
             retry_backoff_seconds=args.retry_backoff_seconds,
         )
         _print_regression_noise_summary(Path(args.out))
-    elif args.cmd == "web":
-        run_server(
-            host=args.host,
-            port=args.port,
-            out_root=Path(args.out_root),
-            model_default=args.model,
-            dpi_default=args.dpi,
-        )
     elif args.cmd == "api":
         from .cnstruct_api import run_api_server
 

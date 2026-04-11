@@ -2,6 +2,10 @@ from __future__ import annotations
 from typing import List, Tuple
 from .schema import StructureRecord
 
+
+def _norm_text(v: object) -> str:
+    return str(v or "").strip().upper()
+
 def _iou_xywh(a: Tuple[int,int,int,int], b: Tuple[int,int,int,int]) -> float:
     ax,ay,aw,ah = a
     bx,by,bw,bh = b
@@ -26,29 +30,54 @@ def is_dup(a: StructureRecord, b: StructureRecord, iou_thr: float = 0.5) -> bool
     if a.page_number != b.page_number:
         return False
 
-    # If both have bboxes, use IoU (most reliable)
-    if a.bbox_xywh and b.bbox_xywh:
-        return _iou_xywh(a.bbox_xywh, b.bbox_xywh) >= iou_thr
+    at = _norm_text(a.element_type)
+    bt = _norm_text(b.element_type)
+    aloc = _norm_text(a.location_ref)
+    bloc = _norm_text(b.location_ref)
+    alabel = _norm_text(a.element_label)
+    blabel = _norm_text(b.element_label)
+    aev = _norm_text(a.evidence_text)
+    bev = _norm_text(b.evidence_text)
 
-    # No bbox: use strict fingerprint to avoid collapsing distinct structures
-    at = (a.element_type or "").strip().lower()
-    bt = (b.element_type or "").strip().lower()
-    if at != bt:
+    # Hard semantic conflicts: do not merge even if boxes overlap.
+    if at and bt and at != bt:
         return False
-
-    aloc = (a.location_ref or "").strip().upper()
-    bloc = (b.location_ref or "").strip().upper()
     if aloc and bloc and aloc != bloc:
         return False
+    if alabel and blabel and alabel != blabel:
+        # Labels can differ between region/page passes, but if BOTH labels differ
+        # and evidence also differs, treat them as distinct structures.
+        if not (aev and bev and aev == bev):
+            return False
 
-    aev = (a.evidence_text or "").strip().upper()
-    bev = (b.evidence_text or "").strip().upper()
+    # If both have bboxes, use IoU plus semantic compatibility.
+    if a.bbox_xywh and b.bbox_xywh:
+        iou = _iou_xywh(a.bbox_xywh, b.bbox_xywh)
+        if iou < iou_thr:
+            return False
 
-    # If both have evidence, require exact match to call it a duplicate
+        positive_agreement = any([
+            at and bt and at == bt,
+            aloc and bloc and aloc == bloc,
+            alabel and blabel and alabel == blabel,
+            aev and bev and aev == bev,
+        ])
+
+        # If overlap is strong but semantics are entirely blank, only collapse
+        # near-identical boxes. This avoids losing adjacent structures that happen
+        # to overlap spatially on crowded details.
+        if not positive_agreement:
+            return iou >= 0.85
+
+        return True
+
+    # No bbox: use strict fingerprint to avoid collapsing distinct structures
     if aev and bev:
         return aev == bev
+    if alabel and blabel:
+        return alabel == blabel
 
-    # If evidence missing, be conservative: do NOT treat as duplicate
+    # If evidence/labels are missing, be conservative: do NOT treat as duplicate.
     return False
 
 def merge_region_and_page(region_records: List[StructureRecord], page_records: List[StructureRecord]) -> List[StructureRecord]:

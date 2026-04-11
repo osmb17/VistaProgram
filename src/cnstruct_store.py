@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +15,12 @@ class JobStore:
     - JSON status files are easy to lose/overwrite and hard to query.
     - We need stable job state for API polling, retries, and addendum comparison.
     - SQLite keeps setup simple while preserving transactional updates.
+
+    Schema additions (Tier 3 / Tier 4):
+    - job_progress      — milestone events for SSE streaming
+    - barlist_overrides — user corrections to individual barlist rows
+    - worker_heartbeat  — watchdog signal from background worker
+    - job_metrics       — timing/cost metadata per job
     """
 
     def __init__(self, db_path: Path):
@@ -22,8 +29,10 @@ class JobStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=10)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")   # allow concurrent reads during write
+        conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
     def _init_db(self) -> None:
@@ -68,6 +77,80 @@ class JobStore:
                 )
                 """
             )
+            # ── Tier 3: Real-time progress events ───────────────────────────
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_progress (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    message TEXT,
+                    pct INTEGER NOT NULL DEFAULT 0,
+                    page_current INTEGER,
+                    page_total INTEGER,
+                    ts TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+            # ── Tier 3: Barlist row overrides ────────────────────────────────
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS barlist_overrides (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL,
+                    row_idx INTEGER NOT NULL,
+                    field TEXT NOT NULL,
+                    old_value TEXT,
+                    new_value TEXT,
+                    override_by TEXT DEFAULT 'user',
+                    feed_to_gold INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    UNIQUE(job_id, row_idx, field)
+                )
+                """
+            )
+            # ── Tier 4: Worker heartbeat ─────────────────────────────────────
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS worker_heartbeat (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    last_seen TEXT NOT NULL,
+                    current_job_id TEXT,
+                    worker_pid INTEGER
+                )
+                """
+            )
+            # ── Tier 4: Per-job metrics ──────────────────────────────────────
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_metrics (
+                    job_id TEXT PRIMARY KEY,
+                    pages_processed INTEGER DEFAULT 0,
+                    pages_skipped INTEGER DEFAULT 0,
+                    llm_calls INTEGER DEFAULT 0,
+                    llm_errors INTEGER DEFAULT 0,
+                    llm_tokens INTEGER DEFAULT 0,
+                    processing_seconds REAL DEFAULT 0,
+                    started_at TEXT,
+                    finished_at TEXT
+                )
+                """
+            )
+            # Indexes for common query patterns
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_progress_job ON job_progress(job_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_overrides_job ON barlist_overrides(job_id)")
+            # ── Schema migrations (idempotent ALTER TABLE for existing DBs) ──────
+            for _col_sql in (
+                "ALTER TABLE job_metrics ADD COLUMN llm_tokens INTEGER DEFAULT 0",
+            ):
+                try:
+                    conn.execute(_col_sql)
+                except sqlite3.OperationalError:
+                    pass  # column already exists
+
+    # ── Job CRUD ─────────────────────────────────────────────────────────────
 
     def create_job(
         self,
@@ -121,15 +204,45 @@ class JobStore:
         data["ocr"] = bool(data.get("ocr", 0))
         return data
 
-    def list_jobs(self, limit: int = 100) -> List[Dict[str, Any]]:
+    def list_jobs(
+        self,
+        limit: int = 100,
+        q: Optional[str] = None,
+        status: Optional[str] = None,
+        after: Optional[str] = None,
+        before: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """List jobs with optional search/filter.
+
+        Args:
+            limit:  max results (capped at 500)
+            q:      substring match on filename
+            status: exact status filter (queued/processing/completed/failed)
+            after:  only jobs created after this ISO date string
+            before: only jobs created before this ISO date string
+        """
+        conditions = []
+        params: List[Any] = []
+        if q:
+            conditions.append("LOWER(filename) LIKE LOWER(?)")
+            params.append(f"%{q}%")
+        if status:
+            conditions.append("status = ?")
+            params.append(status)
+        if after:
+            conditions.append("datetime(created_at) >= datetime(?)")
+            params.append(after)
+        if before:
+            conditions.append("datetime(created_at) <= datetime(?)")
+            params.append(before)
+
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.append(int(min(limit, 500)))
+
         with self._connect() as conn:
             rows = conn.execute(
-                """
-                SELECT * FROM jobs
-                ORDER BY datetime(updated_at) DESC
-                LIMIT ?
-                """,
-                (int(limit),),
+                f"SELECT * FROM jobs {where} ORDER BY datetime(updated_at) DESC LIMIT ?",
+                params,
             ).fetchall()
         out: List[Dict[str, Any]] = []
         for r in rows:
@@ -139,13 +252,25 @@ class JobStore:
             out.append(d)
         return out
 
+    def delete_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Delete job record and all related rows. Returns job dict (for file cleanup) or None."""
+        job = self.get_job(job_id)
+        if not job:
+            return None
+        with self._connect() as conn:
+            conn.execute("DELETE FROM job_progress WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM barlist_overrides WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM chat_log WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM job_metrics WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+        return job
+
+    # ── Chat ─────────────────────────────────────────────────────────────────
+
     def append_chat(self, job_id: str, role: str, content: str) -> None:
         with self._connect() as conn:
             conn.execute(
-                """
-                INSERT INTO chat_log (job_id, role, content)
-                VALUES (?, ?, ?)
-                """,
+                "INSERT INTO chat_log (job_id, role, content) VALUES (?, ?, ?)",
                 (job_id, role, content),
             )
 
@@ -161,16 +286,172 @@ class JobStore:
                 """,
                 (job_id, int(limit)),
             ).fetchall()
-        # Return oldest->newest for prompt order stability.
         return [dict(r) for r in reversed(rows)]
+
+    # ── Addendum ─────────────────────────────────────────────────────────────
 
     def save_addendum_summary(self, old_job_id: str, new_job_id: str, summary: Dict[str, Any]) -> None:
         with self._connect() as conn:
             conn.execute(
-                """
-                INSERT INTO addendum_runs (old_job_id, new_job_id, summary_json)
-                VALUES (?, ?, ?)
-                """,
+                "INSERT INTO addendum_runs (old_job_id, new_job_id, summary_json) VALUES (?, ?, ?)",
                 (old_job_id, new_job_id, json.dumps(summary)),
             )
 
+    # ── Tier 3: Progress events ───────────────────────────────────────────────
+
+    def push_progress(
+        self,
+        job_id: str,
+        stage: str,
+        message: str,
+        pct: int,
+        page_current: Optional[int] = None,
+        page_total: Optional[int] = None,
+    ) -> None:
+        """Write a progress milestone. Consumed by the SSE endpoint."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_progress (job_id, stage, message, pct, page_current, page_total)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (job_id, stage, message, int(pct), page_current, page_total),
+            )
+
+    def get_progress_since(self, job_id: str, since_id: int = 0) -> List[Dict[str, Any]]:
+        """Return progress events newer than since_id (for SSE polling loop)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, stage, message, pct, page_current, page_total, ts
+                FROM job_progress
+                WHERE job_id = ? AND id > ?
+                ORDER BY id ASC
+                """,
+                (job_id, since_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_latest_progress(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM job_progress WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+                (job_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    # ── Tier 3: Barlist overrides ─────────────────────────────────────────────
+
+    def upsert_override(
+        self,
+        job_id: str,
+        row_idx: int,
+        field: str,
+        old_value: Optional[str],
+        new_value: str,
+        feed_to_gold: bool = False,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO barlist_overrides (job_id, row_idx, field, old_value, new_value, feed_to_gold)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, row_idx, field) DO UPDATE SET
+                    new_value = excluded.new_value,
+                    feed_to_gold = excluded.feed_to_gold,
+                    created_at = datetime('now')
+                """,
+                (job_id, row_idx, field, old_value, new_value, 1 if feed_to_gold else 0),
+            )
+
+    def get_overrides(self, job_id: str) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM barlist_overrides WHERE job_id = ? ORDER BY row_idx, field",
+                (job_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Tier 4: Worker heartbeat ─────────────────────────────────────────────
+
+    def write_heartbeat(self, current_job_id: Optional[str] = None, worker_pid: Optional[int] = None) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO worker_heartbeat (id, last_seen, current_job_id, worker_pid)
+                VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    last_seen = excluded.last_seen,
+                    current_job_id = excluded.current_job_id,
+                    worker_pid = excluded.worker_pid
+                """,
+                (now, current_job_id, worker_pid),
+            )
+
+    def get_heartbeat(self) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM worker_heartbeat WHERE id = 1").fetchone()
+        return dict(row) if row else None
+
+    # ── Tier 4: Job metrics ──────────────────────────────────────────────────
+
+    def init_metrics(self, job_id: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO job_metrics (job_id, started_at)
+                VALUES (?, ?)
+                """,
+                (job_id, now),
+            )
+
+    def update_metrics(self, job_id: str, **kwargs: Any) -> None:
+        """Update any combination of metric fields."""
+        allowed = {
+            "pages_processed", "pages_skipped", "llm_calls", "llm_errors",
+            "llm_tokens", "processing_seconds", "finished_at",
+        }
+        updates = {k: v for k, v in kwargs.items() if k in allowed}
+        if not updates:
+            return
+        sets = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [job_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE job_metrics SET {sets} WHERE job_id = ?", vals)
+
+    def get_metrics(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM job_metrics WHERE job_id = ?", (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_aggregate_metrics(self) -> Dict[str, Any]:
+        """Return system-wide health stats for the /health endpoint."""
+        with self._connect() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            by_status = dict(
+                conn.execute(
+                    "SELECT status, COUNT(*) FROM jobs GROUP BY status"
+                ).fetchall()
+            )
+            avg_sec = conn.execute(
+                "SELECT AVG(processing_seconds) FROM job_metrics WHERE processing_seconds > 0"
+            ).fetchone()[0]
+            recent_failures = conn.execute(
+                """
+                SELECT COUNT(*) FROM jobs
+                WHERE status='failed'
+                  AND datetime(updated_at) >= datetime('now', '-1 hour')
+                """
+            ).fetchone()[0]
+            queue_depth = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','processing')"
+            ).fetchone()[0]
+        return {
+            "total_jobs": total,
+            "by_status": by_status,
+            "avg_processing_seconds": round(float(avg_sec or 0), 1),
+            "recent_failures_1h": recent_failures,
+            "queue_depth": queue_depth,
+        }

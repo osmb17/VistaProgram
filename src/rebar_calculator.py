@@ -42,23 +42,28 @@ BAR_DIAMETER_IN = {
 # - "1","2","3","4": bend chart types in the image
 # - "truss": truss column
 # - "stirrup_per_90": stirrup reduction per 90-degree bend
+# - "circular_hoop": no bend-table deduction (perimeter formula handles everything)
+# - "11","27": bent_type_11 (C-bar) and bent_type_27 (standee) — deductions TBD from shop chart;
+#              using type-2 values as conservative placeholder until shop chart is digitised
 #
 # Notes:
 # - We keep values in inches so formulas stay deterministic and unit-safe.
 # - Not every bar size has every entry in the chart; missing values default to 0.
+# - "circular_hoop" always = 0.0 — cut length is fully computed by π×OD+lap, no
+#   additional deduction applies.
 BEND_REDUCTION_IN = {
-    "#2": {"1": 0.5, "2": 1.0, "3": 1.5, "4": 2.0, "truss": 0.0, "stirrup_per_90": 0.5},
-    "#3": {"1": 0.75, "2": 1.5, "3": 2.25, "4": 3.0, "truss": 0.0, "stirrup_per_90": 0.75},
-    "#4": {"1": 1.0, "2": 2.0, "3": 3.0, "4": 4.0, "truss": 0.25, "stirrup_per_90": 1.0},
-    "#5": {"1": 1.5, "2": 3.0, "3": 4.5, "4": 6.0, "truss": 0.25, "stirrup_per_90": 1.25},
-    "#6": {"1": 2.0, "2": 4.0, "3": 6.0, "4": 8.0, "truss": 0.375, "stirrup_per_90": 1.75},
-    "#7": {"1": 2.25, "2": 4.5, "3": 6.75, "4": 9.0, "truss": 0.5, "stirrup_per_90": 2.0},
-    "#8": {"1": 3.0, "2": 6.0, "3": 9.0, "4": 12.0, "truss": 0.5, "stirrup_per_90": 2.5},
-    "#9": {"1": 3.25, "2": 6.5, "3": 9.75, "4": 13.0, "truss": 0.625, "stirrup_per_90": 2.75},
-    "#10": {"1": 4.0, "2": 8.0, "3": 12.0, "4": 16.0, "truss": 0.75, "stirrup_per_90": 2.75},
-    "#11": {"1": 4.5, "2": 9.0, "3": 13.5, "4": 18.0, "truss": 0.75, "stirrup_per_90": 3.5},
-    "#14": {"1": 6.0, "2": 12.0, "3": 18.0, "4": 24.0, "truss": 1.0, "stirrup_per_90": 4.0},
-    "#18": {"1": 8.0, "2": 16.0, "3": 24.0, "truss": 1.0},
+    "#2":  {"1": 0.5,  "2": 1.0,  "3": 1.5,  "4": 2.0,  "truss": 0.0, "stirrup_per_90": 0.5,  "circular_hoop": 0.0, "11": 1.0,  "27": 1.0},
+    "#3":  {"1": 0.75, "2": 1.5,  "3": 2.25, "4": 3.0,  "truss": 0.0, "stirrup_per_90": 0.75, "circular_hoop": 0.0, "11": 1.5,  "27": 1.5},
+    "#4":  {"1": 1.0,  "2": 2.0,  "3": 3.0,  "4": 4.0,  "truss": 0.25,"stirrup_per_90": 1.0,  "circular_hoop": 0.0, "11": 2.0,  "27": 2.0},
+    "#5":  {"1": 1.5,  "2": 3.0,  "3": 4.5,  "4": 6.0,  "truss": 0.25,"stirrup_per_90": 1.25, "circular_hoop": 0.0, "11": 3.0,  "27": 3.0},
+    "#6":  {"1": 2.0,  "2": 4.0,  "3": 6.0,  "4": 8.0,  "truss": 0.375,"stirrup_per_90": 1.75,"circular_hoop": 0.0, "11": 4.0,  "27": 4.0},
+    "#7":  {"1": 2.25, "2": 4.5,  "3": 6.75, "4": 9.0,  "truss": 0.5, "stirrup_per_90": 2.0,  "circular_hoop": 0.0, "11": 4.5,  "27": 4.5},
+    "#8":  {"1": 3.0,  "2": 6.0,  "3": 9.0,  "4": 12.0, "truss": 0.5, "stirrup_per_90": 2.5,  "circular_hoop": 0.0, "11": 6.0,  "27": 6.0},
+    "#9":  {"1": 3.25, "2": 6.5,  "3": 9.75, "4": 13.0, "truss": 0.625,"stirrup_per_90": 2.75,"circular_hoop": 0.0, "11": 6.5,  "27": 6.5},
+    "#10": {"1": 4.0,  "2": 8.0,  "3": 12.0, "4": 16.0, "truss": 0.75,"stirrup_per_90": 2.75, "circular_hoop": 0.0, "11": 8.0,  "27": 8.0},
+    "#11": {"1": 4.5,  "2": 9.0,  "3": 13.5, "4": 18.0, "truss": 0.75,"stirrup_per_90": 3.5,  "circular_hoop": 0.0, "11": 9.0,  "27": 9.0},
+    "#14": {"1": 6.0,  "2": 12.0, "3": 18.0, "4": 24.0, "truss": 1.0, "stirrup_per_90": 4.0,  "circular_hoop": 0.0, "11": 12.0, "27": 12.0},
+    "#18": {"1": 8.0,  "2": 16.0, "3": 24.0,             "truss": 1.0, "circular_hoop": 0.0,   "11": 16.0, "27": 16.0},
 }
 
 
@@ -78,6 +83,13 @@ def parse_dimension(dim_str: str) -> int:
 
     dim_str = dim_str.strip()
 
+    # Use conventional rounding (half-up), not Python's banker's rounding.
+    # Python's built-in round() rounds 0.5 toward even (2.5→2, 3.5→4), which
+    # can silently lose a half-inch on dimensions like "5-2.5" (parsed as 62
+    # instead of the correct 63 inches).
+    def _round_half_up(x: float) -> int:
+        return int(math.floor(x + 0.5))
+
     # Handle "8-6" or "5-2.25" feet-inches format (inches may be decimal)
     if "-" in dim_str:
         parts = dim_str.split("-")
@@ -85,7 +97,17 @@ def parse_dimension(dim_str: str) -> int:
             try:
                 feet = float(parts[0])
                 inches = float(parts[1])
-                return int(round(feet * 12 + inches))
+                if inches > 11.9:
+                    # Sanity guard: if "inches" part is > 11, the dimension was
+                    # probably stored as plain inches with no feet (e.g. "0-30"
+                    # meaning 30 inches) or is a malformed parse.  Treat the
+                    # whole string as inches only and log a warning.
+                    logger.warning(
+                        "Dimension '%s' has inches=%s > 11 — treating as pure inches",
+                        dim_str, inches
+                    )
+                    return _round_half_up(inches)
+                return _round_half_up(feet * 12 + inches)
             except ValueError:
                 pass
 
@@ -93,19 +115,19 @@ def parse_dimension(dim_str: str) -> int:
     ft_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:ft|\')', dim_str, re.IGNORECASE)
     in_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:in|")', dim_str, re.IGNORECASE)
 
-    total = 0
+    total = 0.0
     if ft_match:
         total += float(ft_match.group(1)) * 12
     if in_match:
         total += float(in_match.group(1))
 
     if total > 0:
-        return int(round(total))
+        return _round_half_up(total)
 
     # Try plain number (assume inches if small, feet if large)
     try:
         val = float(dim_str)
-        return int(round(val))
+        return _round_half_up(val)
     except ValueError:
         pass
 
@@ -161,6 +183,13 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         return None
 
     # Common plan patterns: "@12", "@12oc", "12 in o.c.", '12" O.C.'
+    # Cover-word blacklist: suppress matches that appear after cover/clearance
+    # language so that "3 inch clear cover" is never mistaken for a 3in spacing.
+    _COVER_WORDS = re.compile(
+        r"\b(?:clear|clr|cover|clearance|c\.c\.|c/c|embed|embedment|depth)\b",
+        re.IGNORECASE,
+    )
+
     patterns = [
         # Prefer explicit unit matches first.
         # NOTE: require 'oc' / 'o.c.' when the unit is 'ft' or "'" so that bare
@@ -176,6 +205,16 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         m = re.search(p, haystack, re.IGNORECASE)
         if not m:
             continue
+        # Reject matches that are preceded (within 20 chars) by cover language
+        start = max(0, m.start() - 20)
+        context_before = haystack[start:m.start()]
+        if _COVER_WORDS.search(context_before):
+            continue
+        # Also reject if the word immediately after the match is a cover word
+        end = min(len(haystack), m.end() + 20)
+        context_after = haystack[m.end():end]
+        if _COVER_WORDS.search(context_after):
+            continue
         num = m.group(1)
         # Normalize to explicit unit string so parse_spacing stays deterministic.
         unit = "in"
@@ -185,22 +224,122 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
     return None
 
 
+def _recover_fixed_qty_spacing_override(callout: Dict[str, Any]) -> Optional[str]:
+    """
+    Recover the true spacing text for fixed-qty rows from note/evidence text.
+
+    Why this exists:
+    - Some legend rows use the structured `spacing` field for the printed cut
+      length when the drawing row itself has no true spacing column.
+    - Other rows include BOTH a cut length and an `@24oc`-style spacing in the
+      text, but the LLM still places the cut length into `spacing`.
+    - We only want to override spacing for explicitly counted rows, and only
+      when the text provides a better spacing token than the structured field.
+    """
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return None
+
+    haystack = " ".join(
+        str(callout.get(k) or "")
+        for k in ("notes", "evidence_text", "description", "location", "spacing_direction")
+    ).lower()
+    if not haystack.strip():
+        return None
+
+    explicit_patterns = [
+        r"@\s*(\d+(?:\.\d+)?)\s*(ft|'|in|\"|oc|o\.c\.)?",
+        r"(\d+(?:\.\d+)?)\s*(ft|feet|'|in|\"|inch|inches)?\s*(?:o\.c\.|o/c|oc|on center)",
+    ]
+    for pattern in explicit_patterns:
+        match = re.search(pattern, haystack, re.IGNORECASE)
+        if not match:
+            continue
+        unit = (match.group(2) or "").lower()
+        if unit in {"ft", "feet", "'"}:
+            return f"{match.group(1)}ft"
+        return f"{match.group(1)}in"
+
+    probe = dict(callout)
+    probe["spacing"] = None
+    return _recover_spacing_text_from_callout(probe)
+
+
+def _should_clear_fixed_qty_spacing(callout: Dict[str, Any]) -> bool:
+    """
+    Detect fixed-qty rows where the `spacing` field actually holds the cut length.
+
+    Example:
+    - `12 #3  20-0  2 per vert, long.` is a counted continuous row.
+      `20-0` is the bar length, not the spacing.
+
+    In those cases we prefer a blank spacing over a fake/default spacing.
+    """
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return False
+
+    raw_spacing = str(callout.get("spacing") or "").strip()
+    if not raw_spacing:
+        return False
+
+    if _recover_fixed_qty_spacing_override(callout):
+        return False
+
+    spacing_norm = _format_explicit_dimension_text(raw_spacing)
+    explicit_length = _extract_explicit_fixed_qty_length_text(callout)
+    if not spacing_norm or not explicit_length or spacing_norm != explicit_length:
+        return False
+
+    text = f"{callout.get('evidence_text') or ''} {callout.get('notes') or ''}".lower()
+    return any(
+        token in text
+        for token in (
+            "2 per vert",
+            "per vert",
+            "per vertical",
+            "continuous",
+            "cont.",
+            "cont ",
+            " t&b",
+            "top & bottom",
+            "top and bottom",
+        )
+    )
+
+
 def calculate_bar_quantity(dimension_inches: int, spacing_inches: int) -> int:
     """
     Calculate number of bars needed based on dimension and spacing.
 
-    Formula: ceil(dimension / spacing)
+    Formula: floor(dimension / spacing) + 1
 
     Example from ground truth documentation:
     - Dimension: 25ft 10in = 310 inches
     - Spacing: 18 inches
     - Quantity: 310 / 18 = 17.22 → round up to 18
+
+    Exact-multiple rule:
+    - If the dimension lands exactly on a spacing multiple, include both edge
+      bars. Example: 43ft 4in = 520in at 10in o.c. → 53 bars, not 52.
+    - This matches estimator convention where N spaces imply N+1 bars.
+
+    Sanity bounds:
+    - Returns 0 if spacing is 0 (division guard).
+    - Logs a warning when qty is unusually large; large counts can be real on
+      long linear structures, so we do NOT silently clamp them.
     """
     if spacing_inches == 0:
         return 0
 
-    quantity = dimension_inches / spacing_inches
-    return math.ceil(quantity)
+    quantity = math.floor(dimension_inches / spacing_inches) + 1
+
+    if quantity > 1000:
+        logger.warning(
+            "calculate_bar_quantity: suspiciously high qty=%d "
+            "(dim=%din, spacing=%din) — verify this is not a dimension parse error",
+            quantity, dimension_inches, spacing_inches,
+        )
+
+    return max(0, quantity)
 
 
 def calculate_bar_length(perpendicular_dimension_inches: int, clearance: int = STANDARD_CLEARANCE) -> Tuple[int, int]:
@@ -222,6 +361,139 @@ def calculate_bar_length(perpendicular_dimension_inches: int, clearance: int = S
     inches = total_inches % 12
 
     return (feet, inches)
+
+
+def _compute_circular_hoop_length_inches(
+    callout: Dict[str, Any],
+) -> int:
+    """
+    Compute cut length for a circular pipe hoop (shape_type="circular_hoop").
+
+    Formula: cut = π × OD + lap_length_in
+
+    Source hierarchy for OD (outer diameter):
+      1. callout["hoop_od_in"]  — explicit numeric field from extraction schema
+      2. callout["dim_a"]       — legacy dim slot used for hoop OD before schema update
+      3. notes text             — last-resort parse (fragile; flagged as review)
+
+    Source hierarchy for lap length:
+      1. callout["lap_length_in"] — explicit numeric field from extraction schema
+      2. notes text via _extract_lap_length_inches()
+      3. default: 48 × bar_diameter_in (ACI development length rule)
+
+    Why separate from _compute_cage_loop_length_inches:
+    - That function is for rectangular or ambiguous hoops where cover deductions
+      and structure dimensions are relevant.
+    - Circular pipe hoops always have an explicit OD annotated on the drawing
+      (e.g. "3-6 OD"). Applying a cover deduction on top of an already-clear
+      OD annotation would produce a wrong result.
+    - Keeping them separate makes each path auditable.
+    """
+    # ── OD resolution ─────────────────────────────────────────────────────
+    od_in: float = 0.0
+
+    # Priority 1: explicit numeric hoop_od_in (new schema field)
+    hoop_od_raw = callout.get('hoop_od_in')
+    if hoop_od_raw is not None:
+        try:
+            od_in = float(hoop_od_raw)
+        except (ValueError, TypeError):
+            od_in = 0.0
+
+    # Priority 2: dim_a (legacy slot — older extractions store OD here)
+    if od_in <= 0:
+        od_in = parse_dimension(callout.get('dim_a') or '') or 0.0
+
+    # Priority 3: parse from notes text (last resort)
+    if od_in <= 0:
+        notes = str(callout.get('notes') or '')
+        m = re.search(r'(\d[\d\-\/]*)\s*(?:in|")\s*od', notes, re.IGNORECASE)
+        if m:
+            od_in = parse_dimension(m.group(1)) or 0.0
+
+    # ── Lap length resolution ──────────────────────────────────────────────
+    lap_in: float = 0.0
+
+    # Priority 1: explicit numeric lap_length_in (new schema field)
+    lap_raw = callout.get('lap_length_in')
+    if lap_raw is not None:
+        try:
+            lap_in = float(lap_raw)
+        except (ValueError, TypeError):
+            lap_in = 0.0
+
+    # Priority 2: parse from notes text
+    if lap_in <= 0:
+        lap_in = float(_extract_lap_length_inches(callout.get('notes')))
+
+    # Priority 3: ACI default — 48 × bar diameter
+    if lap_in <= 0:
+        bar_size = callout.get('bar_size') or callout.get('size') or ''
+        bar_db = _bar_diameter_in(bar_size)
+        lap_in = 48.0 * bar_db
+
+    if od_in <= 0:
+        # Cannot compute — return 0 and let the caller flag review
+        return 0
+
+    cut_in = math.pi * od_in + lap_in
+    return max(int(round(cut_in)), 0)
+
+
+def _compute_cage_loop_length_inches(
+    *,
+    width_inches: int,
+    length_inches: int,
+    callout: Dict[str, Any],
+    apply_cover_deduction: bool = True,
+) -> int:
+    """
+    Compute hoop/tie/stirrup cut length for cage-style closed loops.
+
+    Why this exists:
+    - Cage hoops are not straight bars. Their cut length is the perimeter of the
+      cage cross-section, optionally plus lap/splice length.
+    - The previous fixed-qty branch incorrectly called `calculate_bar_length()`,
+      which subtracts straight-bar cover and produced values like `2-2` for a
+      3ft cage instead of roughly 8-10ft perimeter.
+
+    Rules:
+    - Rectangular hoop: 2 x (A + B)
+    - Round hoop: pi x diameter
+    - Add explicit lap length when notes mention one
+    - If explicit dim_a/dim_b are unavailable, fall back to structure dims
+
+    NOTE: For circular pipe hoops with an explicit OD annotation, use
+    _compute_circular_hoop_length_inches() instead. This function applies
+    cover deductions which are inappropriate when OD is already the finished
+    outer dimension read from the drawing.
+    """
+    dim_a_in = parse_dimension(callout.get('dim_a') or '') or 0
+    dim_b_in = parse_dimension(callout.get('dim_b') or '') or 0
+
+    cross_a = dim_a_in if dim_a_in > 0 else width_inches
+    cross_b = dim_b_in if dim_b_in > 0 else (length_inches if length_inches > 0 else width_inches)
+
+    if apply_cover_deduction:
+        # STANDARD_CLEARANCE = 6" already represents total cover (3" each side × 2).
+        # Do NOT multiply by 2 here — that would deduct 12" per dimension (24" total
+        # on a 24"×24" column), producing hoops that are far too short.
+        cross_a = max(cross_a - STANDARD_CLEARANCE, 0)
+        cross_b = max(cross_b - STANDARD_CLEARANCE, 0)
+
+    notes_lower = str(callout.get('notes') or '').lower()
+    loc_lower = str(callout.get('location') or '').lower()
+    # Legacy keyword detection — still used for ambiguous/non-shape_type extractions.
+    # shape_type="circular_hoop" routes to _compute_circular_hoop_length_inches above.
+    is_round = any(tok in notes_lower or tok in loc_lower for tok in ['round', 'circular', 'spiral'])
+
+    if is_round:
+        perim = math.pi * cross_a
+    else:
+        perim = 2 * (cross_a + cross_b)
+
+    perim += _extract_lap_length_inches(callout.get('notes'))
+    return max(int(round(perim)), 0)
 
 
 def format_length(feet: int, inches: int) -> str:
@@ -251,6 +523,142 @@ def _bar_diameter_in(bar_size: Optional[str]) -> float:
     if norm and norm in BAR_DIAMETER_IN:
         return BAR_DIAMETER_IN[norm]
     return BAR_DIAMETER_IN["#4"]
+
+
+def _recover_schedule_row_quantity(callout: Dict[str, Any]) -> Optional[int]:
+    """
+    Recover quantity from pipe-delimited bar-schedule rows.
+
+    Why this exists:
+    - Some table rows contain multiple numeric columns, and the LLM can latch
+      onto a far-right weight/total column instead of the actual quantity.
+    - In these rows, the true quantity is typically the numeric cell
+      immediately before the standalone bar-size cell.
+
+    Example:
+    - "0006 | 34 | 34 | 8 | 21-2 | 810 | 1922 | #8@12 BOTT TRANSV"
+      -> recovered quantity = 34
+    """
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return None
+
+    evidence = str(callout.get("evidence_text") or "")
+    if "|" not in evidence:
+        return None
+
+    size_norm = _normalize_bar_size(callout.get("bar_size"))
+    if not size_norm:
+        return None
+    size_token = size_norm.lstrip("#")
+
+    cells = [str(part).strip() for part in evidence.split("|") if str(part).strip()]
+    if len(cells) < 3:
+        return None
+
+    size_idx = None
+    for idx, cell in enumerate(cells):
+        if re.fullmatch(rf"[Ff]?#?\s*{re.escape(size_token)}", cell):
+            # Use the rightmost standalone size cell. Some schedule rows repeat
+            # the size token earlier in the row (e.g. "0003 | 5 | 5 | 32-11"),
+            # where the first "5" is quantity and the second "5" is bar size.
+            size_idx = idx
+    if size_idx is None or size_idx == 0:
+        return None
+
+    for idx in range(size_idx - 1, -1, -1):
+        cell = cells[idx]
+        if re.fullmatch(r"\d{1,4}", cell):
+            qty = int(cell)
+            if qty > 0:
+                return qty
+            break
+    return None
+
+
+def _recover_schedule_row_mark(callout: Dict[str, Any]) -> Optional[str]:
+    """
+    Recover the true schedule mark from a pipe-delimited barlist row.
+
+    Why this exists:
+    - On schedule pages, the model sometimes returns the leftmost row number
+      (e.g. "0006") as `bar_marks`, even though the actual schedule mark is a
+      later numeric cell (e.g. "810").
+    - We only recover when the row shape clearly contains both a mark and a
+      far-right total/weight cell.
+    """
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return None
+
+    evidence = str(callout.get("evidence_text") or "")
+    if "|" not in evidence:
+        return None
+
+    size_norm = _normalize_bar_size(callout.get("bar_size"))
+    if not size_norm:
+        return None
+    size_token = size_norm.lstrip("#")
+
+    cells = [str(part).strip() for part in evidence.split("|") if str(part).strip()]
+    if len(cells) < 5:
+        return None
+
+    size_idx = None
+    for idx, cell in enumerate(cells):
+        if re.fullmatch(rf"[Ff]?#?\s*{re.escape(size_token)}", cell):
+            size_idx = idx
+    if size_idx is None:
+        return None
+
+    numeric_after = [
+        cell.upper()
+        for cell in cells[size_idx + 1:]
+        if re.fullmatch(r"[A-Z]?\d{3,4}", cell.upper())
+    ]
+    if len(numeric_after) < 2:
+        return None
+    return numeric_after[0]
+
+
+def _is_linear_run_callout(
+    callout: Dict[str, Any],
+    structure_ref: Optional[str],
+    structure_label: Optional[str],
+) -> bool:
+    """
+    Detect long-run linear structures where very large quantities are plausible.
+
+    Why this exists:
+    - Pipe encasements and similar linear details can legitimately produce
+      thousands of transverse rings or repeated bar groups.
+    - The generic S1 sanity rule ("qty > 500 on a non-schedule page") is too
+      aggressive for those details and can collapse a legitimate large count
+      down to a tiny grid-derived false negative.
+    """
+    text = " ".join([
+        str(structure_ref or ""),
+        str(structure_label or ""),
+        str(callout.get("location") or ""),
+        str(callout.get("notes") or ""),
+        str(callout.get("evidence_text") or ""),
+    ]).lower()
+
+    if not any(tok in text for tok in [
+        "encasement",
+        "linear ft",
+        "run length",
+        "running for",
+        "along the run",
+        "along pipe",
+        "total run",
+        "pipe backfill",
+        "lf ",
+    ]):
+        return False
+
+    if re.search(r"\b\d{2,5}\s*(?:lf|linear\s*ft|ft)\b", text):
+        return True
+
+    return "encasement" in text
 
 
 def _detect_support_type(location: Optional[str], notes: Optional[str]) -> Optional[str]:
@@ -506,41 +914,63 @@ def _infer_bend_chart_type(
     description: Optional[str],
     hook_left: Optional[str],
     hook_right: Optional[str],
+    shape_type: Optional[str] = None,
 ) -> str:
     """
-    Infer bend chart type for output labeling.
+    Resolve bend chart type for the cut-length calculator.
 
-    Deterministic heuristic mapping:
-    - both hooks/tails present -> type 2 (U)
-    - one hook/tail present -> type 1 (L)
-    - stirrup keyword -> stirrup_per_90
-    - truss keyword -> truss
-    - otherwise -> 0 (straight/unspecified)
+    Priority order (highest to lowest):
+      1. shape_type (first-class field extracted directly from the drawing)
+      2. Explicit chart-type text in location/description ("TYPE 3", etc.)
+      3. Keyword heuristics in location/description text
+      4. Hook/leg presence heuristic (legacy fallback)
+
+    Why shape_type takes priority:
+    - The extraction prompt now instructs the model to emit shape_type as a
+      first-class field (e.g. "circular_hoop", "bent_type_2", "straight").
+    - This eliminates ambiguous keyword collisions such as "pipe hoops" being
+      caught by the "hoop" keyword and assigned "stirrup_per_90" when the
+      correct path is the circular perimeter formula.
+    - U-bar spreaders (location="wall spreaders") used to trigger the "hoop"
+      keyword path when notes mentioned "closed"; shape_type="bent_type_2"
+      now routes them correctly to the 2× leg deduction.
     """
+    # ── Priority 1: shape_type from extraction schema ─────────────────────
+    _SHAPE_TO_BEND_CHART: dict[str, str] = {
+        "straight":         "0",
+        "l_bar":            "1",
+        "bent_type_2":      "2",
+        "bent_type_11":     "11",
+        "bent_type_27":     "27",
+        "circular_hoop":    "circular_hoop",
+        "rectangular_hoop": "stirrup_per_90",
+    }
+    if shape_type and shape_type in _SHAPE_TO_BEND_CHART:
+        return _SHAPE_TO_BEND_CHART[shape_type]
+
     text = f"{location or ''} {description or ''}".lower()
 
-    # Priority 1: explicit chart-type hints in extracted text.
-    # If detail notes/callouts explicitly say "type 3/4", trust that first.
+    # ── Priority 2: explicit chart-type hints in text ─────────────────────
+    # If callouts explicitly say "type 3/4", trust that.
     explicit = _explicit_bend_chart_type_from_text(text)
     if explicit in {"3", "4"}:
         return explicit
 
-    # Priority 2: strongly-named families in bend chart.
-    # These should map to dedicated columns from the reduction table.
-    # Spiral is exported as explicit "SPI" so the downstream barlist can
-    # carry A/B/C (height/OD/pitch) instead of forcing straight/hoop labels.
+    # ── Priority 3: strongly-named keyword families ───────────────────────
+    # Spiral → SPI (exported with A/B/C dims instead of a simple cut length)
     if "spiral" in text:
         return "SPI"
     if "stirrup" in text:
         return "stirrup_per_90"
-    # Hoops and closed ties are fully closed rings → 4 × 90° bends (stirrup_per_90).
-    # T13 on the SCS bend chart is the standard rectangular closed hoop/tie.
-    if any(tok in text for tok in ["hoop", "closed tie", "closed hoop", "ring tie", "column tie", "cage tie"]):
+    # Rectangular closed hoops/ties → stirrup_per_90 (4 × 90° bends).
+    # NOTE: "hoop" alone is no longer sufficient — circular pipe hoops must
+    # arrive via shape_type="circular_hoop" (Priority 1) to avoid this branch.
+    if any(tok in text for tok in ["closed tie", "closed hoop", "ring tie", "column tie", "cage tie", "rect hoop", "rectangular hoop"]):
         return "stirrup_per_90"
     if "truss" in text:
         return "truss"
 
-    # Priority 3: infer by leg presence (legacy heuristic).
+    # ── Priority 4: infer by leg/hook presence (legacy heuristic) ────────
     has_left = _has_positive_leg(hook_left)
     has_right = _has_positive_leg(hook_right)
     if has_left and has_right:
@@ -694,6 +1124,20 @@ def _infer_shape_and_bend_type(
     if "dowel" in text or is_pure_footing:
         return "right_angle", "2"
 
+    # Stem wall vertical bars hooking into footings are L-bars
+    if "stem" in text and ("vertical" in text or "vert" in text):
+        return "right_angle", "2"
+
+    # Stirrups / closed ties for beams
+    if any(tok in text for tok in ["stirrup", "closed tie", "closed stirrup"]):
+        return "u_bar", "2"
+
+    # Hoops and rings are fully closed loops — same fabrication shape as a
+    # closed tie (T13 SCS bend chart).  Without this, hoops fall through to
+    # "straight" which is wrong and produces incorrect JIP deductions.
+    if any(tok in text for tok in ["hoop", "ring", "lateral tie", "column tie", "cage tie"]):
+        return "u_bar", "2"
+
     return "straight", "0"
 
 
@@ -739,12 +1183,15 @@ def _normalize_bar_row(bar: Dict[str, Any]) -> Dict[str, Any]:
     b["bar_shape"] = shape
     b["bend_type"] = bend
 
-    # Bend chart representation (requested output format)
+    # Bend chart representation (requested output format).
+    # Pass shape_type so _infer_bend_chart_type can resolve from the
+    # first-class extraction field before falling back to keyword heuristics.
     bend_chart_type = _infer_bend_chart_type(
         location=b.get("location"),
         description=b.get("description"),
         hook_left=b.get("hook_left"),
         hook_right=b.get("hook_right"),
+        shape_type=b.get("shape_type"),
     )
     b["bend_chart_type"] = bend_chart_type
 
@@ -923,6 +1370,269 @@ def _extract_length_hint_inches(notes: Optional[str]) -> int:
     return parse_dimension(txt)
 
 
+def _extract_explicit_fixed_qty_length_text(callout: Dict[str, Any]) -> Optional[str]:
+    """
+    Prefer explicit legend-row cut lengths over geometry-derived fallback lengths.
+
+    Why this exists:
+    - Headwall/collar mini barlists often state a fixed count with a printed cut
+      length. Re-deriving those rows from section geometry can produce obviously
+      wrong outputs like a short wall width instead of the stated bar length.
+    - The upstream legend-row recovery pass now injects `dim_b` / `cut_length_*`
+      for those rows; we should honor them when present.
+    """
+    for field in ("cut_length_final", "cut_length_raw", "dim_b", "dim_a"):
+        raw = str(callout.get(field) or "").strip()
+        if not raw:
+            continue
+        inches = parse_dimension(raw)
+        if inches > 0:
+            feet, rem = divmod(inches, 12)
+            return format_length(feet, rem)
+    return None
+
+
+def _format_explicit_dimension_text(raw: Optional[str]) -> Optional[str]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    inches = parse_dimension(text)
+    if inches <= 0:
+        return None
+    feet, rem = divmod(inches, 12)
+    return format_length(feet, rem)
+
+
+def _recover_leading_fixed_qty_quantity(callout: Dict[str, Any]) -> Optional[int]:
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return None
+
+    text = f"{callout.get('evidence_text') or ''} {callout.get('notes') or ''}"
+    match = re.search(r"\b(\d{1,4})\s*#\s*(\d{1,2})\b", text, re.IGNORECASE)
+    if not match:
+        return None
+
+    size_in_text = f"#{match.group(2)}"
+    size_here = _normalize_bar_size(callout.get("bar_size"))
+    if size_here and size_here != size_in_text:
+        return None
+
+    try:
+        qty = int(match.group(1))
+    except ValueError:
+        return None
+    return qty if qty > 0 else None
+
+
+def _recover_bracketed_u_bar_dims(callout: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    text = f"{callout.get('evidence_text') or ''} {callout.get('notes') or ''}"
+    match = re.search(
+        r"\b(\d+(?:-\d+(?:\.\d+)?)?)\s*\[\s*(\d+(?:-\d+(?:\.\d+)?)?)\s*\]\s*(\d+(?:-\d+(?:\.\d+)?)?)",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+
+    dim_a = _format_explicit_dimension_text(match.group(1))
+    dim_b = _format_explicit_dimension_text(match.group(2))
+    dim_g = _format_explicit_dimension_text(match.group(3))
+    if not dim_b:
+        return None
+    out: Dict[str, str] = {"dim_b": dim_b}
+    if dim_a:
+        out["dim_a"] = dim_a
+    if dim_g:
+        out["dim_g"] = dim_g
+    return out
+
+
+def _looks_like_explicit_straight_fixed_qty(callout: Dict[str, Any]) -> bool:
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return False
+
+    text = f"{callout.get('evidence_text') or ''} {callout.get('notes') or ''}".lower()
+    if any(
+        token in text
+        for token in ("standee", "hairpin", "dowel", "stirrup", "tie", "hoop", "spiral", "rack brace", "[")
+    ):
+        return False
+
+    if _format_explicit_dimension_text(callout.get("dim_a")) or _format_explicit_dimension_text(callout.get("dim_g")):
+        return False
+
+    return bool(_extract_explicit_fixed_qty_length_text(callout))
+
+
+def _extract_zone_length_inches(notes: Optional[str]) -> int:
+    """
+    Extract a restricted zone length from callout notes.
+
+    Handles seismic / confinement zone annotations such as:
+      - "within first 6in"  / "within first 6\""
+      - "top 12 inches"     / "within top 6in"
+      - "first 1ft zone"
+      - "within first 1'-6\""
+
+    Returns the zone length in whole inches, or 0 if nothing recognised.
+    Used by the vertical hoop branch so that closely-spaced seismic hoops
+    are not counted over the full cage height.
+    """
+    if not notes:
+        return 0
+    txt = str(notes)
+
+    # Anchor: must follow "first" or "top" (optionally preceded by "within").
+    # Tried in order: ft-in → ft-only → inch-only.
+
+    # 1. Feet + inches: "1'-6\"" / "1 ft 6 in" / "1'6\""
+    m = re.search(
+        r'(?:within\s+)?(?:first|top)\s+'
+        r'(\d+)\s*(?:ft|feet|\')\s*-?\s*(\d+)\s*(?:in|inch|inches|")',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(m.group(1)) * 12 + int(m.group(2))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # 2. Feet only: "1ft" / "1 ft" — require ft/feet word, not bare apostrophe,
+    #    to avoid false matches on dimension strings like "6ft depth".
+    m = re.search(
+        r'(?:within\s+)?(?:first|top)\s+'
+        r'(\d+(?:\.\d+)?)\s*(?:ft|feet)',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1)) * 12))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # 3. Inches only: "6in" / "6 inches" / "6\""
+    m = re.search(
+        r'(?:within\s+)?(?:first|top)\s+'
+        r'(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1))))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # 4. OCR-merged variants (no space between number and unit), e.g. "first6in",
+    #    "top12in", "within first6\"" — produced when OCR fuses adjacent tokens.
+    m = re.search(
+        r'(?:within\s*)?(?:first|top)\s*(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1))))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    return 0
+
+
+def _extract_lap_length_inches(notes: Optional[str]) -> int:
+    """
+    Extract lap length from callout notes.
+
+    Handles annotations like:
+      - "3ft minimum lap"  / "3-0 lap"  / "3-0 Lap"
+      - "36in lap"         / "36\" lap"
+      - "lap 2'-6\""       / "lap 2ft"
+
+    Returns lap length in whole inches, or 0 if not found.
+    """
+    if not notes:
+        return 0
+    txt = str(notes)
+    if not re.search(r'\b(?:lap|splice|overlap)\b', txt, re.IGNORECASE):
+        return 0
+
+    # Ft-in with unit markers: "3'-6\" lap", "lap 2ft 6in"
+    m = re.search(
+        r'(?:lap\s+)?(\d+)\s*(?:ft|feet|\')\s*-?\s*(\d+)\s*(?:in|inch|inches|")?\s*(?:min|minimum|lap)?',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(m.group(1)) * 12 + int(m.group(2))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # Dash format: "3-0 lap" / "3-6 Lap" (ft-in without unit markers, near 'lap')
+    m = re.search(
+        r'(\d+)\s*-\s*(\d+)\s+(?:min|minimum\s+)?(?:lap)',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(m.group(1)) * 12 + int(m.group(2))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # Feet only: "3ft minimum lap" / "lap 3ft" / "3ft lap"
+    m = re.search(
+        r'(?:lap\s+)?(\d+(?:\.\d+)?)\s*(?:ft|feet)\s*(?:min|minimum\s+)?(?:lap)?',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1)) * 12))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # "lap N ft" (lap keyword before the dimension)
+    m = re.search(
+        r'lap\s+(\d+(?:\.\d+)?)\s*(?:ft|feet)',
+        txt, re.IGNORECASE,
+    )
+    if m:
+        try:
+            v = int(round(float(m.group(1)) * 12))
+            if v > 0:
+                return v
+        except (ValueError, TypeError):
+            pass
+
+    # Inches only — require "lap" keyword adjacent to the number so that bare
+    # inch values (e.g. "36 inch depth") are not mistaken for lap lengths.
+    # Patterns: "36in lap", "36 inch lap", "lap 36in", "24\" lap splice"
+    for lap_pattern in [
+        r'(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")\s+(?:min\s+)?lap',
+        r'lap\s+(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")',
+    ]:
+        m = re.search(lap_pattern, txt, re.IGNORECASE)
+        if m:
+            try:
+                v = int(round(float(m.group(1))))
+                if v > 6:   # guard: ignore tiny matches
+                    return v
+            except (ValueError, TypeError):
+                pass
+
+    return 0
+
+
 def _recover_grid_width_hint_inches(notes: Optional[str]) -> int:
     """
     Recover missing width for grid callouts from note text.
@@ -1034,10 +1744,34 @@ def _prune_invalid_bars(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         nb = _normalize_bar_row(bar)
         qty = int(nb.get("quantity", 0) or 0)
         length_text = str(nb.get("length", "") or "")
+        is_linear_run_bar = _is_linear_run_callout(
+            nb,
+            entry.get("structure_ref"),
+            entry.get("structure_label"),
+        )
         if qty <= 0:
             continue
         if _is_zero_length(length_text):
             continue
+        # Sanity check: flag absurdly large quantities (>500) or cut lengths (>100ft).
+        # These almost always indicate the LLM used a pipeline run length or
+        # total linear footage as a dimension instead of cross-section dimensions.
+        length_inches = _length_text_to_inches(length_text)
+        if qty > 500 and not is_linear_run_bar:
+            logger.warning(
+                "Suspiciously large quantity %d for %s %s — possible LLM extraction error "
+                "(pipeline run length used as dimension?). Keeping but flagging.",
+                qty, nb.get("bar_size", "?"), nb.get("location", "?"),
+            )
+            nb["needs_review"] = True
+            nb["needs_review_reason"] = f"qty={qty} unusually large — verify dimensions"
+        if length_inches is not None and length_inches > 1200:  # > 100ft
+            logger.warning(
+                "Suspiciously long bar %s for %s — possible LLM extraction error.",
+                length_text, nb.get("location", "?"),
+            )
+            nb["needs_review"] = True
+            nb["needs_review_reason"] = f"length={length_text} > 100ft — verify dimensions"
         valid_bars.append(nb)
 
     if not valid_bars:
@@ -1142,6 +1876,14 @@ def _is_hooked_location(location: str) -> bool:
     # Bottom mat and slab bars are straight — no hooks
     if 'bottom' in loc or 'slab' in loc:
         return False
+    # Wall horizontal bars are straight (no hooks)
+    if any(tok in loc for tok in ['horizontal', 'horiz', 'wall horizontal',
+                                   'sidewall', 'headwall horizontal',
+                                   'wingwall horizontal', 'encasement',
+                                   'skin reinforcement', 'temperature',
+                                   'apron', 'floor slab', 'flight',
+                                   'landing', 'curb']):
+        return False
     # Top mat bars and "mat and footing" bars get standard hooks
     if 'top mat' in loc or 'mat and footing' in loc or 'mat' in loc:
         return True
@@ -1153,8 +1895,17 @@ def _is_footing_dowel(location: str) -> bool:
     loc = location.lower()
     # Pure footing bars (not "mat and footing") are dowels with 2-0 extensions
     if 'footing' in loc and 'mat' not in loc:
+        # But footing bottom/top transverse/longitudinal bars are NOT dowels
+        if any(tok in loc for tok in ['bottom', 'top', 'transverse', 'longitudinal']):
+            return False
         return True
     if 'dowel' in loc:
+        return True
+    # Stem-to-footing connections are dowels
+    if 'stem-to-footing' in loc or 'stem to footing' in loc:
+        return True
+    # Wall dowels
+    if 'wall dowel' in loc or 'column dowel' in loc:
         return True
     return False
 
@@ -1245,18 +1996,24 @@ def generate_bar_list_entry(
     # - use explicit structured spacing first
     # - recover from callout text when missing
     # - keep a stable default for legacy behavior
-    spacing_str = rebar_callout.get('spacing', '12in')
+    spacing_str = rebar_callout.get('spacing')
     if spacing_str is None or str(spacing_str).strip().lower() in {"", "none", "null"}:
         recovered_spacing = _recover_spacing_text_from_callout(rebar_callout)
-        spacing_str = recovered_spacing if recovered_spacing else '12in'
-    spacing_inches = parse_spacing(spacing_str)
+        if recovered_spacing:
+            spacing_str = recovered_spacing
+        elif str(rebar_callout.get('bar_type') or '').strip().lower() == 'fixed_qty':
+            spacing_str = None
+        else:
+            spacing_str = '12in'
+    spacing_inches = parse_spacing(spacing_str) if spacing_str else 0
 
     spacing_direction = rebar_callout.get('spacing_direction', 'each way')
-    # If LLM returns "bar_size": null, rebar_callout.get('bar_size', '#4') returns None
-    # (the default only fires when the key is absent, not when the value is None).
-    # Fall back to '#4' so null-bar_size rows still appear in the barlist instead of
-    # being dropped by the regression scorer (which skips rows with empty BarSize).
-    bar_size = rebar_callout.get('bar_size') or '#4'
+    # Preserve unknown bar sizes as blank instead of fabricating "#4".
+    # Why:
+    # - A missing size is an extraction failure, not a #4 bar.
+    # - Accuracy work should surface that failure and flag review rather than
+    #   silently turning it into a false-positive #4 row.
+    bar_size = rebar_callout.get('bar_size') or ''
     location = rebar_callout.get('location', 'mat')
     bar_type = rebar_callout.get('bar_type', 'grid')
     hook_info = rebar_callout.get('hook_type')
@@ -1329,7 +2086,13 @@ def generate_bar_list_entry(
     # explicitly calls out hooks. Prevent generic top-mat hook inference here.
     structure_text = f"{structure_ref or ''} {structure_label or ''}".lower()
     is_collar_structure = "collar" in structure_text
-    if is_collar_structure and (hook_info is None or str(hook_info).strip().lower() in {"", "none", "null"}):
+    explicit_left_leg = _format_explicit_dimension_text(rebar_callout.get("dim_a"))
+    explicit_right_leg = _format_explicit_dimension_text(rebar_callout.get("dim_g"))
+    if explicit_left_leg or explicit_right_leg:
+        hook_left, hook_right = (explicit_left_leg or "none", explicit_right_leg or "none")
+    elif is_collar_structure and (hook_info is None or str(hook_info).strip().lower() in {"", "none", "null"}):
+        hook_left, hook_right = ('none', 'none')
+    elif _looks_like_explicit_straight_fixed_qty(rebar_callout):
         hook_left, hook_right = ('none', 'none')
     else:
         hook_left, hook_right = _get_hook_lengths(
@@ -1351,6 +2114,35 @@ def generate_bar_list_entry(
     # The LLM extracts the stated qty; we use it directly without spacing-based formula.
     if bar_type == 'fixed_qty':
         qty = int(rebar_callout.get('quantity') or 0)
+
+        # ── Double-mat halving recovery ──────────────────────────────────────
+        # When evidence_text says "14 #5 ... double mat EW" the LLM sometimes
+        # outputs quantity=7 (i.e. half), treating each U-bar as serving both
+        # mats.  For estimating purposes the stated bar count IS the ordering
+        # quantity (14 physical bars), so we recover it here.
+        #
+        # Rule: if qty > 0 AND evidence_text leads with a number that is exactly
+        # 2 × qty AND the evidence/notes contains "double mat", use the
+        # evidence number instead.
+        if qty > 0:
+            evidence_text = rebar_callout.get('evidence_text') or ''
+            notes_text = rebar_callout.get('notes') or ''
+            combined_lower = (evidence_text + ' ' + notes_text).lower()
+            if 'double mat' in combined_lower:
+                m = re.match(r'^\s*(\d+)', evidence_text.strip())
+                if m:
+                    ev_qty = int(m.group(1))
+                    if ev_qty == 2 * qty:
+                        logger.info(
+                            "Double-mat halving recovery for '%s': LLM qty=%d, "
+                            "evidence qty=%d → using %d",
+                            structure_label or structure_ref or "unknown_structure",
+                            qty,
+                            ev_qty,
+                            ev_qty,
+                        )
+                        qty = ev_qty
+
         if qty <= 0:
             # Continuous spirals are always a single piece of steel regardless of turns/pitch.
             # Prompt rule 19(a) says quantity=1, but LLM sometimes returns null.
@@ -1434,6 +2226,7 @@ def generate_bar_list_entry(
                     'location': location,
                     'spacing': spacing_str,
                     'bar_mark': mark,
+                    'bar_type': bar_type,
                     'description': f"rack brace (gut={gut_str}, legs={leg_str})",
                     'row_bbox': rebar_callout.get('row_bbox'),
                 }]
@@ -1443,27 +2236,197 @@ def generate_bar_list_entry(
             primary_dim = length_inches
             fallback_dim = width_inches
         elif 'vertical' in sd and any(tok in loc_lower for tok in [
-            # "verts" is common shorthand in cage drawings (e.g., "5 #5 verts").
-            # Using the substring "vert" intentionally catches both "vertical"
-            # and "verts" without relying on one exact spelling.
-            'vert', 'longitudinal',
-            # Keep existing recovery tokens for mis-labeled cage rows.
-            'standee', 'hoop', 'ring', 'tie', 'spiral', 'stirrup',
-            # Some rows only say "cage verticals"/"cage bars" in location text.
-            'cage',
+            'vert', 'longitudinal', 'cage',
         ]):
-            # Cage bars that run or are spaced along the cage HEIGHT:
-            #   - vertical/longitudinal: bars run full cage height
-            #   - standees mislabeled as vertical: same height span
-            #   - hoop/ring/tie/spiral/stirrup: spacing counted over cage height
-            # All use length or thickness (cage height dimension) as the span.
-            primary_dim = length_inches if length_inches > 0 else thickness_inches
+            # Vertical / longitudinal bars run the full cage HEIGHT.
+            # For cages, the extracted height may appear in `thickness` OR `length`
+            # depending on the drawing/prompt. Prefer the largest available axis
+            # so we do not accidentally use the 3ft footprint width as a 6ft cage
+            # bar length.
+            primary_dim = max(thickness_inches, length_inches, width_inches)
             fallback_dim = width_inches
+        elif 'vertical' in sd and any(tok in loc_lower for tok in [
+            'standee', 'hoop', 'ring', 'tie', 'spiral', 'stirrup',
+        ]):
+            # Hoops / ties / spirals wrap the cage cross-section.
+            # Bar span = cage cross-section dimension (width), not height.
+            primary_dim = width_inches if width_inches > 0 else length_inches
+            fallback_dim = thickness_inches
         else:
             # longitudinal / horizontal / each way / default:
             # perpendicular (bar cut-length) is the width
             primary_dim = width_inches
             fallback_dim = length_inches
+
+        # ── Circular pipe hoops (shape_type="circular_hoop") ─────────────────
+        # Route to the dedicated circular formula BEFORE the generic loop path.
+        # This avoids the cover-deduction applied in _compute_cage_loop_length_inches
+        # and uses hoop_od_in / lap_length_in directly from the extraction schema.
+        if rebar_callout.get('shape_type') == 'circular_hoop':
+            loop_in = _compute_circular_hoop_length_inches(rebar_callout)
+            bar_ft, bar_in = divmod(loop_in, 12)
+            bar_length = format_length(bar_ft, bar_in)
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty,
+                        'bar_size': bar_size,
+                        'length': bar_length,
+                        'hook_left': 'none',
+                        'hook_right': 'none',
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': mark,
+                        'bar_type': bar_type,
+                        'shape_type': 'circular_hoop',
+                        'description': f"{location} (circular hoop, OD={rebar_callout.get('hoop_od_in')}in)"
+                    }
+                ]
+            })
+            return entry
+
+        # Closed hoops/ties/stirrups in cage details use perimeter-based cut length,
+        # not straight-bar side length.
+        if any(tok in loc_lower for tok in ['hoop', 'ring', 'tie', 'stirrup']):
+            loop_in = _compute_cage_loop_length_inches(
+                width_inches=width_inches,
+                length_inches=length_inches,
+                callout=rebar_callout,
+                apply_cover_deduction=True,
+            )
+            bar_ft, bar_in = divmod(loop_in, 12)
+            bar_length = format_length(bar_ft, bar_in)
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty,
+                        'bar_size': bar_size,
+                        'length': bar_length,
+                        'hook_left': 'none',
+                        'hook_right': 'none',
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': mark,
+                        'bar_type': bar_type,
+                        'description': f"{location} (fixed qty={qty})"
+                    }
+                ]
+            })
+            return entry
+
+        is_encasement_transverse = (
+            ('transverse' in sd or 'width' in sd)
+            and 'encasement' in f"{structure_ref or ''} {structure_label or ''} {location or ''}".lower()
+        )
+        if is_encasement_transverse and width_inches > 0:
+            loop_in = _compute_cage_loop_length_inches(
+                width_inches=width_inches,
+                length_inches=(thickness_inches if thickness_inches > 0 else width_inches),
+                callout=rebar_callout,
+                apply_cover_deduction=True,
+            )
+            bar_ft, bar_in = divmod(loop_in, 12)
+            bar_length = format_length(bar_ft, bar_in)
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty,
+                        'bar_size': bar_size,
+                        'length': bar_length,
+                        'hook_left': 'none',
+                        'hook_right': 'none',
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': mark,
+                        'bar_type': bar_type,
+                        'description': f"{location} (fixed qty={qty})"
+                    }
+                ]
+            })
+            return entry
+
+        explicit_body = _format_explicit_dimension_text(rebar_callout.get("dim_b"))
+        if explicit_body and (explicit_left_leg or explicit_right_leg):
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty,
+                        'bar_size': bar_size,
+                        'length': explicit_body,
+                        'hook_left': explicit_left_leg or 'none',
+                        'hook_right': explicit_right_leg or 'none',
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': mark,
+                        'bar_type': bar_type,
+                        'description': f"{location} (fixed qty={qty})"
+                    }
+                ]
+            })
+            if entry:
+                entry = _apply_support_height_rule(
+                    entry=entry,
+                    dimensions=dimensions,
+                    rebar_callout=rebar_callout,
+                    mat_top_bar_size=mat_top_bar_size,
+                    mat_bottom_bar_size=mat_bottom_bar_size,
+                )
+                entry = _prune_invalid_bars(entry) if entry else None
+            return entry
+
+        explicit_length = _extract_explicit_fixed_qty_length_text(rebar_callout)
+        if explicit_length:
+            marks = bar_marks or []
+            mark = marks[0] if marks else 'auto'
+            entry = _prune_invalid_bars({
+                'structure_ref': structure_ref,
+                'structure_label': structure_label,
+                'structure_dimensions': dims_display,
+                'bars': [
+                    {
+                        'quantity': qty,
+                        'bar_size': bar_size,
+                        'length': explicit_length,
+                        'hook_left': hook_left,
+                        'hook_right': hook_right,
+                        'location': location,
+                        'spacing': spacing_str,
+                        'bar_mark': mark,
+                        'bar_type': bar_type,
+                        'description': f"{location} (fixed qty={qty})"
+                    }
+                ]
+            })
+            if entry:
+                entry = _apply_support_height_rule(
+                    entry=entry,
+                    dimensions=dimensions,
+                    rebar_callout=rebar_callout,
+                    mat_top_bar_size=mat_top_bar_size,
+                    mat_bottom_bar_size=mat_bottom_bar_size,
+                )
+                entry = _prune_invalid_bars(entry) if entry else None
+            return entry
 
         # Robust fallback order for fixed-qty:
         # 1) preferred perpendicular dimension from spacing direction
@@ -1499,6 +2462,7 @@ def generate_bar_list_entry(
                     'location': location,
                     'spacing': spacing_str,
                     'bar_mark': mark,
+                    'bar_type': bar_type,
                     'description': f"{location} (fixed qty={qty})"
                 }
             ]
@@ -1542,6 +2506,7 @@ def generate_bar_list_entry(
                     'location': location,
                     'spacing': spacing_str,
                     'bar_mark': bar1_mark,
+                    'bar_type': bar_type,
                     'description': f"{location} perimeter"
                 },
                 {
@@ -1553,6 +2518,7 @@ def generate_bar_list_entry(
                     'location': location,
                     'spacing': spacing_str,
                     'bar_mark': bar2_mark,
+                    'bar_type': bar_type,
                     'description': f"{location} perimeter"
                 }
             ]
@@ -1601,6 +2567,7 @@ def generate_bar_list_entry(
                         'location': location,
                         'spacing': spacing_str,
                         'bar_mark': mark,
+                        'bar_type': bar_type,
                         'description': f"{location} @{spacing_str} EW"
                     }
                 ]
@@ -1657,6 +2624,7 @@ def generate_bar_list_entry(
                         'location': location,
                         'spacing': spacing_str,
                         'bar_mark': bar1_mark,
+                        'bar_type': bar_type,
                         'description': f"{location} @{spacing_str} EW"
                     }
                 ]
@@ -1676,6 +2644,7 @@ def generate_bar_list_entry(
                         'location': location,
                         'spacing': spacing_str,
                         'bar_mark': bar1_mark,
+                        'bar_type': bar_type,
                         'description': f"{location} @{spacing_str}"
                     },
                     {
@@ -1687,6 +2656,7 @@ def generate_bar_list_entry(
                         'location': location,
                         'spacing': spacing_str,
                         'bar_mark': bar2_mark,
+                        'bar_type': bar_type,
                         'description': f"{location} @{spacing_str}"
                     }
                 ]
@@ -1720,16 +2690,50 @@ def generate_bar_list_entry(
         if 'transverse' in sd_lower or 'width' in sd_lower:
             # Transverse: count tie rings along the length, each bar spans the width.
             qty = calculate_bar_quantity(eff_length, spacing_inches)
-            bar_feet, bar_inches = calculate_bar_length(width_inches)
+            if 'encasement' in f"{structure_ref or ''} {structure_label or ''} {location or ''}".lower() and width_inches > 0:
+                loop_in = _compute_cage_loop_length_inches(
+                    width_inches=width_inches,
+                    length_inches=(thickness_inches if thickness_inches > 0 else width_inches),
+                    callout=rebar_callout,
+                    apply_cover_deduction=True,
+                )
+                bar_feet, bar_inches = divmod(loop_in, 12)
+            else:
+                bar_feet, bar_inches = calculate_bar_length(width_inches)
         elif 'vertical' in sd_lower:
-            # Vertical: hoops / ties spaced along the cage HEIGHT (the "length" dimension
-            # of the cage element).  Each hoop's cut-length is derived from the cage
-            # cross-section width.  This mirrors "transverse" logic but on the vertical axis.
-            count_dim = (length_inches if length_inches > 0
-                         else (thickness_inches if thickness_inches > 0
+            # Vertical: hoops / ties spaced along the cage HEIGHT.
+            # For cage structures the LLM stores the plan-view footprint in
+            # `length` / `width` (e.g. 3ft × 3ft) and the cage DEPTH in
+            # `thickness` (e.g. 6ft).  We must count along the depth, so
+            # `thickness_inches` takes priority over `length_inches`.
+            # Fallback chain: thickness → length → width.
+            count_dim = (thickness_inches if thickness_inches > 0
+                         else (length_inches if length_inches > 0
                                else eff_width))
+            # Zone override: some callouts restrict their zone to a sub-length
+            # (e.g. "within first 6in", "top 12in seismic zone").
+            # Parse that zone from notes and cap count_dim accordingly.
+            zone_in = _extract_zone_length_inches(rebar_callout.get('notes'))
+            if zone_in > 0:
+                count_dim = min(count_dim, zone_in)
             qty = calculate_bar_quantity(count_dim, spacing_inches)
-            bar_feet, bar_inches = calculate_bar_length(width_inches)
+            # Hoop/tie bar length = cage cross-section perimeter, not a single side.
+            # The LLM provides dim_a / dim_b for the hoop ring dimensions.
+            # For rectangular: perimeter = 2×(A + B) using inner dims (after cover deduction).
+            # For round: perimeter = π × OD (using inner diameter after cover).
+            # Fallback: if dim_a/dim_b absent, use 4 × (width - clearance) for square cage.
+            loc_lower_v = str(location or '').lower()
+            _is_hoop_bar = any(tok in loc_lower_v for tok in ['hoop', 'ring', 'tie', 'stirrup'])
+            if _is_hoop_bar and width_inches > 0:
+                loop_in = _compute_cage_loop_length_inches(
+                    width_inches=width_inches,
+                    length_inches=length_inches,
+                    callout=rebar_callout,
+                    apply_cover_deduction=True,
+                )
+                bar_feet, bar_inches = divmod(loop_in, 12)
+            else:
+                bar_feet, bar_inches = calculate_bar_length(width_inches)
         else:
             # Longitudinal or default: count bar rows across the width, each bar runs the length.
             qty = calculate_bar_quantity(eff_width, spacing_inches)
@@ -1751,6 +2755,7 @@ def generate_bar_list_entry(
                     'location': location,
                     'spacing': spacing_str,
                     'bar_mark': mark,
+                    'bar_type': bar_type,
                     'description': f"{location} @{spacing_str}"
                 }
             ]
@@ -1843,6 +2848,48 @@ def _extract_marks_from_text(text: Optional[str]) -> List[str]:
     return out
 
 
+def _normalize_callout_location_family(location: Optional[str]) -> str:
+    text = re.sub(r"[^a-z0-9]+", " ", str(location or "").lower()).strip()
+    if not text:
+        return ""
+    if "top of wall" in text:
+        return "top_of_wall"
+    if "bottom mat" in text:
+        return "bottom_mat"
+    if "wall spreader" in text:
+        return "wall_spreaders"
+    if "standee" in text:
+        return "standees"
+    if "pipe opening" in text:
+        return "pipe_opening_bars"
+    if "foundation hor" in text:
+        return "foundation_horizontal"
+    if "wall hor" in text or "wall horizontal" in text:
+        return "wall_horizontal"
+    if "footing trans" in text:
+        return "footing_transverse"
+    if "footing long" in text:
+        return "footing_longitudinal"
+    if "d bars" in text and "invert" in text:
+        return "d_bars_top_invert"
+    if (
+        "wall vertical" in text
+        or "vertical wall" in text
+        or re.search(r"\bverts?\b", text)
+        or "c bars" in text
+    ):
+        return "wall_vertical"
+    return text
+
+
+def _callout_family_signature(callout: Dict[str, Any]) -> Tuple[str, str, str]:
+    return (
+        str(callout.get("bar_size") or "").strip().lower(),
+        _normalize_callout_location_family(callout.get("location")),
+        str(callout.get("spacing_direction") or "").strip().lower(),
+    )
+
+
 def _recover_bar_marks_for_callout(callout: Dict[str, Any]) -> List[str]:
     """
     Recover missing callout marks from available callout text fields.
@@ -1851,6 +2898,14 @@ def _recover_bar_marks_for_callout(callout: Dict[str, Any]) -> List[str]:
     - We only recover when parsed `bar_marks` is empty.
     - We do not fabricate synthetic IDs; we only extract explicit mark-like tokens.
     """
+    recovered_schedule_mark = _recover_schedule_row_mark(callout)
+    evidence = str(callout.get("evidence_text") or "")
+    row_id: Optional[str] = None
+    if "|" in evidence:
+        cells = [str(part).strip() for part in evidence.split("|") if str(part).strip()]
+        if cells and re.fullmatch(r"\d{3,4}", cells[0]):
+            row_id = cells[0].upper()
+
     marks = callout.get("bar_marks", [])
     if marks:
         # Normalize existing marks for stability.
@@ -1858,11 +2913,32 @@ def _recover_bar_marks_for_callout(callout: Dict[str, Any]) -> List[str]:
         seen = set()
         for raw in marks:
             mk = str(raw or "").strip().upper()
-            if re.fullmatch(r"[A-Z]?\d{3,4}", mk) and mk not in seen:
+            # Accept: optional letter + 1-4 digits (covers both plan marks and
+            # schedule marks like "810", "1", "A4" as well as "A004").
+            if re.fullmatch(r"[A-Z]?\d{1,4}", mk) and mk not in seen:
                 seen.add(mk)
                 norm.append(mk)
+        if row_id and norm and set(norm) == {row_id}:
+            if recovered_schedule_mark:
+                return [recovered_schedule_mark]
+            norm = []
         if norm:
             return norm
+
+    # For bar-schedule / fixed_qty rows, try the singular bar_mark field first
+    # using a direct value read (no keyword-context requirement).  LLMs sometimes
+    # populate bar_mark (singular) instead of bar_marks on tabular schedule pages.
+    singular = str(callout.get("bar_mark") or "").strip()
+    bar_type_val = str(callout.get("bar_type") or "").strip().lower()
+    if singular and bar_type_val == "fixed_qty":
+        mk = singular.upper()
+        if row_id and mk == row_id:
+            if recovered_schedule_mark:
+                return [recovered_schedule_mark]
+            mk = ""
+        # Accept any alphanumeric token 1-6 chars that looks like a schedule mark.
+        if re.fullmatch(r"[A-Z]{0,2}\d{1,4}", mk):
+            return [mk]
 
     text_fields = [
         callout.get("bar_mark"),      # some models return singular bar_mark
@@ -2027,14 +3103,385 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
     """
     barlist = []
 
-    structures = extracted_data.get('structures', [])
+    structures = [s for s in (extracted_data.get('structures') or []) if isinstance(s, dict)]
 
     for structure in structures:
         structure_ref = structure.get('structure_ref')
         structure_label = structure.get('structure_label')
-        dimensions = structure.get('dimensions', {})
-        rebar_callouts = structure.get('rebar_callouts', [])
+        element_type = str(structure.get('element_type') or '').strip().lower()
+        raw_dimensions = structure.get('dimensions')
+        dimensions = dict(raw_dimensions) if isinstance(raw_dimensions, dict) else {}
+
+        # ── Slab-like guard: clear footing_extension ──────────────────────────
+        # Footing extensions describe how far slab reinforcing extends INTO an
+        # adjacent footing — valid only for foundation/footing element types.
+        # Slab-on-grade, equipment floors, concrete pads, and similar monolithic
+        # slabs have no separate footing; the LLM sometimes hallucinates a
+        # footing_extension from construction notes (e.g. "EXTEND REINFORCING
+        # 1/2\" MIN INTO PAD"), which inflates every bar-count run.
+        # Only honour footing_extension for genuine footing/foundation structures.
+        _FOOTING_EXT_ALLOWED_TYPES = {
+            'foundation', 'footing', 'grade_beam', 'concrete_pad', 'equipment_pad',
+        }
+        if (dimensions.get('footing_extension')
+                and element_type not in _FOOTING_EXT_ALLOWED_TYPES):
+            logger.info(
+                "Clearing footing_extension='%s' for slab_on_grade '%s' — "
+                "not applicable to monolithic slab.",
+                dimensions['footing_extension'],
+                structure_label or structure_ref or "unknown",
+            )
+            dimensions = dict(dimensions)
+            dimensions['footing_extension'] = None
+
+        rebar_callouts: List[Dict[str, Any]] = [
+            dict(callout)
+            for callout in (structure.get('rebar_callouts') or [])
+            if isinstance(callout, dict)
+        ]
         structure_entries: List[Dict[str, Any]] = []
+
+        # ── Pre-processing pass: normalize callouts before any dedup/compute ──
+
+        # 1. bar_size normalization: fix "N#M" → bar_size="#M", quantity=N.
+        #    The LLM sometimes reads "12#4 VERTS" as bar_size="12#4", quantity=1
+        #    instead of bar_size="#4", quantity=12.
+        # re is imported at module top — no need to re-import here
+        _normalized = []
+        for _c in rebar_callouts:
+            _c = dict(_c)  # shallow copy so we don't mutate original
+            _bs = str(_c.get('bar_size') or '')
+            _m = re.match(r'^(\d+)\s*#\s*(\d+)$', _bs.strip())
+            if _m:
+                _embedded_qty = int(_m.group(1))
+                _clean_size = '#' + _m.group(2)
+                _orig_qty = _c.get('quantity') or 1
+                _c['bar_size'] = _clean_size
+                _c['quantity'] = _embedded_qty * _orig_qty
+                logger.info(
+                    "bar_size normalization: '%s' qty=%s → bar_size='%s' qty=%s",
+                    _bs, _orig_qty, _clean_size, _c['quantity']
+                )
+            _normalized.append(_c)
+        rebar_callouts = _normalized
+
+        # 1a. Embedded qty-size recovery from notes/evidence: fix OCR/LLM cases like
+        #     "#8#4" or "#19#4" where the first number was incorrectly stored as
+        #     bar_size instead of quantity.
+        _EMBEDDED_QTY_SIZE = re.compile(r'\b#?(\d{1,3})\s*#\s*(\d{1,2})\b')
+        _recovered_embedded = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _text = f"{_c.get('evidence_text') or ''} {_c.get('notes') or ''}"
+            _cur_size = str(_c.get('bar_size') or '').strip().replace(' ', '')
+            _cur_qty = _c.get('quantity') or 0
+            for _m in _EMBEDDED_QTY_SIZE.finditer(_text):
+                _qty_token, _size_token = _m.group(1), _m.group(2)
+                if _cur_size != f"#{_qty_token}" and not (_cur_size == "" and not _cur_qty):
+                    continue
+                _c['bar_size'] = f"#{_size_token}"
+                if not _cur_qty or _c.get('bar_type') == 'grid':
+                    _c['quantity'] = int(_qty_token)
+                    _c['bar_type'] = 'fixed_qty'
+                logger.info(
+                    "embedded qty-size recovery: size='%s' text→ qty=%s bar_size='#%s' for '%s' loc='%s'",
+                    _cur_size or "<blank>",
+                    _qty_token,
+                    _size_token,
+                    structure_label or structure_ref or "unknown",
+                    _c.get('location'),
+                )
+                break
+            _recovered_embedded.append(_c)
+        rebar_callouts = _recovered_embedded
+
+        # 1b. Notes-to-quantity promotion: when the LLM correctly captures a stated
+        #     count in the `notes` text but leaves quantity=null and bar_type="grid",
+        #     promote the count from notes into quantity and flip to fixed_qty.
+        #
+        #     Pattern: notes contains "N #M" or "N#M" where N is a small integer
+        #     (≤500) and M matches the callout's bar_size. This targets cases like
+        #     Seamair where evidence_text="10 #5" ended up only in notes, not qty.
+        #
+        #     Safety guards: only promote when ALL of these hold:
+        #       - bar_type is "grid" AND quantity is null/0
+        #       - notes contains an unambiguous "N #M" or "N#M" token
+        #       - N ≤ 500 (larger numbers are likely bar marks, not quantities)
+        #       - The #M in notes matches this callout's bar_size (or bar_size is null)
+        _notes_promoted = []
+        _QTY_IN_NOTES = re.compile(
+            r'\b(\d{1,3})\s*[Ff]?#\s*(\d{1,2})\b'
+        )
+        _DETAIL_REF_CONTEXT = re.compile(
+            r'(?:per\s+)?(?:detail|dtl|sheet|ref(?:erence)?)\s*$',
+            re.IGNORECASE,
+        )
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            if _c.get('bar_type') == 'grid' and not (_c.get('quantity') or 0):
+                _notes_text = str(_c.get('notes') or '') + ' ' + str(_c.get('evidence_text') or '')
+                _bs_clean = str(_c.get('bar_size') or '').strip().lstrip('#')
+                for _nm in _QTY_IN_NOTES.finditer(_notes_text):
+                    _n_qty, _n_size = int(_nm.group(1)), _nm.group(2)
+                    _context_before = _notes_text[max(0, _nm.start() - 20):_nm.start()]
+                    if _DETAIL_REF_CONTEXT.search(_context_before):
+                        continue  # "Detail 5 #4" is a cross-reference, not a quantity
+                    if _n_qty > 500:
+                        continue  # likely a bar mark, not a quantity
+                    if _bs_clean and _bs_clean != _n_size:
+                        continue  # size mismatch — not for this callout
+                    # Guard: skip if the digit token is immediately preceded by '#'
+                    # (e.g. "#4 #4" → the first "4" in "#4" is not a standalone count)
+                    if _nm.start() > 0 and _notes_text[_nm.start() - 1] == '#':
+                        continue
+                    # Promote
+                    _c['quantity'] = _n_qty
+                    _c['bar_type'] = 'fixed_qty'
+                    logger.info(
+                        "notes-to-qty promotion: '%s' loc='%s' → qty=%d from notes text",
+                        structure_label or structure_ref or "unknown",
+                        _c.get('location'), _n_qty,
+                    )
+                    break  # use first match only
+            _notes_promoted.append(_c)
+        rebar_callouts = _notes_promoted
+
+        # 1c. f#N normalization: strip "f" prefix from bar_size (e.g., "f#4" → "#4").
+        #     Some barlists prefix the size with "f" for fabricated/field bars.
+        _fnorm = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _bs = str(_c.get('bar_size') or '')
+            if re.match(r'^[Ff]#\d', _bs):
+                _c['bar_size'] = '#' + _bs.lstrip('fF#').lstrip('#')
+                logger.info("f#N normalization: '%s' → '%s'", _bs, _c['bar_size'])
+            _fnorm.append(_c)
+        rebar_callouts = _fnorm
+
+        # 1d. Fixed-qty schedule-row recovery: some tabular rows contain both the
+        # actual quantity and a far-right total/weight column. The LLM can pick
+        # the larger far-right number as `quantity` (e.g. 1922 instead of 34).
+        # Recover the deterministic quantity from the schedule row text when the
+        # extracted quantity is clearly implausible relative to the row fields.
+        _schedule_qty_fixed = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _raw_qty = _c.get("quantity")
+            try:
+                _raw_qty_int = int(float(_raw_qty)) if _raw_qty is not None else 0
+            except Exception:
+                _raw_qty_int = 0
+            _recovered_qty = _recover_schedule_row_quantity(_c)
+            if _recovered_qty and (
+                _raw_qty_int <= 0
+                or _raw_qty_int >= max(100, _recovered_qty * 2)
+            ):
+                logger.info(
+                    "schedule-row qty recovery: '%s' loc='%s' qty=%s → %s from evidence row",
+                    structure_label or structure_ref or "unknown",
+                    _c.get("location"),
+                    _raw_qty,
+                    _recovered_qty,
+                )
+                _c["quantity"] = _recovered_qty
+            _schedule_qty_fixed.append(_c)
+        rebar_callouts = _schedule_qty_fixed
+
+        # 1e. Fixed-qty legend-row recovery from explicit evidence text.
+        #
+        # Targets two recurring failure modes:
+        # - bracketed U-bar rows like "14 #5  1-4 [7-2] 1-4  @12oc double mat EW"
+        #   where the LLM drops one leg and sometimes halves the quantity.
+        # - straight counted rows like "3 #5  7-0  @12oc mat EW" that should stay
+        #   straight instead of inheriting generic mat hooks later.
+        _fixed_qty_rows_recovered = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _text = f"{_c.get('evidence_text') or ''} {_c.get('notes') or ''}".lower()
+            _current_qty = int(float(_c.get("quantity") or 0)) if (_c.get("quantity") or 0) else 0
+            _leading_qty = _recover_leading_fixed_qty_quantity(_c)
+            if _leading_qty and (_current_qty <= 0 or _leading_qty > _current_qty):
+                if (
+                    _current_qty <= 0
+                    or _leading_qty == (_current_qty * 2)
+                    or "bars total" in _text
+                    or "double mat" in _text
+                ):
+                    logger.info(
+                        "fixed-qty leading-count recovery: '%s' loc='%s' qty=%s → %s from evidence text",
+                        structure_label or structure_ref or "unknown",
+                        _c.get("location"),
+                        _c.get("quantity"),
+                        _leading_qty,
+                    )
+                    _c["quantity"] = _leading_qty
+
+            _ubr = _recover_bracketed_u_bar_dims(_c)
+            if _ubr:
+                _c.update(_ubr)
+                _c["bend_chart_type"] = "2"
+                if str(_c.get("location") or "").strip().lower() == "mat" and "double mat" in _text:
+                    _c["location"] = "double mat"
+                logger.info(
+                    "bracketed U-bar recovery: '%s' loc='%s' dims=(%s, %s, %s)",
+                    structure_label or structure_ref or "unknown",
+                    _c.get("location"),
+                    _c.get("dim_a"),
+                    _c.get("dim_b"),
+                    _c.get("dim_g"),
+                )
+            elif str(_c.get("location") or "").strip().lower() == "mat" and "double mat" in _text:
+                _c["location"] = "double mat"
+
+            _spacing_override = _recover_fixed_qty_spacing_override(_c)
+            if _spacing_override:
+                _current_spacing = str(_c.get("spacing") or "").strip()
+                if _current_spacing != _spacing_override:
+                    logger.info(
+                        "fixed-qty spacing recovery: '%s' loc='%s' spacing=%s → %s from evidence text",
+                        structure_label or structure_ref or "unknown",
+                        _c.get("location"),
+                        _c.get("spacing"),
+                        _spacing_override,
+                    )
+                    _c["spacing"] = _spacing_override
+            elif _should_clear_fixed_qty_spacing(_c):
+                logger.info(
+                    "fixed-qty spacing cleared: '%s' loc='%s' spacing=%s treated as explicit bar length",
+                    structure_label or structure_ref or "unknown",
+                    _c.get("location"),
+                    _c.get("spacing"),
+                )
+                _c["spacing"] = None
+            _fixed_qty_rows_recovered.append(_c)
+        rebar_callouts = _fixed_qty_rows_recovered
+
+        # 2. Drop hardware callouts: anchor rods, anchor bolts, threaded rods.
+        #    These are structural hardware not rebar and must never produce bar rows.
+        _HARDWARE_PATTERNS = (
+            'anchor rod', 'anchor bolt', 'threaded rod', 'anchor rods',
+            'anchor bolts', 'threaded rods', 'seismic hook', 'seismic hooks',
+        )
+        _before_hw = len(rebar_callouts)
+        rebar_callouts = [
+            _c for _c in rebar_callouts
+            if not any(
+                _hw in str(_c.get('location') or '').lower() or
+                _hw in str(_c.get('notes') or '').lower()
+                for _hw in _HARDWARE_PATTERNS
+            )
+        ]
+        if len(rebar_callouts) < _before_hw:
+            logger.info(
+                "Dropped %d hardware callout(s) (anchor rods/bolts/threaded rods) for '%s'.",
+                _before_hw - len(rebar_callouts), structure_label or structure_ref or "unknown"
+            )
+
+        # 3. Dominant-vert dedup: when two or more fixed_qty callouts target the
+        #    same cage location (e.g., "vertical longitudinal") because the LLM
+        #    extracted both an anchor-rod count AND a vert-bar count, keep only
+        #    the callout with the highest quantity (the governing vert count).
+        #    This runs after hardware dropping so truly duplicate vert entries
+        #    (e.g., from a TYP annotation vs explicit count) are resolved.
+        _vert_locs = {'vertical longitudinal', 'vertical rebar', 'vertical bars',
+                      'vert', 'verts'}
+        _vert_callouts = [
+            (_i, _c) for _i, _c in enumerate(rebar_callouts)
+            if str(_c.get('location') or '').strip().lower() in _vert_locs
+            and _c.get('bar_type') == 'fixed_qty'
+        ]
+        if len(_vert_callouts) > 1:
+            # Keep only the one with the highest quantity.
+            _best_idx = max(_vert_callouts, key=lambda x: (x[1].get('quantity') or 0))[0]
+            _drop_vert_idxs = {_i for _i, _ in _vert_callouts if _i != _best_idx}
+            if _drop_vert_idxs:
+                logger.info(
+                    "Dominant-vert dedup: keeping callout idx=%d qty=%s for '%s', "
+                    "dropping %d lower-qty vert callout(s).",
+                    _best_idx,
+                    rebar_callouts[_best_idx].get('quantity'),
+                    structure_label or structure_ref or "unknown",
+                    len(_drop_vert_idxs),
+                )
+                rebar_callouts = [
+                    _c for _i, _c in enumerate(rebar_callouts)
+                    if _i not in _drop_vert_idxs
+                ]
+
+        # 4. Multi-zone hoop merge: when the LLM emits 2+ fixed_qty hoop callouts
+        #    with the same (bar_size, location) but different spacings (one per zone),
+        #    merge them into ONE callout by summing quantities minus shared-boundary hoops.
+        #    Formula: total = sum(zone_quantities) - (num_zones - 1)
+        #    This handles "first 6in @3in OC, then @12in OC" → 3 + 6 - 1 = 8 hoops.
+        _HOOP_LOC_TOKENS = ('hoop', 'ring', 'spiral', 'lateral', 'tie', 'stirrup')
+        _hoop_groups2: Dict[tuple, list] = {}
+        for _i2, _c2 in enumerate(rebar_callouts):
+            _loc2 = str(_c2.get('location') or '').strip().lower()
+            if (_c2.get('bar_type') == 'fixed_qty'
+                    and any(_t in _loc2 for _t in _HOOP_LOC_TOKENS)
+                    and (_c2.get('quantity') or 0) > 0):
+                _key2 = (
+                    str(_c2.get('bar_size') or '').strip().lower(),
+                    _loc2,
+                )
+                _hoop_groups2.setdefault(_key2, []).append((_i2, _c2))
+
+        _merge_replace: Dict[int, Dict[str, Any]] = {}   # idx → merged callout
+        _merge_drop: set = set()               # idx to remove
+
+        for _hkey2, _hlist in _hoop_groups2.items():
+            if len(_hlist) <= 1:
+                continue
+            _hspacings = {_c3.get('spacing') for _, _c3 in _hlist}
+            if len(_hspacings) <= 1:
+                continue  # identical spacings → leave to existing dedup
+            _raw_sum = sum(_c3.get('quantity') or 0 for _, _c3 in _hlist)
+            _n_shared = len(_hlist) - 1
+            _merged_qty = max(1, _raw_sum - _n_shared)
+            # Keep the callout with the smallest (tightest) spacing; merge into it.
+            _best_i, _best_c = min(
+                _hlist,
+                key=lambda x: parse_spacing(str(x[1].get('spacing') or '99in'))
+            )
+            _mc = dict(_best_c)
+            _mc['quantity'] = _merged_qty
+            _mc['notes'] = (
+                (str(_mc.get('notes') or '') + ' ').strip()
+                + f'[merged {len(_hlist)} zones: {_raw_sum}-{_n_shared}={_merged_qty}]'
+            )
+            _merge_replace[_best_i] = _mc
+            for _di, _ in _hlist:
+                if _di != _best_i:
+                    _merge_drop.add(_di)
+            logger.info(
+                "Multi-zone hoop merge '%s' loc='%s': %d zones → qty=%d "
+                "(raw sum=%d - %d shared boundary)",
+                structure_label or structure_ref or "unknown",
+                _hkey2[1], len(_hlist), _merged_qty, _raw_sum, _n_shared,
+            )
+
+        if _merge_replace or _merge_drop:
+            rebar_callouts = [
+                _merge_replace.get(_mi, _mc2)
+                for _mi, _mc2 in enumerate(rebar_callouts)
+                if _mi not in _merge_drop
+            ]
+
+        # 5. Rack brace bar_size normalization: rack braces are always #4 in practice.
+        #    The LLM sometimes inherits the vert bar size (#5, #6) for the rack brace,
+        #    but all observed gold barlists use #4 for rack braces regardless of vert size.
+        _RACK_LOCS = {'rack brace', 'rack braces', 'u-bar brace', 'u-bar', 'brace'}
+        for _c in rebar_callouts:
+            _cloc = str(_c.get('location') or '').strip().lower()
+            if _cloc in _RACK_LOCS and str(_c.get('bar_size') or '').strip() != '#4':
+                _old_bs = _c.get('bar_size')
+                _c['bar_size'] = '#4'
+                logger.info(
+                    "Rack brace bar_size normalized: %s → #4 for '%s'",
+                    _old_bs, structure_label or structure_ref or "unknown",
+                )
+
+        # ── End pre-processing ──
 
         # Traceability fields (Step 3/9): plan_view_ref, governing_detail_ref,
         # section_ref are extracted by the LLM from detail callout bubbles,
@@ -2067,8 +3514,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         # Exception: fixed_qty callouts that differ by quantity are NOT
         # duplicates — each one is a distinct explicitly-counted bar group.
         # We include quantity in the key for fixed_qty to preserve them.
-        seen_callout_keys: set = set()
-        unique_callouts = []
+        seen_callout_keys: set[tuple[Any, ...]] = set()
+        unique_callouts: List[Dict[str, Any]] = []
         for callout in rebar_callouts:
             bar_type_val = callout.get('bar_type', 'grid')
             key: tuple
@@ -2098,40 +3545,232 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                 )
         rebar_callouts = unique_callouts
 
+        # Multi-spacing dedup: when the LLM extracts the same (bar_size, location)
+        # as grid bars with DIFFERENT spacings (e.g., @10in and @6in for "top mat"),
+        # it typically means two views of the same structure show slightly different
+        # notation. Keep only the callout with the SMALLEST spacing (governing/most
+        # conservative) to prevent double-counting.
+        _grid_by_loc: Dict[Tuple[str, str, str], list] = {}
+        for c in rebar_callouts:
+            if c.get('bar_type') == 'grid':
+                k = (
+                    str(c.get('bar_size') or '').strip().lower(),
+                    str(c.get('spacing_direction') or '').strip().lower(),
+                    str(c.get('location') or '').strip().lower(),
+                )
+                _grid_by_loc.setdefault(k, []).append(c)
+        _grid_drop: set = set()
+        for k, callouts in _grid_by_loc.items():
+            if len(callouts) <= 1:
+                continue
+            # Pick the one with the smallest parsed spacing (most bars)
+            best = min(callouts, key=lambda c: parse_spacing(str(c.get('spacing') or '12in')))
+            for c in callouts:
+                if c is not best:
+                    _grid_drop.add(id(c))
+                    logger.info(
+                        "Dropping duplicate grid callout for '%s' loc='%s' sp=%s "
+                        "(keeping sp=%s as governing).",
+                        structure_label or structure_ref or "unknown",
+                        c.get('location'), c.get('spacing'), best.get('spacing'),
+                    )
+        if _grid_drop:
+            rebar_callouts = [c for c in rebar_callouts if id(c) not in _grid_drop]
+
+        # ── Sanity check pass ──────────────────────────────────────────────────
+        # Catch catastrophic LLM extraction errors before they produce absurd bars.
+        # Each check logs a warning and either corrects the value or flags for review.
+        #
+        # Rules:
+        #   S1. Quantity > 500 on a non-schedule page → almost certainly a bar mark
+        #       misread as quantity. Zero it out and flip to grid (let calculator compute).
+        #   S2. Bar size > #18 → doesn't exist in ASTM. Cap at #18 and flag review.
+        #   S3. Spacing < 1in or > 60in → clearly wrong. Flag for review.
+        #   S4. quantity < 0 → nonsensical. Set to null.
+        #
+        # We detect "schedule page" using recovered/validated marks, not raw
+        # `bar_marks`. Raw values can still be schedule row IDs like "0006",
+        # which should NOT disable the absurd-quantity sanity guard.
+        _validated_marks_per_callout = [
+            _recover_bar_marks_for_callout(c) for c in rebar_callouts
+        ]
+        _is_schedule_page = any(bool(_marks) for _marks in _validated_marks_per_callout)
+        _VALID_BAR_SIZES = {str(n) for n in range(2, 19)}  # #2 through #18
+
+        _sanity_checked = []
+        for _c in rebar_callouts:
+            _c = dict(_c)
+            _qty = _c.get('quantity')
+            _bs_raw = str(_c.get('bar_size') or '').strip().lstrip('#')
+            _sp_raw = _c.get('spacing')
+
+            # S1: absurd quantity
+            if (
+                isinstance(_qty, (int, float))
+                and _qty > 500
+                and not _is_schedule_page
+                and not _is_linear_run_callout(_c, structure_ref, structure_label)
+            ):
+                logger.warning(
+                    "SANITY S1: quantity=%s for '%s' loc='%s' looks like a bar mark — "
+                    "resetting to null, bar_type→grid.",
+                    _qty, structure_label or structure_ref or "unknown", _c.get('location'),
+                )
+                _c['quantity'] = None
+                _c['bar_type'] = 'grid'
+                _c.setdefault('needs_review', True)
+                _c['needs_review_reason'] = (
+                    _c.get('needs_review_reason') or ''
+                ) + f' [sanity: qty={_qty} reset — likely bar mark]'
+
+            # S2: invalid bar size
+            if _bs_raw and _bs_raw not in _VALID_BAR_SIZES and not _bs_raw.startswith('f'):
+                try:
+                    _size_int = int(_bs_raw)
+                    if _size_int > 18:
+                        logger.warning(
+                            "SANITY S2: bar_size='#%s' > #18 for '%s' — flagging review.",
+                            _bs_raw, structure_label or structure_ref or "unknown",
+                        )
+                        _c.setdefault('needs_review', True)
+                        _c['needs_review_reason'] = (
+                            _c.get('needs_review_reason') or ''
+                        ) + f' [sanity: bar_size=#{_bs_raw} > #18]'
+                except ValueError:
+                    pass
+
+            # S3: impossible spacing
+            if _sp_raw:
+                try:
+                    _sp_num = float(re.sub(r'[^0-9.]', '', str(_sp_raw)))
+                    if _sp_num > 0 and (_sp_num < 1 or _sp_num > 60):
+                        logger.warning(
+                            "SANITY S3: spacing='%s' out of range for '%s' loc='%s' — flagging.",
+                            _sp_raw, structure_label or structure_ref or "unknown", _c.get('location'),
+                        )
+                        _c.setdefault('needs_review', True)
+                        _c['needs_review_reason'] = (
+                            _c.get('needs_review_reason') or ''
+                        ) + f' [sanity: spacing={_sp_raw} out of range]'
+                except (ValueError, TypeError):
+                    pass
+
+            # S4: negative quantity
+            if isinstance(_qty, (int, float)) and _qty < 0:
+                logger.warning(
+                    "SANITY S4: negative quantity=%s for '%s' — resetting to null.",
+                    _qty, structure_label or structure_ref or "unknown",
+                )
+                _c['quantity'] = None
+
+            _sanity_checked.append(_c)
+        rebar_callouts = _sanity_checked
+
         # Prefer-explicit rule: when the LLM returns BOTH a grid (null-quantity)
-        # callout AND explicit fixed_qty callouts for the same (bar_size, location),
-        # discard the grid callout.  This handles a common nondeterminism pattern:
-        # the model sometimes emits a grid callout with no explicit count alongside
-        # one or more fixed_qty callouts that already capture the same bars from
-        # explicit drawing labels. Keeping the grid callout produces extra rows
-        # (the grid each-way branch emits TWO rows — one per direction) that inflate
-        # the prediction and hurt precision without adding any TP.
+        # callout AND explicit fixed_qty callouts for the same
+        # (bar_size, location, spacing_direction), discard the grid callout.
+        # This handles a common nondeterminism pattern: the model sometimes emits
+        # a grid callout with no explicit count alongside one or more fixed_qty
+        # callouts that already capture the same bars from explicit drawing labels.
+        # Keeping the grid callout produces extra rows that inflate the prediction.
+        #
+        # P2-A FIX: Key now includes spacing_direction so a fixed_qty "longitudinal"
+        # callout does NOT suppress a grid "transverse" callout at the same location.
+        # (Previously "(bar_size, location)" was too coarse — it dropped both
+        # directions when only one direction had an explicit count.)
         #
         # Safety: we only drop the grid callout when at least one fixed_qty callout
-        # with an explicit positive quantity shares the same (bar_size, location).
+        # with an explicit positive quantity shares the same
+        # (bar_size, location, spacing_direction).
         _explicit_covered: set = set()
         for c in rebar_callouts:
             if c.get('bar_type') == 'fixed_qty' and (c.get('quantity') or 0) > 0:
                 _explicit_covered.add((
                     str(c.get('bar_size') or '').strip().lower(),
                     str(c.get('location') or '').strip().lower(),
+                    str(c.get('spacing_direction') or '').strip().lower(),
                 ))
-        if _explicit_covered:
+
+        # P2-B: Marked-barlist rule — if ANY fixed_qty callout for this structure has
+        # an explicit bar mark (non-empty bar_marks list), the LLM extracted from a
+        # real barlist/schedule.  In that case, drop ALL null-qty grid callouts for
+        # this structure regardless of bar_size/location — the barlist rows ARE the
+        # complete extraction, and any general "@N oc" grid callouts are phantom extras.
+        _has_marked_barlist = any(
+            c.get('bar_type') == 'fixed_qty'
+            and bool(_marks)
+            for c, _marks in zip(rebar_callouts, _validated_marks_per_callout)
+        )
+
+        # P2-C: Family-aware dedup for marked structures — when a structure has
+        # marked barlist rows for a given (bar_size, location family, direction),
+        # drop auto/unmarked fixed_qty rows only for that SAME family.
+        #
+        # Why this matters:
+        # - The new legend-row recovery pass can add a marked "#5 wall vertical"
+        #   row while the sheet still legitimately contains an unmarked "#5 top
+        #   of wall" row.
+        # - Old bar-size-only suppression would incorrectly delete the top-of-wall
+        #   row just because both rows happened to be #5.
+        _marked_callout_families: set = set()
+        if _has_marked_barlist:
+            for c, bm in zip(rebar_callouts, _validated_marks_per_callout):
+                if (
+                    c.get('bar_type') == 'fixed_qty'
+                    and bm
+                    and not all(str(m).strip().upper() in ('AUTO', '') for m in bm)
+                ):
+                    _marked_callout_families.add(_callout_family_signature(c))
+
+        if _explicit_covered or _has_marked_barlist:
             filtered_callouts = []
             for c in rebar_callouts:
                 if c.get('bar_type') == 'grid' and c.get('quantity') is None:
-                    key = (
-                        str(c.get('bar_size') or '').strip().lower(),
-                        str(c.get('location') or '').strip().lower(),
-                    )
-                    if key in _explicit_covered:
+                    # P2-B: drop all null-qty grid callouts when structure has a barlist
+                    if _has_marked_barlist:
                         logger.info(
-                            "Dropping grid/null callout for '%s' loc='%s' — "
-                            "explicit fixed_qty callout already covers these bars.",
+                            "Marked-barlist rule: dropping grid/null callout for '%s' "
+                            "loc='%s' — structure has explicit marked barlist rows.",
                             structure_label or structure_ref or "unknown",
                             c.get('location'),
                         )
                         continue
+                    # P2-A: drop only when same (bar_size, location, spacing_direction)
+                    key = (
+                        str(c.get('bar_size') or '').strip().lower(),
+                        str(c.get('location') or '').strip().lower(),
+                        str(c.get('spacing_direction') or '').strip().lower(),
+                    )
+                    if key in _explicit_covered:
+                        logger.info(
+                            "Dropping grid/null callout for '%s' loc='%s' dir='%s' — "
+                            "explicit fixed_qty callout already covers these bars.",
+                            structure_label or structure_ref or "unknown",
+                            c.get('location'),
+                            c.get('spacing_direction'),
+                        )
+                        continue
+
+                # P2-C: drop auto fixed_qty rows only when a marked row of the
+                # same family exists.
+                elif _marked_callout_families:
+                    bm = _recover_bar_marks_for_callout(c)
+                    _is_auto = (
+                        not bm
+                        or all(str(m).strip().upper() in ('AUTO', '') for m in bm)
+                    )
+                    _family = _callout_family_signature(c)
+                    if _is_auto and _family in _marked_callout_families:
+                        logger.info(
+                            "P2-C: dropping auto fixed_qty callout for '%s' bar_size='%s' "
+                            "loc='%s' dir='%s' — marked barlist row already covers this family.",
+                            structure_label or structure_ref or "unknown",
+                            c.get('bar_size'),
+                            c.get('location'),
+                            c.get('spacing_direction'),
+                        )
+                        continue
+
                 filtered_callouts.append(c)
             rebar_callouts = filtered_callouts
 
@@ -2169,6 +3808,21 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                         bar_row.setdefault("source_details", _source_details)
                     if _row_bbox:
                         bar_row.setdefault("row_bbox", _row_bbox)
+                    if callout.get("evidence_text"):
+                        bar_row.setdefault("evidence_text", callout.get("evidence_text"))
+                    if callout.get("source_evidence"):
+                        bar_row.setdefault("source_evidence", callout.get("source_evidence"))
+                    if callout.get("conflicts"):
+                        bar_row.setdefault("conflicts", callout.get("conflicts"))
+                    if callout.get("resolved_from_source"):
+                        bar_row.setdefault("resolved_from_source", callout.get("resolved_from_source"))
+                    if callout.get("needs_review"):
+                        bar_row["needs_review"] = True
+                    if callout.get("needs_review_reason"):
+                        existing_reason = str(bar_row.get("needs_review_reason") or "").strip()
+                        add_reason = str(callout.get("needs_review_reason") or "").strip()
+                        if add_reason and add_reason not in existing_reason.split():
+                            bar_row["needs_review_reason"] = f"{existing_reason} {add_reason}".strip()
                 structure_entries.append(entry)
 
         # Collar-only cleanup:

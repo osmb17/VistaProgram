@@ -334,7 +334,7 @@ def _claude_map_pass(
     scale = MAP_PASS_MAX_PX / max(W, H)
     thumb_w = int(W * scale)
     thumb_h = int(H * scale)
-    thumb = img.resize((thumb_w, thumb_h), Image.LANCZOS)
+    thumb = img.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
 
     try:
         raw = extractor._call(

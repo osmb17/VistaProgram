@@ -1,15 +1,59 @@
-PyMuPDF>=1.23.0
-pydantic>=2.0.0
-pandas>=2.0.0
-numpy>=1.24.0
-Pillow>=10.0.0
-anthropic>=0.40.0
-python-dotenv>=1.0.0
-tqdm>=4.66.0
-pytesseract>=0.3.10
-opencv-python>=4.8.0
-fastapi>=0.110.0
-uvicorn>=0.29.0
-python-multipart>=0.0.9
-redis>=5.0.0
-rq>=1.16.0
+# ============================================================
+# Cnstruct — Python dependencies
+#
+# Pinned with upper bounds to prevent silent breaking changes.
+# After updating any version:
+#   1. Run: pip install -r requirements.txt
+#   2. Run: ./run_regression.sh  to confirm accuracy is maintained
+#   3. Commit both requirements.txt and (ideally) requirements.lock
+#
+# To regenerate a full lock file:
+#   pip install -r requirements.txt && pip freeze > requirements.lock
+# ============================================================
+
+# ── Core PDF / image processing ───────────────────────────────────────────────
+PyMuPDF>=1.23.0,<2.0.0          # PDF rendering + page count guard
+Pillow>=10.0.0,<12.0.0          # Image handling
+pytesseract>=0.3.10,<1.0.0      # Tesseract OCR wrapper
+opencv-python>=4.8.0,<5.0.0     # Region splitting, image ops
+
+# ── Data / ML ─────────────────────────────────────────────────────────────────
+pandas>=2.0.0,<3.0.0
+numpy>=1.24.0,<3.0.0
+tqdm>=4.66.0,<5.0.0
+
+# ── LLM ───────────────────────────────────────────────────────────────────────
+anthropic>=0.40.0,<1.0.0        # Anthropic Claude API client
+instructor>=1.3.0,<2.0.0        # Structured LLM output (MIT)
+
+# ── Web framework ─────────────────────────────────────────────────────────────
+fastapi>=0.110.0,<1.0.0
+uvicorn>=0.29.0,<1.0.0
+python-multipart>=0.0.9,<1.0.0  # multipart/form-data uploads
+pydantic>=2.0.0,<3.0.0
+
+# ── Queue / worker ────────────────────────────────────────────────────────────
+redis>=5.0.0,<6.0.0
+rq>=1.16.0,<2.0.0
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+python-dotenv>=1.0.0,<2.0.0
+
+# ── PDF extras ────────────────────────────────────────────────────────────────
+pdfplumber>=0.11.0,<1.0.0       # Vector-layer table parsing (MIT)
+camelot-py[cv]>=0.11.0,<1.0.0   # Bar schedule table extraction (MIT)
+
+# ── Excel export ──────────────────────────────────────────────────────────────
+openpyxl>=3.1.0,<4.0.0          # Excel .xlsx write (MIT)
+
+# ── PDF report export ─────────────────────────────────────────────────────────
+fpdf2>=2.7.0,<3.0.0             # Barlist PDF generation (LGPL-3.0)
+
+# ── Optional / heavy deps ─────────────────────────────────────────────────────
+# surya-ocr: Neural OCR for construction drawings (GPL-3.0).
+# Install manually if needed: pip install surya-ocr>=0.6.0,<1.0.0
+# Not included here to keep the default install lightweight and GPL-free.
+#
+# ultralytics: AGPL-3.0 license — requires source disclosure for hosted services.
+# Evaluate compliance before enabling. Install manually: pip install ultralytics>=8.2.0,<9.0.0
+# See: https://www.gnu.org/licenses/agpl-3.0.html
