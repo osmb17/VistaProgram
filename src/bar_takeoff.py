@@ -28,6 +28,12 @@ from .ingest import ocr_words_for_page
 from .prompts_bar_takeoff import LEGEND_ROW_PROMPT, PAGE_MAP_PROMPT
 from .bar_takeoff_strategy import PromptPlan, build_prompt_plan
 from .rebar_calculator import generate_full_barlist
+from .schedule_table_extractor import (
+    enrich_extracted_data_with_pdfplumber,
+    find_schedule_table_bbox,
+    crop_and_upscale,
+)
+from .parametric_dispatcher import apply_parametric_solvers
 
 logger = logging.getLogger(__name__)
 
@@ -416,10 +422,26 @@ def _normalize_mark_list(raw_marks: Any) -> List[str]:
 
 
 def _marks_from_text(text: str) -> List[str]:
+    """Extract bar mark tokens from free text.
+
+    Patterns matched (in priority order):
+    1. Explicit prefix forms: "MK 400", "MARK: 400", "MK-401", "MK#400"
+    2. Concatenated prefix: "MK400", "MARK401" (no separator)
+
+    Conservative by design — bare numbers are NOT matched here to avoid
+    confusing quantities, dimensions, or row IDs with mark numbers.
+    For broader extraction (schedule rows) the caller should use
+    rebar_calculator._extract_marks_from_text which has more context.
+    """
     found: List[str] = []
-    for raw in re.findall(r"\b(?:MK|MARK)\s*[:#-]?\s*([A-Z]?\d{1,4})\b", str(text or ""), re.IGNORECASE):
+    # Pattern 1: MK or MARK followed by optional separator then alphanumeric mark
+    for raw in re.findall(
+        r"\b(?:MK|MARK)\s*(?:NO\.?\s*)?[:#\-]?\s*([A-Z]{0,2}\d{1,4}[A-Z]?)\b",
+        str(text or ""),
+        re.IGNORECASE,
+    ):
         mark = str(raw).strip().upper()
-        if re.fullmatch(r"[A-Z]?\d{1,4}", mark):
+        if re.fullmatch(r"[A-Z]{0,2}\d{1,4}[A-Z]?", mark):
             found.append(mark)
     return _normalize_mark_list(found)
 
@@ -1863,6 +1885,30 @@ def convert_barlist_to_records(
             field_conflicts = [dict(item) for item in (bar.get('conflicts') or []) if isinstance(item, dict)]
             preserved_evidence_text = str(bar.get('evidence_text') or '').strip()
 
+            # ── Mark recovery (pre-validation) ───────────────────────────────
+            # Vision sometimes returns marks in the list field bar_marks instead
+            # of the singular bar_mark, or embeds "mk NNN" text in evidence_text.
+            # Recover here before the validation checks so recovered marks are not
+            # incorrectly flagged as placeholder_bar_mark.
+            if _is_blank(bar_mark) or str(bar_mark).strip().upper() == 'AUTO':
+                # Priority 1: bar_marks list field (Vision's preferred list form)
+                _bar_marks_list = _normalize_mark_list(bar.get('bar_marks') or [])
+                if _bar_marks_list:
+                    bar_mark = _bar_marks_list[0]
+                else:
+                    # Priority 2: scan evidence_text for "mk NNN" / "mark NNN" patterns
+                    _et = preserved_evidence_text
+                    if not _et:
+                        _et = f"{location} {description}".strip()
+                    if _et:
+                        _recovered = _marks_from_text(_et)
+                        if _recovered:
+                            bar_mark = _recovered[0]
+                            logger.debug(
+                                "mark_recovery: recovered bar_mark=%r from evidence_text %r",
+                                bar_mark, _et[:80],
+                            )
+
             if _is_blank(structure_ref):
                 needs_review = True
                 review_reasons.append("missing_structure_ref")
@@ -2323,6 +2369,173 @@ def _extract_per_structure_crops(
     return {"structures": all_structures}
 
 
+# ---------------------------------------------------------------------------
+# Schedule table Vision-crop fallback
+# ---------------------------------------------------------------------------
+
+_SCHEDULE_CROP_PROMPT = """\
+This image is a rebar bending schedule (bar list) table cropped from a structural drawing.
+The image has been enlarged for readability — read it carefully.
+
+Extract EVERY row from the table. Return JSON with exactly this structure:
+
+{
+  "schedule_rows": [
+    {
+      "bar_mark":    "400",
+      "bar_size":    "#5",
+      "quantity":    12,
+      "cut_length":  "6-3",
+      "description": "Wall horizontal EF"
+    }
+  ]
+}
+
+Rules:
+- bar_mark:   read from the MARK / MK / NO column. Record exactly as printed (e.g. "400", "C1", "H-2").
+- bar_size:   normalise to "#N" format (e.g. "#4", "#5"). If the column shows just "5", return "#5".
+- quantity:   integer count from the QTY / COUNT column.
+- cut_length: feet-inches string "F-I" (e.g. "6-3", "0-10"). Use the CUT LENGTH / LENGTH column.
+- description: location or description if present; empty string if not.
+
+Do NOT skip any data row. Do NOT invent rows not visible in the image.
+Return only the JSON — no commentary.
+"""
+
+
+def _extract_schedule_via_vision_crop(
+    extracted_data: Dict[str, Any],
+    page_img: Image.Image,
+    page_words: List[Dict[str, Any]],
+    extractor: "ClaudeExtractor",
+    page_number: int,
+) -> Dict[str, Any]:
+    """
+    Fallback extraction for scanned / image-only schedule pages.
+
+    When pdfplumber finds no vector text, Vision on the full page can't reliably
+    read narrow mark columns at 300 DPI.  This function:
+      1. Locates the schedule table region using OCR word positions.
+      2. Crops that region from the page image.
+      3. Upscales 2× (effective ~600 DPI) so characters are clearly legible.
+      4. Sends the crop to Vision with a focused table-extraction prompt.
+      5. Converts Vision's response to the extracted_data callout format.
+
+    Returns extracted_data (possibly augmented with new schedule callouts).
+    Failures are non-fatal — original extracted_data is returned unchanged.
+    """
+    page_w, page_h = page_img.size
+
+    # ── 1. Find table bounding box ────────────────────────────────────────
+    bbox = find_schedule_table_bbox(page_words, page_w, page_h)
+    if bbox is None:
+        logger.info(
+            "Page %d: vision_crop fallback — no schedule table region detected in words",
+            page_number,
+        )
+        return extracted_data
+
+    # ── 2. Crop + upscale ─────────────────────────────────────────────────
+    try:
+        crop_img = crop_and_upscale(page_img, bbox, scale=2.0)
+    except Exception as exc:
+        logger.warning("Page %d: vision_crop — crop/scale failed: %s", page_number, exc)
+        return extracted_data
+
+    logger.info(
+        "Page %d: vision_crop fallback — sending %.0fx%.0f crop to Vision",
+        page_number, crop_img.width, crop_img.height,
+    )
+
+    # ── 3. Call Vision ────────────────────────────────────────────────────
+    try:
+        result = extractor._call(
+            _SCHEDULE_CROP_PROMPT,
+            crop_img,
+            max_tokens=2000,
+            context=f"schedule_crop_page_{page_number}",
+        )
+    except Exception as exc:
+        logger.warning("Page %d: vision_crop — Vision call failed: %s", page_number, exc)
+        return extracted_data
+
+    schedule_rows = []
+    if isinstance(result, dict):
+        schedule_rows = result.get("schedule_rows") or []
+    if not schedule_rows:
+        logger.info("Page %d: vision_crop — Vision returned no schedule rows", page_number)
+        return extracted_data
+
+    # ── 4. Convert to callout dicts ───────────────────────────────────────
+    new_callouts: List[Dict[str, Any]] = []
+    for row in schedule_rows:
+        bar_size = str(row.get("bar_size") or "").strip()
+        if not bar_size:
+            continue
+        mark = str(row.get("bar_mark") or "").strip()
+        qty_raw = row.get("quantity")
+        try:
+            qty = int(qty_raw) if qty_raw is not None else None
+        except (ValueError, TypeError):
+            qty = None
+
+        callout: Dict[str, Any] = {
+            "bar_marks":    [mark] if mark else [],
+            "bar_mark":     mark,
+            "bar_size":     bar_size,
+            "quantity":     qty,
+            "bar_type":     "fixed_qty",
+            "location":     str(row.get("description") or ""),
+            "description":  str(row.get("description") or ""),
+            "evidence_text": f"vision_crop mark={mark} size={bar_size} qty={qty_raw}",
+            "source_kind":  "vision_crop_schedule",
+        }
+        cut_len = str(row.get("cut_length") or "").strip()
+        if cut_len:
+            callout["dim_b"] = cut_len
+            callout["cut_length_final"] = cut_len
+
+        new_callouts.append(callout)
+
+    if not new_callouts:
+        return extracted_data
+
+    # ── 5. Inject into extracted_data ─────────────────────────────────────
+    structures = extracted_data.get("structures") or []
+
+    # Find or create a schedule structure to hold the vision-crop callouts
+    sched_struct: Optional[Dict[str, Any]] = None
+    for s in structures:
+        label = str(s.get("structure_label") or "").lower()
+        ref   = str(s.get("structure_ref") or "").lower()
+        if any(kw in label or kw in ref for kw in ("schedule", "barlist", "bar list")):
+            sched_struct = s
+            break
+
+    if sched_struct is None:
+        sched_struct = {
+            "structure_ref":   f"SCHEDULE_P{page_number}_CROP",
+            "structure_label": "Bar Schedule (vision crop)",
+            "dimensions":      {},
+            "rebar_callouts":  [],
+            "evidence_text":   f"vision crop schedule extraction, page {page_number}",
+            "source":          "vision_crop_schedule",
+        }
+        structures.append(sched_struct)
+
+    existing = sched_struct.setdefault("rebar_callouts", [])
+    existing.extend(new_callouts)
+
+    out = dict(extracted_data)
+    out["structures"] = structures
+
+    logger.info(
+        "Page %d: vision_crop fallback — injected %d callout(s) from Vision crop",
+        page_number, len(new_callouts),
+    )
+    return out
+
+
 def extract_bar_takeoff(
     structures: List[Any],
     page_number: int,
@@ -2333,6 +2546,7 @@ def extract_bar_takeoff(
     job_id: str,
     extractor: Optional[ClaudeExtractor] = None,
     use_llm_fallback: bool = False,
+    pdf_path: Optional[Path] = None,
 ) -> tuple[List[BarRecord], Optional[Dict[str, Any]]]:
     """
      AI Rebar Estimator - Generate bar list from structural drawings.
@@ -2489,6 +2703,79 @@ def extract_bar_takeoff(
         extractor=extractor,
         page_number=page_number,
     )
+
+    # ── pdfplumber schedule enrichment + Vision-crop fallback ─────────────────
+    # Two-lane strategy for schedule / barlist pages:
+    #
+    # Lane 1 — pdfplumber (digital PDFs):
+    #   Extract marks directly from the PDF vector text layer.  Zero rendering,
+    #   zero Vision calls, perfectly accurate.  Preferred whenever it works.
+    #
+    # Lane 2 — Vision crop (scanned / flattened PDFs):
+    #   If pdfplumber finds nothing (no vector text layer), fall back to:
+    #     - detect the schedule table region from OCR word positions
+    #     - crop that region from the page image
+    #     - upscale 2× (~600 DPI effective) so characters are legible
+    #     - send the crop to Vision with a focused table-extraction prompt
+    #   Characters that were 8 px at 300 DPI become 16 px — well above the
+    #   readability threshold that caused F1=0.19 on full-page extractions.
+    #
+    # Only fires when page_map identifies this page as a schedule/barlist page.
+    _page_type = str((page_map or {}).get("page_type") or "").lower()
+    _is_schedule_page = _page_type in {
+        "barlist", "bar_schedule", "bar schedule", "schedule", "bending_schedule"
+    } or "schedule" in _page_type or "barlist" in _page_type
+
+    if _is_schedule_page:
+        _n_enriched = 0
+
+        # Lane 1: pdfplumber (free, exact, no API cost)
+        if pdf_path:
+            try:
+                _n_enriched = enrich_extracted_data_with_pdfplumber(
+                    extracted_data, pdf_path, page_number
+                )
+                if _n_enriched:
+                    logger.info(
+                        "Page %d: pdfplumber schedule enrichment added/filled %d mark(s)",
+                        page_number, _n_enriched,
+                    )
+            except Exception as _e:
+                logger.warning(
+                    "Page %d: pdfplumber enrichment failed (non-fatal): %s",
+                    page_number, _e,
+                )
+
+        # Lane 2: Vision crop — only if pdfplumber found nothing
+        # (i.e. this is a scanned/flattened PDF with no vector text layer)
+        if _n_enriched == 0 and extractor:
+            try:
+                extracted_data = _extract_schedule_via_vision_crop(
+                    extracted_data,
+                    page_img,
+                    words,
+                    extractor,
+                    page_number,
+                )
+            except Exception as _e:
+                logger.warning(
+                    "Page %d: vision_crop schedule fallback failed (non-fatal): %s",
+                    page_number, _e,
+                )
+
+    # ── Parametric solver dispatch ────────────────────────────────────────────
+    # For structures that match a known Caltrans / agency standard plan, replace
+    # or augment Vision callouts with deterministically computed bar rows.
+    # Only fires when: label hints match a registered solver AND parseable dims
+    # exist AND Vision coverage is below the confidence threshold (see dispatcher).
+    # Safe to run on every page — unmatched structures pass through untouched.
+    try:
+        extracted_data = apply_parametric_solvers(extracted_data, page_map)
+    except Exception as _pe:
+        logger.warning(
+            "Page %d: parametric_dispatcher failed (non-fatal): %s",
+            page_number, _pe,
+        )
 
     if not extracted_data.get('structures'):
         logger.info(f"Page {page_number}: No structures with rebar data found")

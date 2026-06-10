@@ -224,10 +224,17 @@ def _merge_identical(bars: list[BarRow]) -> list[BarRow]:
     """
     Merge rows with the same (mark, size, length_in, shape) into one row,
     summing quantities.  Preserves first-seen row order.
+
+    Dedup key uses 0.01-inch precision (nearest hundredth) instead of 0.001.
+    The original 3-decimal rounding caused float-boundary misses where two
+    identically-computed lengths like 71.9995 and 72.0005 produced different
+    keys (72.0 vs 72.001) and were not merged.  0.01 in is finer than any
+    practical rebar fabrication tolerance (1/8 in = 0.125 in) so no real
+    precision is lost.
     """
     seen: dict[tuple, BarRow] = {}
     for bar in bars:
-        key = (bar.mark, bar.size, round(bar.length_in, 3), bar.shape)
+        key = (bar.mark, bar.size, round(bar.length_in, 2), bar.shape)
         if key in seen:
             seen[key].qty += bar.qty
         else:

@@ -631,6 +631,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     job_id=job_id,
                     extractor=extractor,
                     use_llm_fallback=False,
+                    pdf_path=pdf,
                 )
                 if _pm:
                     all_page_maps[p.page_number] = _pm
@@ -706,6 +707,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         job_id=job_id,
                         extractor=extractor,
                         use_llm_fallback=False,
+                        pdf_path=pdf,
                     )
                     if _pm_w and p.page_number not in all_page_maps:
                         all_page_maps[p.page_number] = _pm_w
@@ -817,6 +819,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     job_id=job_id,
                     extractor=extractor,
                     use_llm_fallback=False,
+                    pdf_path=pdf,
                 )
                 if _pm_d and pa.page_number not in all_page_maps:
                     all_page_maps[pa.page_number] = _pm_d

@@ -78,10 +78,13 @@ def rule_vertical_bars_EF(p: Params, log: ReasoningLogger) -> list[BarRow]:
     qty_per_face = math.floor(usable_l_in / p.vert_spacing_in) + 1
     qty_total = qty_per_face * 2
 
+    from vistadetail.engine.hooks import development_length_tension
     bottom_hook_in = hook_add("std_90", p.vert_bar_size)   # always 90° at base
-    top_stub_in = 6.0   # standard top development stub into cap/footing
+    # ACI 318-19 §25.5.2 tension development length — replaces hardcoded 6 in stub.
+    # For #5 @ 4000 psi / 2 in cover this yields ~14 in vs the previous 6 in.
+    top_dev_in = development_length_tension(p.vert_bar_size, cover_in=p.cover_in)
 
-    bar_len_in = (p.wall_height_ft * 12) + bottom_hook_in + top_stub_in
+    bar_len_in = (p.wall_height_ft * 12) + bottom_hook_in + top_dev_in
 
     log.step(f"Wall length = {p.wall_length_ft} ft = {p.wall_length_ft * 12:.0f} in")
     log.step(f"Cover each face = {p.cover_in} in  →  usable length = {usable_l_in:.2f} in")
@@ -90,8 +93,12 @@ def rule_vertical_bars_EF(p: Params, log: ReasoningLogger) -> list[BarRow]:
         f"→  columns = ⌊{usable_l_in:.2f}/{p.vert_spacing_in}⌋ + 1 = {qty_per_face} bars/face"
     )
     log.step(
+        f"Top dev length (ACI §25.5.2) = {top_dev_in:.1f} in  "
+        f"[{p.vert_bar_size}, cover={p.cover_in} in, fc=4000 psi]"
+    )
+    log.step(
         f"Bar length = {p.wall_height_ft * 12:.0f} (height) + {bottom_hook_in} (base hook) "
-        f"+ {top_stub_in} (top dev) = {bar_len_in:.2f} in = {fmt_inches(bar_len_in)}"
+        f"+ {top_dev_in:.1f} (top dev) = {bar_len_in:.2f} in = {fmt_inches(bar_len_in)}"
     )
     log.result(
         "V1",

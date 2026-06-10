@@ -40,14 +40,20 @@ def rule_front_face_horiz(p: Params, log: ReasoningLogger) -> list[BarRow]:
 
 
 def rule_front_face_vert(p: Params, log: ReasoningLogger) -> list[BarRow]:
-    """Front face vertical bars — height + base hook + top dev."""
+    """Front face vertical bars — height + base hook + top dev length (ACI 318-19 §25.5.2)."""
+    from vistadetail.engine.hooks import development_length_tension
     usable_w = (p.wall_width_ft * 12) - (2 * p.cover_in)
     qty = math.floor(usable_w / p.vert_spacing_in) + 1
     bot_hook = hook_add("std_90", p.vert_bar_size)
-    bar_len_in = (p.wall_height_ft * 12) + bot_hook + 6.0
+    top_dev = development_length_tension(p.vert_bar_size, cover_in=p.cover_in)
+    bar_len_in = (p.wall_height_ft * 12) + bot_hook + top_dev
 
     log.step(f"Front face usable width = {usable_w:.1f} in → {qty} bars")
-    log.step(f"Length = {p.wall_height_ft * 12:.0f} + {bot_hook} + 6 = {bar_len_in:.1f} in")
+    log.step(
+        f"Top dev length (ACI §25.5.2) = {top_dev:.1f} in  "
+        f"[{p.vert_bar_size}, cover={p.cover_in} in, fc=4000 psi]"
+    )
+    log.step(f"Length = {p.wall_height_ft * 12:.0f} + {bot_hook} + {top_dev:.1f} = {bar_len_in:.1f} in")
     log.result("FF2", f"{p.vert_bar_size} × {qty} @ {fmt_inches(bar_len_in)}")
 
     return [BarRow(

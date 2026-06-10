@@ -1,11 +1,132 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import logging
 import fitz  # PyMuPDF
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Low-DPI embedded image enhancement
+# ---------------------------------------------------------------------------
+# Construction drawings sometimes embed a raster image at only 40–100 DPI
+# (the full page is e.g. 2400 × 3300 pt / A1 sheet, but the embedded image is
+# only 379 × 647 px → ~46 DPI effective).  Rendering the PDF at 300 DPI just
+# upscales the blurry pixels — PyMuPDF adds no new information.
+#
+# Fix: detect the dominant embedded raster, check its effective DPI, and if
+# it is below the threshold, extract it directly, apply LANCZOS upscale +
+# unsharp mask (sharpens fine lines), and save it as the page image.
+#
+# Threshold: 150 DPI.  At 150+ the PyMuPDF render is already usable by Vision.
+# Scale target: 300 DPI equivalent, capped at 8× to limit memory.
+# ---------------------------------------------------------------------------
+
+_ENHANCE_DPI_THRESHOLD = 150   # below this → enhance
+_ENHANCE_TARGET_DPI    = 300   # upscale to reach this effective DPI
+_ENHANCE_MAX_SCALE     = 8.0   # never upscale more than 8×
+
+
+def _enhance_low_dpi_page(
+    doc: fitz.Document,
+    page: fitz.Page,
+    img_path: Path,
+) -> Tuple[bool, int, int]:
+    """
+    Detect a dominant low-resolution embedded raster image on *page*.  If the
+    effective DPI is below ``_ENHANCE_DPI_THRESHOLD``, extract the image
+    directly from the PDF, upscale it with LANCZOS resampling, apply an
+    unsharp-mask pass to recover line crispness, and overwrite *img_path*.
+
+    Returns:
+        (enhanced, width_px, height_px)
+        enhanced  — True if the image was replaced with the enhanced version
+        width_px, height_px — final image dimensions (enhanced or original)
+    """
+    try:
+        from PIL import Image, ImageFilter
+        import io
+    except ImportError:
+        logger.debug("_enhance_low_dpi_page: Pillow not available — skipping.")
+        return False, 0, 0
+
+    page_rect = page.rect  # points (1 pt = 1/72 in)
+    page_w_in = page_rect.width  / 72.0
+    page_h_in = page_rect.height / 72.0
+    if page_w_in <= 0 or page_h_in <= 0:
+        return False, 0, 0
+
+    images = page.get_images(full=True)
+    if not images:
+        return False, 0, 0
+
+    # Find the dominant image (largest pixel area that actually spans most of
+    # the page — skip tiny logos / watermarks < 10 % of page area).
+    page_pts2 = page_rect.width * page_rect.height   # pts²
+
+    best_xref = None
+    best_w_px = 0
+    best_h_px = 0
+    best_score = 0.0
+
+    for img_info in images:
+        xref  = img_info[0]
+        w_px  = img_info[2]   # pixel width
+        h_px  = img_info[3]   # pixel height
+        if w_px <= 0 or h_px <= 0:
+            continue
+
+        # Estimate how much of the page this image fills (heuristic)
+        eff_dpi_w = w_px / page_w_in
+        eff_dpi_h = h_px / page_h_in
+        # "coverage score" — prefer images whose native DPI is consistent with
+        # covering the whole page at low resolution
+        coverage = min(eff_dpi_w / 72.0, 1.0) * min(eff_dpi_h / 72.0, 1.0)
+        score = w_px * h_px * coverage
+        if score > best_score:
+            best_score = score
+            best_xref = xref
+            best_w_px = w_px
+            best_h_px = h_px
+
+    if best_xref is None:
+        return False, 0, 0
+
+    # Compute effective DPI of the dominant image
+    eff_dpi = min(best_w_px / page_w_in, best_h_px / page_h_in)
+    if eff_dpi >= _ENHANCE_DPI_THRESHOLD:
+        return False, 0, 0   # Already sharp enough
+
+    # Extract raw image data from the PDF
+    img_data = doc.extract_image(best_xref)
+    if not img_data or not img_data.get("image"):
+        logger.debug("_enhance_low_dpi_page: extract_image failed for xref %d", best_xref)
+        return False, 0, 0
+
+    try:
+        pil_img = Image.open(io.BytesIO(img_data["image"])).convert("RGB")
+    except Exception as exc:
+        logger.debug("_enhance_low_dpi_page: PIL could not open extracted image: %s", exc)
+        return False, 0, 0
+
+    # Scale factor to reach target DPI
+    scale = min(_ENHANCE_MAX_SCALE, max(2.0, _ENHANCE_TARGET_DPI / max(eff_dpi, 1.0)))
+    new_w = int(pil_img.width  * scale)
+    new_h = int(pil_img.height * scale)
+
+    upscaled  = pil_img.resize((new_w, new_h), Image.LANCZOS)
+    sharpened = upscaled.filter(
+        ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
+    )
+    sharpened.save(str(img_path), "PNG", optimize=False)
+
+    logger.info(
+        "_enhance_low_dpi_page: embedded image %dpx×%dpx (eff_dpi=%.0f) "
+        "→ upscaled %.1f× to %dpx×%dpx — saved %s",
+        best_w_px, best_h_px, eff_dpi, scale, new_w, new_h, img_path.name,
+    )
+    return True, new_w, new_h
 
 @dataclass
 class PageArtifact:
@@ -69,6 +190,13 @@ def render_pdf_to_pages(
         img_path = pages_dir / f"page_{i+1:03d}.png"
         pix.save(str(img_path))
 
+        # Detect low-DPI embedded raster images (e.g. cage detail drawings
+        # embedded at ~46 DPI).  If found, extract + upscale with LANCZOS and
+        # overwrite the PyMuPDF render so Vision sees a sharper image.
+        enhanced, enh_w, enh_h = _enhance_low_dpi_page(doc, page, img_path)
+        final_w = enh_w if enhanced else pix.width
+        final_h = enh_h if enhanced else pix.height
+
         raw_words = page.get_text("words") or []
         words = []
         for w in raw_words:
@@ -78,8 +206,8 @@ def render_pdf_to_pages(
         artifacts.append(PageArtifact(
             page_number=i+1,
             image_path=img_path,
-            width=pix.width,
-            height=pix.height,
+            width=final_w,
+            height=final_h,
             words=words,
             is_scanned=False
         ))

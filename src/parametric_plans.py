@@ -273,6 +273,7 @@ def _ensure_solvers_loaded() -> None:
     # will populate _REGISTRY automatically.
     _try_import("src.caltrans_headwall")
     _try_import("src.caltrans_g2_inlet")
+    _try_import("src.caltrans_cage")
 
     # Add future solvers here as they are created, e.g.:
     # _try_import("src.caltrans_wingwall")
