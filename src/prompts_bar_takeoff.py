@@ -906,6 +906,29 @@ For every headwall section through a pipe, look for and extract ALL of these:
     - location: "standees"
     - ⚠️ Always check for standees in footings — they are frequently labeled but overlooked.
 
+⚠️ CALTRANS STANDARD PLAN D89A — PARAMETRIC PARAMS (REQUIRED):
+For any CalTrans D89A (or D89B/D89C) pipe culvert headwall, you MUST output a
+"caltrans_params" field directly inside the structure dict (NOT inside rebar_callouts).
+This triggers the deterministic rule engine which computes the full bar schedule.
+
+  "caltrans_params": {{
+    "plan_code": "D89A",
+    "L_ft": <headwall length in feet, integer>,
+    "D_in": <pipe inside diameter in inches, integer>,
+    "H_in": <design height in inches — read from dimension label H on the drawing>
+  }}
+
+How to find each value:
+- L_ft: The headwall total length. Often in the drawing title "8 FT LONG" or on the plan view.
+- D_in: The pipe diameter. Often labeled on the section as "36IN PIPE", "48IN DIA CMP", etc.
+- H_in: The height dimension labeled "H" on the section figure. Convert ft+in to total inches.
+         Example: H=5'-11" → H_in=71. H=7'-6" → H_in=90.
+
+⚠️ If you can read at least L_ft and D_in, output caltrans_params even if H_in must be estimated.
+⚠️ H_in can often be derived: H=5'-11" is standard for a 36in pipe; H=6'-11" for 48in pipe.
+⚠️ ALWAYS include caltrans_params for D89A headwalls — this is the most reliable path to a
+   correct barlist. Still extract rebar_callouts as normal for cross-checking.
+
 QUANTITY COMPUTATION for spacing-based bars:
 When the figure callout gives ONLY a spacing (e.g., "bottom mat bars @12oc") and the
 headwall length (L) is known:
@@ -3404,10 +3427,17 @@ CORRECT extract:
       "structure_ref": "Headwall D89a Cal Trans Standard",
       "structure_label": "Headwall D89a - Typical Section",
       "element_type": "headwall",
+      "caltrans_params": {{
+        "plan_code": "D89A",
+        "L_ft": 8,
+        "D_in": 36,
+        "H_in": 71
+      }},
       "dimensions": {{
         "length": "8-0",
-        "width": "0-10",
-        "thickness": "5-11",
+        "pipe_diameter": "36in",
+        "height": "5-11",
+        "wall_thickness": "0-10",
         "footing_extension": "1-0"
       }},
       "rebar_callouts": [

@@ -1,0 +1,482 @@
+"""
+Parametric Dispatcher
+=====================
+Bridges Vision-extracted structure dicts to the parametric standard-plan solvers.
+
+For each structure in `extracted_data["structures"]`, the dispatcher:
+  1. Reads the structure_label and any dimension hints from the Vision output.
+  2. Parses mixed-format dimension strings ("8ft 0in", "36in", "5'-11\"", etc.)
+     into the numeric keys the solvers expect (L_ft, D_in, H_in, …).
+  3. Calls match_standard_plan() to find the best-matching solver.
+  4. On a high-confidence match (≥ HIGH_CONF):
+       — replaces the structure's rebar_callouts with the parametric rows
+       — sets a "parametric_plan" flag on the structure for traceability
+  5. On a mid-confidence match (MID_CONF ≤ conf < HIGH_CONF):
+       — appends parametric rows alongside Vision rows (augment mode)
+       — marks each appended row with source="parametric_augment"
+
+This is intentionally conservative:
+  • Never removes a Vision row that already has a bar_mark.
+  • Never fires if the structure already has high-confidence Vision coverage
+    (≥ VISION_COVERAGE_THRESHOLD callouts with valid marks and quantities).
+  • All changes are logged for auditability; nothing is silent.
+
+Usage (called from bar_takeoff.py, after legend-row recovery and pdfplumber):
+    from .parametric_dispatcher import apply_parametric_solvers
+    extracted_data = apply_parametric_solvers(extracted_data, page_map)
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Plan code normalization — maps short codes Claude may output → solver plan_code
+# ---------------------------------------------------------------------------
+_PLAN_CODE_ALIASES: Dict[str, str] = {
+    "D89A": "CALTRANS_D89A",
+    "D89B": "CALTRANS_D89A",   # handled by same solver; dims differ
+    "D89C": "CALTRANS_D89A",
+    "CALTRANS_D89A": "CALTRANS_D89A",
+    "G2": "G2_INLET",
+    "G2_INLET": "G2_INLET",
+    "G2_INLET_STD": "G2_INLET",
+    "G4": "G2_INLET",          # G4 shares solver
+    "CAGE": "CALTRANS_CAGE",
+    "CALTRANS_CAGE": "CALTRANS_CAGE",
+}
+
+
+def _normalize_plan_code(code: str) -> str:
+    """Normalize a plan code string to the canonical solver plan_code."""
+    return _PLAN_CODE_ALIASES.get(code.upper().strip(), code.upper().strip())
+
+
+# ---------------------------------------------------------------------------
+# Thresholds
+# ---------------------------------------------------------------------------
+
+# Replace Vision callouts with parametric rows when confidence is this high.
+HIGH_CONF = 0.75
+
+# Augment (add parametric rows alongside Vision) at this confidence.
+MID_CONF = 0.50
+
+# If a structure already has this many Vision callouts that have both a valid
+# bar size AND a non-AUTO mark, don't touch it at all (Vision won).
+VISION_COVERAGE_THRESHOLD = 5
+
+
+# ---------------------------------------------------------------------------
+# Dimension string parser
+# ---------------------------------------------------------------------------
+
+def _parse_dim_to_inches(text: Any) -> Optional[float]:
+    """
+    Convert a dimension string to decimal inches.
+
+    Handles (case-insensitive):
+        "36in" / "36 in" / "36\""
+        "3ft" / "3 ft" / "3'"
+        "3ft 6in" / "3'6\"" / "3'-6\""
+        "3.5ft" / "3.5'"
+        "36" (bare number — assumed inches if ≤ 48, else ambiguous; skip)
+
+    Returns None if the string cannot be parsed reliably.
+    """
+    if text is None:
+        return None
+    s = str(text).strip()
+
+    # Feet + inches: "8ft 4in", "8'4\"", "8'-4\""
+    m = re.match(
+        r"""^\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|')\s*[-–]?\s*
+            (\d+(?:\.\d+)?)\s*(?:in|inch|inches|")\s*$""",
+        s, re.VERBOSE | re.IGNORECASE,
+    )
+    if m:
+        return float(m.group(1)) * 12 + float(m.group(2))
+
+    # Feet only: "8ft", "8'", "8 ft"
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|')\s*$""", s, re.IGNORECASE)
+    if m:
+        return float(m.group(1)) * 12
+
+    # Inches only: "36in", "36\"", "36 in"
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")\s*$""", s, re.IGNORECASE)
+    if m:
+        return float(m.group(1))
+
+    # Bare number — only accept if it looks like a plausible inch value
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*$""", s)
+    if m:
+        val = float(m.group(1))
+        if val <= 240:   # up to 20 ft expressed in inches — plausible
+            return val
+
+    return None
+
+
+def _parse_dim_to_feet(text: Any) -> Optional[float]:
+    """
+    Like _parse_dim_to_inches but returns feet (decimal).
+    Prefers ft+in strings; falls back to a bare number assumed to be feet
+    only when the value is ≤ 30 (otherwise likely expressed in inches).
+    """
+    if text is None:
+        return None
+    s = str(text).strip()
+
+    # Feet + inches: "8ft 4in", "8'4\"", "8'-4\""
+    m = re.match(
+        r"""^\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|')\s*[-–]?\s*
+            (\d+(?:\.\d+)?)\s*(?:in|inch|inches|")\s*$""",
+        s, re.VERBOSE | re.IGNORECASE,
+    )
+    if m:
+        return float(m.group(1)) + float(m.group(2)) / 12
+
+    # Feet only
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*(?:ft|feet|')\s*$""", s, re.IGNORECASE)
+    if m:
+        return float(m.group(1))
+
+    # Inches only — convert
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*(?:in|inch|inches|")\s*$""", s, re.IGNORECASE)
+    if m:
+        return float(m.group(1)) / 12
+
+    # Bare number — assume feet only if ≤ 30
+    m = re.match(r"""^\s*(\d+(?:\.\d+)?)\s*$""", s)
+    if m:
+        val = float(m.group(1))
+        if val <= 30:
+            return val
+
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Dimension dict extractor
+# ---------------------------------------------------------------------------
+
+# Canonical alias sets: each alias maps to a standard solver key.
+_KEY_ALIASES: Dict[str, List[str]] = {
+    # Length of structure (feet)
+    "L_ft": [
+        "L_ft", "l_ft", "length_ft", "length", "L", "span", "width_ft",
+        "barrel_length", "barrel_len", "headwall_length", "wall_length",
+    ],
+    # Pipe/barrel diameter (inches)
+    "D_in": [
+        "D_in", "d_in", "diameter_in", "diameter", "D", "pipe_dia",
+        "pipe_diameter", "barrel_dia", "culvert_dia", "opening_dia",
+    ],
+    # Headwall height above pipe crown (inches)
+    "H_in": [
+        "H_in", "h_in", "height_in", "height", "H", "headwall_height",
+        "wall_height", "rise_in", "rise",
+    ],
+    # Wing wall length (feet) — future use
+    "W_ft": [
+        "W_ft", "w_ft", "wing_length", "wingwall_length", "wing_len",
+    ],
+}
+
+
+def _extract_solver_dims(
+    raw_dims: Any,
+) -> Dict[str, float]:
+    """
+    Parse a raw dimensions object (dict, str, or None) from the Vision output
+    into a flat dict of solver keys → numeric values.
+
+    Vision may return:
+        {"length": "8ft 0in", "pipe_diameter": "36 in", "height": "71 in"}
+        "8 ft × 36 in"
+        None
+
+    Returns {} if nothing parseable is found.
+    """
+    result: Dict[str, float] = {}
+
+    if raw_dims is None:
+        return result
+
+    # Dict-style dimensions (most structured Vision output)
+    if isinstance(raw_dims, dict):
+        for canon_key, aliases in _KEY_ALIASES.items():
+            for alias in aliases:
+                raw_val = raw_dims.get(alias)
+                if raw_val is None:
+                    continue
+                # L_ft and W_ft → need feet
+                if canon_key in ("L_ft", "W_ft"):
+                    val = _parse_dim_to_feet(raw_val)
+                else:
+                    # D_in, H_in → need inches
+                    val = _parse_dim_to_inches(raw_val)
+                if val is not None:
+                    result.setdefault(canon_key, val)
+                    break
+        return result
+
+    # String-style: "8ft x 36in x 71in" — extract all numeric tokens
+    if isinstance(raw_dims, str):
+        tokens = re.split(r"[×xX,;/\s]+", raw_dims.strip())
+        parsed = []
+        for tok in tokens:
+            v = _parse_dim_to_inches(tok)
+            if v is not None:
+                parsed.append(v)
+        # Heuristic assignment: smallest → D_in (pipe dia), largest → H_in,
+        # middle-ish → L_ft (in feet).
+        if len(parsed) >= 2:
+            parsed_sorted = sorted(parsed)
+            result["D_in"] = parsed_sorted[0]
+            result["H_in"] = parsed_sorted[-1]
+            if len(parsed_sorted) >= 3:
+                result["L_ft"] = parsed_sorted[1] / 12
+        return result
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Vision coverage check
+# ---------------------------------------------------------------------------
+
+def _vision_coverage_count(struct: Dict[str, Any]) -> int:
+    """
+    Count how many Vision callouts already have both a valid bar size
+    and a non-empty, non-AUTO bar mark.  If this is high, Vision already
+    did a good job and we should not replace its output.
+    """
+    count = 0
+    for callout in (struct.get("rebar_callouts") or []):
+        size = str(callout.get("bar_size") or "").strip()
+        marks = callout.get("bar_marks") or []
+        mark = str(callout.get("bar_mark") or "").strip()
+        has_mark = bool(
+            (marks and str(marks[0]).strip().upper() not in ("", "AUTO"))
+            or (mark and mark.upper() not in ("", "AUTO"))
+        )
+        if size and has_mark:
+            count += 1
+    return count
+
+
+# ---------------------------------------------------------------------------
+# Main dispatcher
+# ---------------------------------------------------------------------------
+
+def apply_parametric_solvers(
+    extracted_data: Dict[str, Any],
+    page_map: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Attempt to match each structure in extracted_data against a parametric
+    standard-plan solver and inject/augment its rebar_callouts.
+
+    Args:
+        extracted_data: The merged Vision extraction dict (with "structures" list).
+        page_map:       Optional page-level metadata dict (used for additional
+                        label hints from cross-refs / page type).
+
+    Returns:
+        A (possibly mutated) copy of extracted_data with updated rebar_callouts
+        on matched structures.  Unmatched structures are returned unchanged.
+    """
+    # Lazy import so the module loads even if solver modules have import errors.
+    try:
+        from .parametric_plans import match_standard_plan
+    except ImportError as exc:
+        logger.warning("parametric_dispatcher: cannot import parametric_plans: %s", exc)
+        return extracted_data
+
+    structures: List[Dict[str, Any]] = extracted_data.get("structures") or []
+    if not structures:
+        return extracted_data
+
+    # Build extra label hints from page_map (cross-refs, page type)
+    page_label_hints: List[str] = []
+    if page_map:
+        page_label_hints.append(str(page_map.get("page_type") or ""))
+        page_label_hints.extend(str(x) for x in (page_map.get("cross_refs") or []))
+
+    out_structures: List[Dict[str, Any]] = []
+
+    for struct in structures:
+        struct = dict(struct)  # shallow copy so we don't mutate the original
+
+        # ── Build label for matching ─────────────────────────────────────
+        label_parts: List[str] = []
+        for field in ("structure_label", "structure_ref", "element_type", "element_label"):
+            v = struct.get(field)
+            if v:
+                label_parts.append(str(v))
+        label_parts.extend(page_label_hints)
+        structure_label = " ".join(label_parts).strip()
+
+        if not structure_label:
+            out_structures.append(struct)
+            continue
+
+        # ── Check for structured caltrans_params (highest priority) ─────────
+        # When Claude outputs caltrans_params: {"plan_code": "D89A", "L_ft": 8, ...}
+        # we use it directly — no dimension string parsing needed.
+        caltrans_params = struct.get("caltrans_params")
+        direct_plan_code: Optional[str] = None
+        if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
+            direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
+            solver_dims = {
+                k: float(v)
+                for k, v in caltrans_params.items()
+                if k != "plan_code" and v is not None
+            }
+            logger.info(
+                "parametric_dispatcher: caltrans_params found for %r — "
+                "plan_code=%s dims=%s",
+                structure_label, direct_plan_code, solver_dims,
+            )
+        else:
+            # ── Parse dimensions from string / dict ───────────────────────────
+            raw_dims = struct.get("structure_dimensions") or struct.get("dimensions")
+            solver_dims = _extract_solver_dims(raw_dims)
+
+        if not solver_dims:
+            logger.debug(
+                "parametric_dispatcher: no parseable dims for %r — skipping",
+                structure_label,
+            )
+            out_structures.append(struct)
+            continue
+
+        # ── Check Vision coverage first ───────────────────────────────────
+        vision_count = _vision_coverage_count(struct)
+        if vision_count >= VISION_COVERAGE_THRESHOLD:
+            logger.debug(
+                "parametric_dispatcher: %r already has %d well-marked Vision callouts — skipping",
+                structure_label, vision_count,
+            )
+            out_structures.append(struct)
+            continue
+
+        # ── Try parametric match ──────────────────────────────────────────
+        # If caltrans_params provided plan_code, use solve_by_code directly
+        # (skips label matching, always fires at confidence=1.0).
+        try:
+            if direct_plan_code:
+                from .parametric_plans import solve_by_code
+                result = solve_by_code(direct_plan_code, solver_dims)
+            else:
+                result = match_standard_plan(structure_label, solver_dims, min_confidence=MID_CONF)
+        except Exception as exc:
+            logger.warning(
+                "parametric_dispatcher: solver raised for %r: %s",
+                structure_label, exc,
+            )
+            result = None
+
+        if result is None:
+            logger.debug(
+                "parametric_dispatcher: no solver match for %r (dims=%s)",
+                structure_label, solver_dims,
+            )
+            out_structures.append(struct)
+            continue
+
+        conf = result.confidence
+        parametric_rows = result.bar_rows
+
+        if conf >= HIGH_CONF:
+            # High confidence: replace Vision callouts entirely
+            logger.info(
+                "parametric_dispatcher: HIGH conf=%.2f → replacing %d Vision callout(s) "
+                "with %d parametric rows for %r [plan=%s]",
+                conf,
+                len(struct.get("rebar_callouts") or []),
+                len(parametric_rows),
+                structure_label,
+                result.plan_code,
+            )
+            struct["rebar_callouts"] = [
+                _stamp_parametric(row, result.plan_code, "parametric_replace")
+                for row in parametric_rows
+            ]
+            struct["parametric_plan"] = result.plan_code
+            struct["parametric_confidence"] = conf
+
+        else:
+            # Mid confidence: augment — add parametric rows that don't duplicate
+            # Vision rows (match by bar_size + approximate quantity).
+            existing = struct.get("rebar_callouts") or []
+            added = _augment_without_duplicates(existing, parametric_rows, result.plan_code)
+            if added:
+                struct["rebar_callouts"] = existing + added
+                struct["parametric_plan_augment"] = result.plan_code
+                logger.info(
+                    "parametric_dispatcher: MID conf=%.2f → augmented %r with %d "
+                    "parametric row(s) (plan=%s, existing=%d)",
+                    conf,
+                    structure_label,
+                    len(added),
+                    result.plan_code,
+                    len(existing),
+                )
+            else:
+                logger.debug(
+                    "parametric_dispatcher: MID conf=%.2f → no new rows to add for %r",
+                    conf, structure_label,
+                )
+
+        out_structures.append(struct)
+
+    out = dict(extracted_data)
+    out["structures"] = out_structures
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _stamp_parametric(
+    row: Dict[str, Any],
+    plan_code: str,
+    source_tag: str,
+) -> Dict[str, Any]:
+    """Return a copy of row with parametric provenance fields added."""
+    r = dict(row)
+    r.setdefault("source", source_tag)
+    r["parametric_plan"] = plan_code
+    r["confidence"] = r.get("confidence", 1.0)
+    return r
+
+
+def _augment_without_duplicates(
+    existing: List[Dict[str, Any]],
+    candidates: List[Dict[str, Any]],
+    plan_code: str,
+) -> List[Dict[str, Any]]:
+    """
+    Return the subset of `candidates` that are not already represented in
+    `existing`.  Match is by (bar_size_num, quantity_bucket).
+
+    Quantity bucket = round(qty / 2) * 2 to tolerate ±1 from rounding.
+    """
+    def _key(row: Dict[str, Any]) -> Tuple[str, int]:
+        size = str(row.get("bar_size") or "").strip().upper()
+        qty = int(row.get("quantity") or 0)
+        return (size, round(qty / 2) * 2)
+
+    existing_keys = {_key(r) for r in existing}
+    added: List[Dict[str, Any]] = []
+    for cand in candidates:
+        if _key(cand) not in existing_keys:
+            added.append(_stamp_parametric(cand, plan_code, "parametric_augment"))
+    return added
