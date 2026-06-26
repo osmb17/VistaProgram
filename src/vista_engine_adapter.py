@@ -1,0 +1,308 @@
+"""
+Vista Engine Adapter
+====================
+Bridges the vendored RebarGenerator deterministic engine (`vistadetail.engine`)
+into VistaProgram's parametric solver registry.
+
+Why this exists (2026-06-10):
+RebarGenerator carries ~30 validated structure templates (collar, equipment
+pad, seatwall, concrete header, pipe encasement, slab-on-grade, flat slab,
+wingwall, …) — several of which correspond to clean_examples gold cases that
+Vision-only extraction scores 0.0–0.4 on. This adapter exposes each template
+as a `StandardPlanSolver`, so the existing `caltrans_params` /
+`match_standard_plan` dispatch path can produce those barlists
+deterministically, exactly like the D89A headwall solver.
+
+Design:
+- One generic `VistaTemplateSolver` wraps any `BaseTemplate` subclass.
+- `solve(dimensions)` accepts the template's own InputField names, plus a
+  per-registration alias map for the generic names Claude tends to emit
+  (length_ft, width_ft, thickness_in, …).
+- Output rows always carry `bar_type="fixed_qty"` — the engine emits explicit
+  counted rows; without this field rebar_calculator would re-derive
+  quantities as spacing grids (see AUDIT.md, 2026-06-10 headwall bug).
+- `matches()` is conservative: it only fires when a registered keyword
+  appears in the structure label AND every required template input can be
+  resolved from the provided dimensions. Missing inputs → no match (a flagged
+  row is better than a confident hallucination — CLAUDE.md).
+
+Registered plan codes (aliases in parametric_dispatcher._PLAN_CODE_ALIASES):
+    VISTA_COLLAR, VISTA_EQUIPMENT_PAD, VISTA_SLAB_ON_GRADE, VISTA_FLAT_SLAB,
+    VISTA_SEATWALL, VISTA_CONCRETE_HEADER, VISTA_PIPE_ENCASEMENT,
+    VISTA_WINGWALL
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Type
+
+from .parametric_plans import (
+    StandardPlanSolver,
+    register_solver,
+    to_ft_in,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Silent logger shim — the engine's ReasoningLogger narrates to stdout, which
+# would pollute pipeline logs. We keep the engine's audit trail available at
+# DEBUG level only.
+# ---------------------------------------------------------------------------
+
+class _SilentReasoningLog:
+    """Duck-typed stand-in for vistadetail.engine.reasoning_logger.ReasoningLogger."""
+
+    def _log(self, *parts: Any) -> None:
+        logger.debug("vista_engine: %s", " ".join(str(p) for p in parts if p))
+
+    def section(self, name: str) -> None: self._log("──", name)
+    def rule(self, rule_name: str, description: str, source: str = "") -> None: self._log(rule_name, description)
+    def step(self, text: str, detail: str = "", source: str = "") -> None: self._log(text, detail)
+    def result(self, mark: str, summary: str, detail: str = "", source: str = "") -> None: self._log(mark, summary)
+    def ok(self, text: str, detail: str = "", source: str = "") -> None: self._log("OK", text)
+    def ai_note(self, text: str, detail: str = "", source: str = "") -> None: self._log("AI", text)
+    def learned_adj(self, mark: str, field: str, original: Any, adjusted: Any, count: int) -> None:
+        self._log("ADJ", mark, field, original, "→", adjusted)
+    def warn(self, text: str, detail: str = "", source: str = "") -> None:
+        logger.warning("vista_engine: %s %s", text, detail)
+    def init(self, text: str, detail: str = "", source: str = "") -> None: self._log(text)
+    def blank(self) -> None: pass
+    def done(self, summary: str, detail: str = "", source: str = "") -> None: self._log("DONE", summary)
+    def clear(self) -> None: pass
+    def get_lines(self) -> list: return []
+
+
+# ---------------------------------------------------------------------------
+# BarRow → dispatcher callout-row conversion
+# ---------------------------------------------------------------------------
+
+_SHAPE_MAP = {
+    "Str": "straight",
+    "L": "l_bar",
+    "U": "bent_type_2",
+    "Hook": "l_bar",
+}
+
+
+def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
+    """Convert a vistadetail BarRow dataclass into the dict shape the
+    parametric dispatcher / rebar_calculator expect."""
+    mark = str(getattr(row, "mark", "") or "").strip()
+    shape = str(getattr(row, "shape", "") or "Str")
+    bend_type = str(getattr(row, "bend_type", "") or "").strip()
+    notes = str(getattr(row, "notes", "") or "")
+    ref = str(getattr(row, "ref", "") or "")
+    review = str(getattr(row, "review_flag", "") or "").strip()
+
+    out: Dict[str, Any] = {
+        "quantity": int(getattr(row, "qty", 0) or 0),
+        "bar_size": str(getattr(row, "size", "") or ""),
+        # Explicit counted rows — see module docstring. Never omit.
+        "bar_type": "fixed_qty",
+        "bar_marks": [mark] if mark else [],
+        "location": (notes or ref or "vista engine row").lower(),
+        "description": notes or ref,
+        "source": f"vista_engine:{plan_code}",
+        "confidence": 1.0,
+    }
+
+    length_in = getattr(row, "length_in", None)
+    if length_in:
+        out["dim_b"] = to_ft_in(float(length_in))
+
+    leg_a = getattr(row, "leg_a_in", None)
+    if leg_a:
+        out["dim_a"] = to_ft_in(float(leg_a))
+    leg_c = getattr(row, "leg_c_in", None)
+    if leg_c:
+        out["dim_c"] = to_ft_in(float(leg_c))
+    leg_g = getattr(row, "leg_g_in", None)
+    if leg_g:
+        out["dim_g"] = to_ft_in(float(leg_g))
+
+    out["shape_type"] = _SHAPE_MAP.get(shape, "straight")
+    if bend_type:
+        out["bend_chart_type"] = bend_type
+
+    if review:
+        out["notes"] = f"{notes} [engine review: {review}]".strip()
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Generic template-backed solver
+# ---------------------------------------------------------------------------
+
+class VistaTemplateSolver(StandardPlanSolver):
+    """Wraps one vistadetail BaseTemplate subclass as a StandardPlanSolver."""
+
+    def __init__(
+        self,
+        plan_code: str,
+        template_cls: Type,
+        keywords: List[str],
+        dim_aliases: Optional[Dict[str, str]] = None,
+        plan_description: str = "",
+    ) -> None:
+        self.plan_code = plan_code
+        self.plan_description = plan_description or plan_code
+        self._template_cls = template_cls
+        self._keywords = [k.lower() for k in keywords]
+        self._dim_aliases = dim_aliases or {}
+
+    # -- input resolution --------------------------------------------------
+
+    def _resolve_inputs(self, dimensions: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Map provided dims (template names or registered aliases) onto the
+        template's InputFields. Returns None if any required field is missing."""
+        template = self._template_cls()
+        provided: Dict[str, Any] = {}
+        for key, value in (dimensions or {}).items():
+            if value is None:
+                continue
+            name = self._dim_aliases.get(key, key)
+            provided[name] = value
+
+        raw: Dict[str, Any] = {}
+        for f in template.inputs:
+            if f.name in provided:
+                raw[f.name] = provided[f.name]
+                continue
+            # Numeric fields are GEOMETRY — they must be read from the drawing.
+            # Falling back to a template UI default here would silently invent
+            # dimensions (e.g. collar width 4.396 ft), which is exactly the
+            # fabrication CLAUDE.md forbids. Defaults are only acceptable for
+            # case-selection fields (str choices, booleans) and numeric FLAGS
+            # (Excel-convention 0.0/1.0 fields like has_vertical_dowels, plus
+            # num_structures) where the default IS the standard case.
+            is_flag = f.name.startswith(("has_", "is_", "use_")) or f.name == "num_structures"
+            if f.dtype in (float, int) and not is_flag and not getattr(f, "optional", False):
+                logger.debug(
+                    "vista_engine[%s]: required numeric input %r not provided — no solve",
+                    self.plan_code, f.name,
+                )
+                return None
+            if f.default is not None or getattr(f, "optional", False):
+                pass  # parse_and_validate falls back to default / None
+            else:
+                logger.debug(
+                    "vista_engine[%s]: required input %r not provided — no solve",
+                    self.plan_code, f.name,
+                )
+                return None
+        return raw
+
+    # -- StandardPlanSolver protocol ----------------------------------------
+
+    def matches(self, structure_label: str, dimensions: Dict[str, Any]) -> float:
+        label = (structure_label or "").lower()
+        if not any(kw in label for kw in self._keywords):
+            return 0.0
+        if self._resolve_inputs(dimensions) is None:
+            # Right structure type, but we can't run the template safely.
+            return 0.4  # below MID_CONF — reported, never fired
+        return 0.8
+
+    def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
+        from vistadetail.engine.calculator import generate_barlist
+
+        raw = self._resolve_inputs(dimensions)
+        if raw is None:
+            raise ValueError(
+                f"{self.plan_code}: missing required inputs for "
+                f"{self._template_cls.__name__} (got {sorted((dimensions or {}).keys())})"
+            )
+        template = self._template_cls()
+        rows = generate_barlist(template, raw, _SilentReasoningLog(), call_ai=False)
+        return [_bar_row_to_callout(r, self.plan_code) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Registrations — first wave, chosen to cover clean_examples gold cases.
+# Aliases let Claude emit generic dimension names in caltrans_params.
+# ---------------------------------------------------------------------------
+
+def _register_all() -> None:
+    try:
+        from vistadetail.engine.templates.collar import CollarTemplate
+        from vistadetail.engine.templates.equipment_pad import EquipmentPadTemplate
+        from vistadetail.engine.templates.slab_on_grade import SlabOnGradeTemplate
+        from vistadetail.engine.templates.flat_slab import FlatSlabTemplate
+        from vistadetail.engine.templates.seatwall import SeatwallTemplate
+        from vistadetail.engine.templates.concrete_header import ConcreteHeaderTemplate
+        from vistadetail.engine.templates.pipe_encasement import PipeEncasementTemplate
+        from vistadetail.engine.templates.wingwall import WingwallTemplate
+    except ImportError as exc:
+        logger.warning("vista_engine_adapter: vendored engine unavailable: %s", exc)
+        return
+
+    register_solver(VistaTemplateSolver(
+        "VISTA_COLLAR", CollarTemplate,
+        keywords=["collar"],
+        dim_aliases={"length_ft": "collar_length_ft", "width_ft": "collar_width_ft",
+                     "L_ft": "collar_length_ft", "W_ft": "collar_width_ft"},
+        plan_description="Concrete pipe collar — #4@9oc both ways (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_EQUIPMENT_PAD", EquipmentPadTemplate,
+        keywords=["equipment pad", "concrete pad", "switchboard pad"],
+        dim_aliases={"length_ft": "pad_length_ft", "width_ft": "pad_width_ft",
+                     "thickness_in": "pad_thickness_in",
+                     "L_ft": "pad_length_ft", "W_ft": "pad_width_ft", "T_in": "pad_thickness_in"},
+        plan_description="Equipment / concrete pad (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_SLAB_ON_GRADE", SlabOnGradeTemplate,
+        keywords=["slab on grade", "slab-on-grade", "slabongrade", "sog"],
+        dim_aliases={"length_ft": "slab_length_ft", "width_ft": "slab_width_ft",
+                     "thickness_in": "slab_thickness_in",
+                     "L_ft": "slab_length_ft", "W_ft": "slab_width_ft", "T_in": "slab_thickness_in"},
+        plan_description="Slab on grade (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_FLAT_SLAB", FlatSlabTemplate,
+        keywords=["flat slab", "flatslab"],
+        dim_aliases={"length_ft": "slab_length_ft", "width_ft": "slab_width_ft",
+                     "L_ft": "slab_length_ft", "W_ft": "slab_width_ft"},
+        plan_description="Flat slab (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_SEATWALL", SeatwallTemplate,
+        keywords=["seatwall", "seat wall"],
+        dim_aliases={"length_ft": "wall_length_ft", "height_in": "wall_height_in",
+                     "width_in": "wall_width_in",
+                     "L_ft": "wall_length_ft", "H_in": "wall_height_in", "W_in": "wall_width_in"},
+        plan_description="Seatwall (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_CONCRETE_HEADER", ConcreteHeaderTemplate,
+        keywords=["concrete header"],
+        dim_aliases={"length_ft": "header_length_ft", "height_in": "header_height_in",
+                     "width_in": "header_width_in",
+                     "L_ft": "header_length_ft", "H_in": "header_height_in", "W_in": "header_width_in"},
+        plan_description="Concrete header (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_PIPE_ENCASEMENT", PipeEncasementTemplate,
+        keywords=["pipe encasement", "encasement"],
+        dim_aliases={"length_ft": "encasement_length_ft", "width_in": "encasement_width_in",
+                     "height_in": "encasement_height_in",
+                     "L_ft": "encasement_length_ft", "W_in": "encasement_width_in", "H_in": "encasement_height_in"},
+        plan_description="Pipe encasement (RebarGenerator engine)",
+    ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_WINGWALL", WingwallTemplate,
+        keywords=["wingwall", "wing wall"],
+        dim_aliases={"length_ft": "wall_length_ft", "height_ft": "wall_height_ft",
+                     "L_ft": "wall_length_ft", "H_ft": "wall_height_ft"},
+        plan_description="Caltrans wingwall D84/D85 family (RebarGenerator engine)",
+    ))
+
+    logger.info("vista_engine_adapter: registered 8 RebarGenerator-backed solvers")
+
+
+_register_all()

@@ -9,7 +9,7 @@ import os
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page
 from .region_propose import propose_regions
-from .llm_claude import ClaudeExtractor
+from .llm_claude import ClaudeExtractor, make_extractor
 from .validate import attach
 from .fallback import decide
 from .merge import merge_region_and_page
@@ -379,7 +379,11 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Token budget from env (item 4)
     _budget_str = str(os.getenv("CNSTRUCT_TOKEN_BUDGET_PER_JOB", "")).strip()
     _token_budget = int(_budget_str) if _budget_str.isdigit() else None
-    extractor = ClaudeExtractor(model=model, debug_dir=out_dir / "debug", token_budget=_token_budget)
+    # Provider-selectable extractor (VISTA_LLM_PROVIDER=claude default | glm).
+    # Claude remains the default so existing runs are unaffected; setting the
+    # env var to "glm" routes the SAME pipeline through Z.ai GLM-4.6V for a
+    # head-to-head bake-off on identical drawings + scoring.
+    extractor = make_extractor(model=model, debug_dir=out_dir / "debug", token_budget=_token_budget)
     all_records = []
     all_links = []   # Milestone 2: detail/callout links
     all_bars = []    # Milestone 3: bar takeoff

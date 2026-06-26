@@ -15,6 +15,7 @@ Flow:
 
 from __future__ import annotations
 
+from vistadetail.engine.bend_types import validate_bar_row_dims
 from vistadetail.engine.claude_assistant import call_claude_for_notes
 from vistadetail.engine.gold_overrides import load_gold_override
 from vistadetail.engine.reasoning_logger import ReasoningLogger
@@ -84,8 +85,17 @@ def generate_barlist(
     # ── 3. Merge identical rows ──────────────────────────────────────────
     all_bars = _merge_identical(all_bars)
 
-    # ── 3b. Populate Ref column from source_rule lookup ──────────────────
+    # ── 3b. Assign numeric marks to bent bars (400-series, 500-series…) ──
+    _apply_numeric_marks(all_bars)
+
+    # ── 3c. Populate Ref column from source_rule lookup ──────────────────
     _apply_refs(all_bars)
+
+    # ── 3d. Bend-dimension gate (deterministic) ──────────────────────────
+    # Verify every populated leg column is valid for the bar's bend type per
+    # the gold chart in bend_types.py. A dimension in the wrong column is a
+    # silent, high-cost shop error — flag it for review rather than ship it.
+    _validate_bend_dims(all_bars, log)
 
     # ── 4. Apply learned adjustments (Feature A) ─────────────────────────
     if store is not None:
@@ -174,40 +184,255 @@ def _apply_learned_adjustments(
 # ---------------------------------------------------------------------------
 
 _REF_MAP: dict[str, str] = {
-    # ── Headwall ─────────────────────────────────────────────────────────
-    "rule_front_face_horiz":    "ACI 318-19 §11.7.2, §24.3.2",
-    "rule_front_face_vert":     "ACI 318-19 §11.7.2",
-    "rule_back_face_horiz":     "ACI 318-19 §11.7.2, §24.3.2",
-    "rule_top_bars":            "ACI 318-19 §11.7.2",
-    "rule_bottom_bars":         "ACI 318-19 §11.7.2",
-    "rule_connection_dowels":   "ACI 318-19 §25.5.2 (dev. length, tension)",
+    # ── Headwall (D89A / D89B) ────────────────────────────────────────────
+    "rule_hw_d_bars":           "Caltrans D89A — top invert transverse bars",
+    "rule_hw_trans_footing":    "Caltrans D89A — transverse footing bars",
+    "rule_hw_long_invert":      "Caltrans D89A — longitudinal invert bars, 2 layers",
+    "rule_hw_long_wall":        "Caltrans D89A — longitudinal wall bars, 2 faces",
+    "rule_hw_top_wall":         "Caltrans D89A — top of wall bars",
+    "rule_hw_vert_wall":        "Caltrans D89A — vertical wall bars",
+    "rule_hw_c_bars":           "Caltrans D89A — C-bar (Type 11)",
+    "rule_hw_spreaders":        "Caltrans D89A — wall spreaders",
+    "rule_hw_standees":         "Caltrans D89A — mat standees",
+    "rule_validate_headwall":   "Caltrans D89A — height validation",
     # ── Wing Wall ────────────────────────────────────────────────────────
-    "rule_wing_horiz":          "ACI 318-19 §11.7.2, §24.3.2",
-    "rule_wing_vert":           "ACI 318-19 §11.7.2",
-    "rule_wing_corner":         "ACI 318-19 §26.6.2 (corner bar development)",
+    "rule_wing_horiz":          "Wing wall — horizontal bars EF",
+    "rule_wing_vert":           "Wing wall — vertical bars EF",
+    "rule_wing_corner":         "Wing wall — corner bars",
     # ── Spread Footing ───────────────────────────────────────────────────
-    "rule_bottom_transverse":   "ACI 318-19 §13.3.1 (footing flexural reinf.)",
-    "rule_bottom_longitudinal": "ACI 318-19 §13.3.1 (footing flexural reinf.)",
-    "rule_dowels":              "ACI 318-19 §25.5.2, §10.7.6 (col. base splice)",
+    "rule_bottom_transverse":   "Spread footing — transverse bottom bars",
+    "rule_bottom_longitudinal": "Spread footing — longitudinal bottom bars",
+    "rule_dowels":              "Spread footing — column base dowels",
     # ── Inlet – 9in Wall ─────────────────────────────────────────────────
-    "rule_horizontal_bars_EF":  "ACI 318-19 §11.7.2, §24.3.2",
-    "rule_vertical_bars_EF":    "ACI 318-19 §11.7.2",
-    "rule_corner_L_bars":       "ACI 318-19 §26.6.2 (corner bar development)",
-    # ── Box Culvert ──────────────────────────────────────────────────────
-    "rule_top_slab_top":        "ACI 318-19 §7.6.1; Caltrans BDS §8.4",
-    "rule_top_slab_bottom":     "ACI 318-19 §7.6.1; Caltrans BDS §8.4",
-    "rule_wall_vertical":       "ACI 318-19 §11.7.2; Caltrans BDS §8.4",
-    "rule_bottom_slab_top":     "ACI 318-19 §13.3.1; Caltrans BDS §8.4",
-    "rule_bottom_slab_bottom":  "ACI 318-19 §13.3.1; Caltrans BDS §8.4",
-    "rule_haunch_bars":         "ACI 318-19 §26.6.2 (haunch corner reinf.)",
+    "rule_horizontal_bars_EF":  "Inlet wall — horizontal bars EF",
+    "rule_vertical_bars_EF":    "Inlet wall — vertical bars EF",
+    "rule_corner_L_bars":       "Inlet wall — corner L-bars",
+    # ── Double Box Culvert (D81) ──────────────────────────────────────────
+    "rule_dbc_a_bars":          "Caltrans D81 — a-bars (C-bars, invert DA1 / roof DA2)",
+    "rule_dbc_b_bars":          "Caltrans D81 — b-bars (L-bars, outer DB1 / center DB2)",
+    "rule_dbc_e_bars":          "Caltrans D81 — e-bars (straight vertical)",
+    "rule_dbc_f_bars":          "Caltrans D81 — f-bars (transverse, long)",
+    "rule_dbc_h_bars":          "Caltrans D81 — h-bars (horizontal longitudinal)",
+    "rule_dbc_i_bars":          "Caltrans D81 — i-bars (longitudinal, roof)",
+    # ── Box Culvert (D80) ────────────────────────────────────────────────
+    "rule_bc_a_bars":           "Caltrans D80 — a-bars (C-bars, invert/roof)",
+    "rule_bc_b_bars":           "Caltrans D80 — b-bars (wall L-bars)",
+    "rule_bc_e_bars":           "Caltrans D80 — e-bars (vertical wall)",
+    "rule_bc_f_bars":           "Caltrans D80 — f-bars (transverse long)",
+    "rule_bc_h_bars":           "Caltrans D80 — h-bars (horizontal long)",
+    "rule_bc_i_bars":           "Caltrans D80 — i-bars (invert long)",
+    "rule_bc_roof_long_bars":   "Caltrans D80 — roof longitudinal bars",
+    "rule_bc_well_spreaders":   "Caltrans D80 — wall spreader bars",
+    "rule_bc_hoops":            "Caltrans D80 — barrel hoops",
+    "rule_bc_haunch_bars":      "Caltrans D80 — haunch corner bars",
+    "rule_bc_notch_bars":       "Caltrans D80 — barrel-end notch bars",
+    "rule_bc_validate":         "Caltrans D80 — box culvert validation",
+    "rule_dbc_geometry":        "Caltrans D81 — double box geometry",
+    "rule_dbc_validate":        "Caltrans D81 — double box validation",
+    # ── G-type Inlets (G1–G6, D74/D75) ──────────────────────────────────
+    "rule_g1_geometry":         "Caltrans D74 — G1 inlet geometry",
+    "rule_g1_bottom_mat":       "Caltrans D74 — G1 inlet bottom mat",
+    "rule_g1_wall_bars":        "Caltrans D74 — G1 inlet wall bars",
+    "rule_g1_hoops":            "Caltrans D74 — G1 inlet hoops",
+    "rule_g1_top_slab":         "Caltrans D74 — G1 inlet top slab",
+    "rule_g1_validate":         "Caltrans D74 — G1 inlet validation",
+    "rule_g2_inlet_geometry":   "Caltrans D74 — G2 inlet geometry",
+    "rule_g3_geometry":         "Caltrans D74 — G3 inlet geometry",
+    "rule_g3_bottom_mat":       "Caltrans D74 — G3 inlet bottom mat",
+    "rule_g3_wall_bars":        "Caltrans D74 — G3 inlet wall bars",
+    "rule_g3_hoops":            "Caltrans D74 — G3 inlet hoops",
+    "rule_g3_top_slab":         "Caltrans D74 — G3 inlet top slab",
+    "rule_g3_validate":         "Caltrans D74 — G3 inlet validation",
+    "rule_g4_geometry":         "Caltrans D74 — G4 inlet geometry",
+    "rule_g4_bottom_mat":       "Caltrans D74 — G4 inlet bottom mat",
+    "rule_g4_wall_bars":        "Caltrans D74 — G4 inlet wall bars",
+    "rule_g4_hoops":            "Caltrans D74 — G4 inlet hoops",
+    "rule_g4_top_slab":         "Caltrans D74 — G4 inlet top slab",
+    "rule_g4_validate":         "Caltrans D74 — G4 inlet validation",
+    "rule_g5_geometry":         "Caltrans D75 — G5 inlet geometry",
+    "rule_g5_bottom_mat":       "Caltrans D75 — G5 inlet bottom mat",
+    "rule_g5_wall_bars":        "Caltrans D75 — G5 inlet wall bars",
+    "rule_g5_hoops":            "Caltrans D75 — G5 inlet hoops",
+    "rule_g5_top_slab":         "Caltrans D75 — G5 inlet top slab",
+    "rule_g5_validate":         "Caltrans D75 — G5 inlet validation",
+    "rule_g6_geometry":         "Caltrans D75 — G6 inlet geometry",
+    "rule_g6_bottom_mat":       "Caltrans D75 — G6 inlet bottom mat",
+    "rule_g6_wall_bars":        "Caltrans D75 — G6 inlet wall bars",
+    "rule_g6_hoops":            "Caltrans D75 — G6 inlet hoops",
+    "rule_g6_top_slab":         "Caltrans D75 — G6 inlet top slab",
+    "rule_g6_validate":         "Caltrans D75 — G6 inlet validation",
+    # ── G2 Inlet Top ─────────────────────────────────────────────────────
+    "rule_g2top_geometry":      "Caltrans D73A — G2 inlet top geometry",
+    "rule_g2top_verticals":     "Caltrans D73A — G2 inlet top vertical bars",
+    # ── Validation rules (produce no bars — ref not shown in barlist) ────
+    "rule_validate_cage":             "Drilled shaft — cage validation",
+    "rule_validate_collar":           "Pipe collar — validation",
+    "rule_validate_concrete_header":  "Concrete header — validation",
+    "rule_validate_ct_rw":            "CT retaining wall — validation",
+    "rule_validate_dual_slab":        "Dual slab — validation",
+    "rule_validate_equipment_pad":    "Equipment pad — validation",
+    "rule_validate_flat_slab":        "Flat slab — validation",
+    "rule_validate_footing_cover":    "Footing — cover validation",
+    "rule_validate_fuel_foundation":  "Fuel foundation — validation",
+    "rule_validate_max_spacing_ACI":  "ACI max bar spacing validation",
+    "rule_validate_min_cover":        "Min cover validation",
+    "rule_validate_pipe_encasement":  "Pipe encasement — validation",
+    "rule_validate_retaining_wall":   "Retaining wall — validation",
+    "rule_validate_seatwall":         "Seatwall — validation",
+    "rule_validate_sog":              "Slab on grade — validation",
+    "rule_validate_sound_wall":       "Sound wall — validation",
+    "rule_validate_wing":             "Wing wall — validation",
+    # ── Junction Structure (D91A/D91B) ────────────────────────────────────
+    "rule_junc_a_bars":         "Caltrans D91 — junction A-bars (slab transverse)",
+    "rule_junc_b_bars":         "Caltrans D91 — junction B-bars (wall vertical)",
+    "rule_junc_e_bars":         "Caltrans D91 — junction E-bars (wall horizontal)",
+    "rule_junc_hoops":          "Caltrans D91 — junction hoops",
+    "rule_junc_slab_longs":     "Caltrans D91 — junction slab longitudinal bars",
+    "rule_junc_wall_horiz":     "Caltrans D91 — junction wall horizontal bars",
+    "rule_junc_add_bars":       "Caltrans D91 — junction additional bars",
+    # ── Headwall pipe bars ────────────────────────────────────────────────
+    "rule_hw_pipe_hoops":       "Caltrans D89A — pipe collar hoops",
+    "rule_hw_pipe_opening":     "Caltrans D89A — pipe opening reinforcement",
+    # ── Sound Wall ───────────────────────────────────────────────────────
+    "rule_sw_wall_horizontals": "Sound wall — horizontal bars EF",
+    "rule_sw_wall_verticals":   "Sound wall — vertical bars",
+    "rule_sw_footing_bars":     "Sound wall — footing bars",
+    "rule_sw_footing_dowels":   "Sound wall — footing dowels",
+    "rule_sw_pile_cage":        "Sound wall — pile cage",
+    "rule_sw_pile_cap_bars":    "Sound wall — pile cap bars",
+    "rule_swbd_top_long":       "Sound wall board — top longitudinal bars",
+    "rule_swbd_top_short":      "Sound wall board — top transverse bars",
+    # ── CT Retaining Wall ─────────────────────────────────────────────────
+    "rule_ct_rw_stem_horiz":    "CT retaining wall — stem horizontal bars",
+    "rule_ct_rw_stem_vert":     "CT retaining wall — stem vertical bars",
+    "rule_ct_rw_toe_heel":      "CT retaining wall — toe/heel footing bars",
+    "rule_ct_rw_dowels":        "CT retaining wall — stem-footing dowels",
+    "rule_ct_rw_e_bars":        "CT retaining wall — e-bars",
+    "rule_ct_rw_shear_key":     "CT retaining wall — shear key bars",
     # ── Retaining Wall ───────────────────────────────────────────────────
-    "rule_stem_horiz":          "ACI 318-19 §11.7.2, §24.3.2",
-    "rule_stem_vert":           "ACI 318-19 §11.7.3.1 (cantilever wall primary reinf.)",
-    "rule_toe_bars":            "ACI 318-19 §13.3.1 (footing flexural reinf.)",
-    "rule_heel_bars":           "ACI 318-19 §13.3.1 (footing flexural reinf.)",
-    "rule_stem_dowels":         "ACI 318-19 §25.5.2, §16.3.2 (wall-footing interface)",
-    "rule_shear_key":           "Caltrans GS §6 (shear key sliding resistance)",
+    "rule_stem_horiz":          "Retaining wall — stem horizontal bars EF",
+    "rule_stem_vert":           "Retaining wall — stem vertical bars",
+    "rule_toe_bars":            "Retaining wall — toe footing bars",
+    "rule_heel_bars":           "Retaining wall — heel footing bars",
+    "rule_stem_dowels":         "Retaining wall — stem-footing dowels",
+    "rule_shear_key":           "Caltrans GS — shear key bars",
+    # ── Flat Slab ────────────────────────────────────────────────────────
+    "rule_slab_long_bars":      "Flat slab — longitudinal mat bars",
+    "rule_slab_short_bars":     "Flat slab — transverse mat bars",
+    # ── Drilled Shaft Cage ───────────────────────────────────────────────
+    "rule_cage_verticals":      "Drilled shaft — longitudinal bars",
+    "rule_cage_hoops_standard": "Drilled shaft — standard hoops",
+    "rule_cage_hoops_confinement": "Drilled shaft — confinement zone hoops",
+    # ── Concrete Pipe Collar ─────────────────────────────────────────────
+    "rule_collar_long_bars":    "Pipe collar — longitudinal bars",
+    "rule_collar_short_bars":   "Pipe collar — transverse bars",
+    # ── Slab on Grade ────────────────────────────────────────────────────
+    "rule_sog_long_bars":       "Slab on grade — longitudinal mat bars",
+    "rule_sog_short_bars":      "Slab on grade — transverse mat bars",
+    "rule_sog_edge_bars":       "Slab on grade — thickened edge bars",
+    # ── Equipment / Concrete Pad ─────────────────────────────────────────────
+    "rule_pad_bottom_long":     "Equipment pad — bottom mat longitudinal",
+    "rule_pad_bottom_short":    "Equipment pad — bottom mat transverse",
+    "rule_pad_top_long":        "Equipment pad — top mat longitudinal",
+    "rule_pad_top_short":       "Equipment pad — top mat transverse",
+    "rule_pad_vertical_dowels": "Equipment pad — vertical anchor dowels",
+    # ── Seatwall ─────────────────────────────────────────────────────────────
+    "rule_seatwall_top_long":    "Seatwall — top longitudinal bars",
+    "rule_seatwall_bot_long":    "Seatwall — bottom longitudinal bars",
+    "rule_seatwall_transverse":  "Seatwall — transverse bars",
+    # ── Concrete Header ───────────────────────────────────────────────────────
+    "rule_header_top_long":      "Concrete header — top longitudinal bars",
+    "rule_header_bot_long":      "Concrete header — bottom longitudinal bars",
+    "rule_header_transverse":    "Concrete header — transverse bars",
+    # ── Pipe Encasement ───────────────────────────────────────────────────────
+    "rule_encasement_hoops":        "Pipe encasement — hoops",
+    "rule_encasement_longitudinals": "Pipe encasement — longitudinal bars",
+    # ── Fuel Foundation ───────────────────────────────────────────────────────
+    "rule_fuel_bottom_long":        "Fuel foundation — bottom mat longitudinal",
+    "rule_fuel_bottom_short":       "Fuel foundation — bottom mat transverse",
+    "rule_fuel_top_long":           "Fuel foundation — top mat longitudinal",
+    "rule_fuel_top_short":          "Fuel foundation — top mat transverse",
+    # ── Dual Slab ─────────────────────────────────────────────────────────────
+    "rule_dual_slab_A_long":        "Dual slab A — longitudinal bars",
+    "rule_dual_slab_A_short":       "Dual slab A — transverse bars",
+    "rule_dual_slab_B_long":        "Dual slab B — longitudinal bars",
+    "rule_dual_slab_B_short":       "Dual slab B — transverse bars",
+    # ── G2 Inlet (standard) ───────────────────────────────────────────────────
+    "rule_g2_geometry":             "Caltrans D73A — G2 inlet geometry",
+    "rule_g2_bottom_mat":           "Caltrans D73A — G2 inlet bottom mat",
+    "rule_g2_horizontals":          "Caltrans D73A — G2 inlet horizontal wall bars",
+    "rule_g2_verticals":            "Caltrans D73A — G2 inlet vertical bars",
+    "rule_g2_ab_bars":              "Caltrans D73A — G2 inlet A/B bars",
+    "rule_g2_right_angle":          "Caltrans D73A — G2 inlet right-angle bars",
+    "rule_g2_hoops":                "Caltrans D73A — G2 inlet hoops (S6)",
+    # ── G2 Expanded Inlet ────────────────────────────────────────────────────
+    "rule_g2exp_geometry":          "Caltrans D73A — G2 expanded inlet geometry",
+    "rule_g2exp_verticals":         "Caltrans D73A — G2 expanded inlet vertical bars",
+    "rule_g2exp_ab_bars":           "Caltrans D73A — G2 expanded inlet A/B bars",
+    "rule_g2exp_hoops":             "Caltrans D73A — G2 expanded inlet hoops (S6/T14)",
+    # ── G2 Expanded Inlet Top ─────────────────────────────────────────────────
+    "rule_g2exptop_geometry":       "Caltrans D73A — G2 expanded inlet top geometry",
+    "rule_g2exptop_verticals":      "Caltrans D73A — G2 expanded inlet top vertical bars",
+    "rule_g2top_right_angle":       "Caltrans D73A — G2 expanded inlet top right-angle bars",
+    # ── G2 Inlet Top / G2 Expanded Inlet Top ─────────────────────────────────
+    "rule_inlet_top_long_bars":     "Caltrans G2 — inlet top slab long bars",
+    "rule_inlet_top_short_bars":    "Caltrans G2 — inlet top slab short bars",
+    "rule_validate_inlet_top":      "Caltrans G2 — inlet top slab validation",
+    # ── L Headwall ───────────────────────────────────────────────────────────
+    "rule_lhw_long_invert":         "Caltrans D89B — L headwall longitudinal footing bar",
+    # ── Junction Structure ────────────────────────────────────────────────────
+    "rule_validate_junction":         "Caltrans D91 — junction structure validation",
+    # ── Unified Wingwall (Types A-E) ──────────────────────────────────────────
+    "rule_ww_validate":          "Caltrans D84/D85 — wingwall validation",
+    "rule_ww_geometry":          "Caltrans D84/D85 — wingwall geometry",
+    "rule_ww_abc_footing_transverse": "Caltrans B3-1A/B/C — footing transverse (D-bar + heel + toe)",
+    "rule_ww_abc_verticals":     "Caltrans B3-1A/B/C — stem verticals (front #5 + c-bar Type 13)",
+    "rule_ww_abc_footing_long":  "Caltrans B3-1A/B/C — footing longitudinal",
+    "rule_ww_abc_distribution":  "Caltrans B3-1A/B/C — wall distribution (Zone 1/2)",
+    "rule_ww_abc_standees":      "Caltrans B3-1A/B/C — footing standees",
+    "rule_ww_abc_spreaders":     "Caltrans B3-1A/B/C — wall spreaders",
+    "rule_ww_abc_stirrups":      "Caltrans B3-1B/C — footing toe/heel shear stirrups (Cases 2/3)",
+    "rule_ww_type_d":            "Caltrans D85 — Type D straight wingwall bars",
+    "rule_ww_type_e":            "Caltrans D85 — Type E stepped wingwall (k/L table)",
+    "rule_ww_de_common":         "Caltrans D85 — Type D/E hoops, footing mat, cutoff",
 }
+
+# Catch stale _REF_MAP keys at import time so they can't silently reappear.
+_stale = [k for k in _REF_MAP if k not in RULE_REGISTRY and not k.startswith("rule_validate")]
+if _stale:
+    raise RuntimeError(
+        f"_REF_MAP contains keys missing from RULE_REGISTRY — remove them: {_stale}"
+    )
+
+
+def _apply_numeric_marks(bars: list[BarRow]) -> None:
+    """
+    Assign sequential numeric marks to all non-straight bars, in list order.
+
+    Bar size drives the hundreds digit: #4 → 400-series, #5 → 500-series, etc.
+    Within each size, bars are numbered 0, 1, 2… in the order they appear in
+    the barlist (top to bottom as the estimator sees them).
+
+    Straight bars (shape == "Str") keep their original letter marks unchanged.
+
+    Examples:
+      First #4 bent bar  → mark="400"
+      Second #4 bent bar → mark="401"
+      First #5 bent bar  → mark="500"
+      First #6 bent bar  → mark="600"
+    """
+    counters: dict[int, int] = {}
+    for bar in bars:
+        if bar.shape == "Str":
+            bar.mark = ""   # straight bars and verticals — no mark shown
+            continue
+        try:
+            size_num = int(bar.size.lstrip("#"))
+        except (ValueError, AttributeError):
+            continue   # unrecognised size — leave mark unchanged
+        n = counters.get(size_num, 0)
+        bar.mark = str(size_num * 100 + n)
+        counters[size_num] = n + 1
 
 
 def _apply_refs(bars: list[BarRow]) -> None:
@@ -220,21 +445,65 @@ def _apply_refs(bars: list[BarRow]) -> None:
             bar.ref = _REF_MAP.get(bar.source_rule, f"See {bar.source_rule}")
 
 
+def _validate_bend_dims(bars: list[BarRow], log: ReasoningLogger) -> None:
+    """
+    Deterministic bend-dimension gate.
+
+    For each bar that declares a bend type, verify that every populated leg
+    column (A,B,C,D,E,F,G,J,K,O,R) is valid for that bend type per the gold
+    chart in ``bend_types.py``.  A value in a column the shape does not have
+    means a dimension was written to the wrong slot — exactly the
+    "dimension in the wrong column" failure the bend chart exists to prevent.
+
+    Behavior (conservative, per project guardrails):
+    - On mismatch: append a review reason to ``bar.review_flag``.  We DO NOT
+      clear the offending value — a flagged value an estimator can see beats a
+      silently dropped one (a flagged row is better than a confident error).
+    - Unknown / blank bend types are not flagged here (the gate only validates
+      shapes it has a chart for).  Straight bars carry no bend type and are
+      skipped.  Existing review flags are preserved (reasons are appended).
+    """
+    flagged = 0
+    for bar in bars:
+        if not str(bar.bend_type or "").strip():
+            continue
+        populated = {
+            "leg_a_in": bar.leg_a_in,
+            "leg_b_in": bar.leg_b_in,
+            "leg_c_in": bar.leg_c_in,
+            "leg_d_in": bar.leg_d_in,
+            "leg_e_in": bar.leg_e_in,
+            "leg_f_in": bar.leg_f_in,
+            "leg_g_in": bar.leg_g_in,
+            "leg_o_in": bar.leg_o_in,
+            "leg_k_in": bar.leg_k_in,
+            "leg_j_in": bar.leg_j_in,
+            "leg_r_in": bar.leg_r_in,
+        }
+        warnings = validate_bar_row_dims(bar.bend_type, populated)
+        if not warnings:
+            continue
+        reason = "bend-dim mismatch: " + "; ".join(warnings)
+        bar.review_flag = (
+            f"{bar.review_flag} | {reason}" if bar.review_flag else reason
+        )
+        flagged += 1
+
+    if flagged:
+        log.warn(
+            f"Bend-dim gate flagged {flagged} bar(s) with column(s) "
+            f"invalid for their bend type"
+        )
+
+
 def _merge_identical(bars: list[BarRow]) -> list[BarRow]:
     """
     Merge rows with the same (mark, size, length_in, shape) into one row,
     summing quantities.  Preserves first-seen row order.
-
-    Dedup key uses 0.01-inch precision (nearest hundredth) instead of 0.001.
-    The original 3-decimal rounding caused float-boundary misses where two
-    identically-computed lengths like 71.9995 and 72.0005 produced different
-    keys (72.0 vs 72.001) and were not merged.  0.01 in is finer than any
-    practical rebar fabrication tolerance (1/8 in = 0.125 in) so no real
-    precision is lost.
     """
     seen: dict[tuple, BarRow] = {}
     for bar in bars:
-        key = (bar.mark, bar.size, round(bar.length_in, 2), bar.shape)
+        key = (bar.mark, bar.size, round(bar.length_in, 3), bar.shape)
         if key in seen:
             seen[key].qty += bar.qty
         else:
@@ -247,7 +516,8 @@ def barlist_to_rows(bars: list[BarRow]) -> list[list]:
     Convert BarRow list to flat list-of-lists for writing to Excel.
     Header row is index 0.
     """
-    header = ["Mark", "Size", "Qty", "Length", "Shape", "Leg A", "Leg B", "Leg C", "Notes", "Ref", "Review Flag"]
+    header = ["Mark", "Size", "Qty", "Length", "Shape", "Bend #",
+              "A", "B", "C", "D", "G", "J", "K", "O", "Notes", "Ref", "Review Flag"]
     rows = [header] + [b.to_row() for b in bars]
     return rows
 

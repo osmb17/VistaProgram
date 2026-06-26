@@ -30,7 +30,7 @@ from typing import Any
 from vistadetail.engine.schema import BarRow
 
 _DEFAULT_DB = os.path.join(
-    os.path.dirname(__file__), "..", "..", "vistadetail.db"
+    os.path.dirname(__file__), "..", "..", "rebar_generator.db"
 )
 
 

@@ -381,6 +381,12 @@ def solve_d89a_headwall(
         r: Dict[str, Any] = {
             "quantity": qty,
             "bar_size": size,
+            # bar_type MUST be "fixed_qty": these quantities come from the
+            # CalTrans D89A tables (Dane-validated). Without this field the
+            # downstream calculator defaults to "grid" and RECOMPUTES the
+            # quantity from spacing × structure dims — silently replacing the
+            # deterministic counts with wrong directional grid expansions.
+            "bar_type": "fixed_qty",
             "bar_marks": [mark] if mark else [],
             "location": location,
             "description": description,

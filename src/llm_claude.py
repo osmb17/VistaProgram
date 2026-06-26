@@ -325,6 +325,17 @@ class ClaudeExtractor:
         client_retries = int(os.getenv("VISTA_ANTHROPIC_CLIENT_RETRIES", "0"))
         self.client = anthropic.Anthropic(api_key=self.api_key, max_retries=max(0, client_retries))
         self.model = model
+        self._init_common(debug_dir=debug_dir, token_budget=token_budget)
+
+    def _init_common(self, *, debug_dir: Optional[Path] = None, token_budget: Optional[int] = None) -> None:
+        """
+        Provider-agnostic extractor state: counters, request pacing, token
+        budget, exact-response cache, and debug location.
+
+        Shared by ClaudeExtractor and any subclass (e.g. GLMExtractor) so that
+        swapping the model provider never duplicates this bookkeeping — only the
+        client construction and _invoke_model differ between providers.
+        """
         self.debug_dir = Path(debug_dir) if debug_dir else None
         self._call_counter = 0
         # Global per-extractor pacing:
@@ -563,172 +574,40 @@ class ClaudeExtractor:
             )
             logger.info("%s: exact cache hit (%s).", context, cache_meta["cache_key"][:12])
             return dict(cached_payload["data"])
-        # Retry policy for production robustness:
-        # - 429/rate-limit bursts are expected in batch runs.
-        # - Temporary transport failures also happen in long jobs.
-        # - We keep the same deterministic prompt + temperature=0.0 each retry.
-        # - Backoff is bounded so a single call cannot block the whole pipeline forever.
-        max_attempts = 4
-        backoff_seconds = [2.0, 5.0, 10.0]
-        last_err: Optional[Exception] = None
-        resp = None
+        # Provider call seam.
+        # The model invocation + retry/backoff + response-field extraction live
+        # in _invoke_model so a subclass (e.g. GLMExtractor) can swap the model
+        # while reusing every other line of _call — image encoding, exact cache,
+        # JSON recovery, token accounting, and debug artifacts. A head-to-head
+        # bake-off therefore varies ONLY the model, not the harness around it.
+        invoked = self._invoke_model(
+            prompt=prompt,
+            image_b64=img,
+            media_type=media_type,
+            max_tokens=max_tokens,
+            context=context,
+            slug=slug,
+        )
 
-        for attempt in range(1, max_attempts + 1):
-            try:
-                self._apply_request_pacing(context)
-                message_payload: Any = [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": media_type,
-                                    "data": img,
-                                },
-                            },
-                            {"type": "text", "text": prompt},
-                        ],
-                    }
-                ]
-                resp = self.client.messages.create(
-                    model=self.model,
-                    max_tokens=max_tokens,
-                    temperature=0.0,
-                    messages=message_payload,
-                )
-                break
-            except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
-                last_err = e
-                self._append_error_csv(
-                    {
-                        "timestamp": datetime.now().isoformat(),
-                        "context": context,
-                        "stage": "api_retryable",
-                        "error_type": type(e).__name__,
-                        "error_message": str(e)[:400],
-                    }
-                )
-                # Fast-fail on DNS/name-resolution errors:
-                # repeated retries are non-productive until environment/network is fixed.
-                if isinstance(e, anthropic.APIConnectionError) and _is_likely_dns_or_network_resolution_error(e):
-                    self._write_debug_file(
-                        f"calls/{slug}/error.json",
-                        json.dumps(
-                            {
-                                "context": context,
-                                "attempt": attempt,
-                                "error_type": type(e).__name__,
-                                "error_message": str(e),
-                                "fail_fast_reason": "dns_or_name_resolution_error",
-                            },
-                            indent=2,
-                        ),
-                    )
-                    logger.error(
-                        "%s: fail-fast on APIConnectionError (likely DNS/name resolution): %s",
-                        context,
-                        str(e)[:220],
-                    )
-                    raise
-                # Final attempt: re-raise so caller can surface a real failure.
-                if attempt == max_attempts:
-                    self._write_debug_file(
-                        f"calls/{slug}/error.json",
-                        json.dumps(
-                            {
-                                "context": context,
-                                "attempt": attempt,
-                                "error_type": type(e).__name__,
-                                "error_message": str(e),
-                            },
-                            indent=2,
-                        ),
-                    )
-                    raise
-                if isinstance(e, anthropic.RateLimitError):
-                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
-                else:
-                    sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
-                logger.warning(
-                    "%s: transient Claude error (%s) on attempt %d/%d. Retrying in %.1fs.",
-                    context,
-                    type(e).__name__,
-                    attempt,
-                    max_attempts,
-                    sleep_s,
-                )
-                time.sleep(sleep_s)
-            except anthropic.APIStatusError as e:
-                self._append_error_csv(
-                    {
-                        "timestamp": datetime.now().isoformat(),
-                        "context": context,
-                        "stage": "api_status",
-                        "error_type": type(e).__name__,
-                        "error_message": f"status={getattr(e, 'status_code', '?')} {str(e)[:300]}",
-                    }
-                )
-                # Status 5xx is typically retryable; other status codes are not.
-                status = int(getattr(e, "status_code", 0) or 0)
-                if status == 429 and attempt < max_attempts:
-                    last_err = e
-                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
-                    logger.warning(
-                        "%s: Claude 429 on attempt %d/%d. Retrying in %.1fs.",
-                        context,
-                        attempt,
-                        max_attempts,
-                        sleep_s,
-                    )
-                    time.sleep(sleep_s)
-                    continue
-                if 500 <= status < 600 and attempt < max_attempts:
-                    last_err = e
-                    sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
-                    logger.warning(
-                        "%s: Claude %s on attempt %d/%d. Retrying in %.1fs.",
-                        context,
-                        status,
-                        attempt,
-                        max_attempts,
-                        sleep_s,
-                    )
-                    time.sleep(sleep_s)
-                    continue
-                self._write_debug_file(
-                    f"calls/{slug}/error.json",
-                    json.dumps(
-                        {
-                            "context": context,
-                            "attempt": attempt,
-                            "error_type": type(e).__name__,
-                            "status_code": status,
-                            "error_message": str(e),
-                        },
-                        indent=2,
-                    ),
-                )
-                raise
-
-        if resp is None:
-            # Defensive guard: should never happen because we either break or raise.
-            # Returning a structured empty payload avoids cascading crashes in callers.
-            logger.error("%s: Claude response missing after retries: %s", context, last_err)
+        if invoked is None:
+            # Defensive guard: should never happen — terminal failures raise.
+            # Returning a structured empty payload avoids cascading crashes.
+            logger.error("%s: model response missing after retries.", context)
             self._append_error_csv(
                 {
                     "timestamp": datetime.now().isoformat(),
                     "context": context,
                     "stage": "api_none_response",
                     "error_type": "NoResponse",
-                    "error_message": str(last_err)[:400] if last_err else "",
+                    "error_message": "",
                 }
             )
             return {"structures": []}
 
         # ── Stop reason (truncation detection) ──────────────────────────────
-        self._last_stop_reason = getattr(resp, "stop_reason", None)
+        # _invoke_model normalizes provider finish reasons to Anthropic-style
+        # values so this check ("max_tokens") works uniformly across providers.
+        self._last_stop_reason = invoked.get("stop_reason")
         if self._last_stop_reason == "max_tokens":
             logger.warning(
                 "%s: response TRUNCATED by max_tokens limit — extraction may be incomplete.",
@@ -736,9 +615,8 @@ class ClaudeExtractor:
             )
 
         # ── Token tracking (item 4) ───────────────────────────────────────────
-        usage = getattr(resp, "usage", None)
-        _in_toks  = int(getattr(usage, "input_tokens",  0) or 0) if usage else 0
-        _out_toks = int(getattr(usage, "output_tokens", 0) or 0) if usage else 0
+        _in_toks  = int(invoked.get("input_tokens")  or 0)
+        _out_toks = int(invoked.get("output_tokens") or 0)
         _call_tokens = _in_toks + _out_toks
         self._tokens_used += _call_tokens
         _usage_record = {
@@ -779,13 +657,8 @@ class ClaudeExtractor:
                     "Partial results have been saved. Increase CNSTRUCT_TOKEN_BUDGET_PER_JOB to process this job."
                 )
 
-        text_parts = []
-        for block in resp.content:
-            text = getattr(block, "text", None)
-            if isinstance(text, str) and text:
-                text_parts.append(text)
-        txt = _clean_json_text("".join(text_parts))
-        logger.debug(f"{context}: Claude returned {len(txt)} chars")
+        txt = _clean_json_text(str(invoked.get("text") or ""))
+        logger.debug(f"{context}: model returned {len(txt)} chars")
         self._write_debug_file(f"calls/{slug}/response_raw.txt", txt)
 
         # Pre-process: escape unescaped inch symbols before first parse attempt.
@@ -923,8 +796,364 @@ class ClaudeExtractor:
             logger.warning(f"{context}: All JSON recovery attempts failed. Returning empty structures.")
             return {"structures": []}
 
+    def _invoke_model(
+        self,
+        *,
+        prompt: str,
+        image_b64: str,
+        media_type: str,
+        max_tokens: int,
+        context: str,
+        slug: str,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Provider call + retry/backoff + response normalization (Anthropic).
+
+        Returns a provider-agnostic dict that _call consumes:
+            {"text": str, "input_tokens": int, "output_tokens": int, "stop_reason": str|None}
+        or None when no response was obtained (terminal failures raise instead).
+
+        Subclasses override THIS method only — everything else in _call (image
+        encoding, exact cache, JSON recovery, token accounting, debug) is shared,
+        so a head-to-head bake-off varies the model and nothing else.
+        """
+        max_attempts = 4
+        backoff_seconds = [2.0, 5.0, 10.0]
+        last_err: Optional[Exception] = None
+        resp = None
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                self._apply_request_pacing(context)
+                message_payload: Any = [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": image_b64,
+                                },
+                            },
+                            {"type": "text", "text": prompt},
+                        ],
+                    }
+                ]
+                resp = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=max_tokens,
+                    temperature=0.0,
+                    messages=message_payload,
+                )
+                break
+            except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
+                last_err = e
+                self._append_error_csv(
+                    {
+                        "timestamp": datetime.now().isoformat(),
+                        "context": context,
+                        "stage": "api_retryable",
+                        "error_type": type(e).__name__,
+                        "error_message": str(e)[:400],
+                    }
+                )
+                # Fast-fail on DNS/name-resolution errors:
+                # repeated retries are non-productive until environment/network is fixed.
+                if isinstance(e, anthropic.APIConnectionError) and _is_likely_dns_or_network_resolution_error(e):
+                    self._write_debug_file(
+                        f"calls/{slug}/error.json",
+                        json.dumps(
+                            {
+                                "context": context,
+                                "attempt": attempt,
+                                "error_type": type(e).__name__,
+                                "error_message": str(e),
+                                "fail_fast_reason": "dns_or_name_resolution_error",
+                            },
+                            indent=2,
+                        ),
+                    )
+                    logger.error(
+                        "%s: fail-fast on APIConnectionError (likely DNS/name resolution): %s",
+                        context,
+                        str(e)[:220],
+                    )
+                    raise
+                # Final attempt: re-raise so caller can surface a real failure.
+                if attempt == max_attempts:
+                    self._write_debug_file(
+                        f"calls/{slug}/error.json",
+                        json.dumps(
+                            {
+                                "context": context,
+                                "attempt": attempt,
+                                "error_type": type(e).__name__,
+                                "error_message": str(e),
+                            },
+                            indent=2,
+                        ),
+                    )
+                    raise
+                if isinstance(e, anthropic.RateLimitError):
+                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
+                else:
+                    sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
+                logger.warning(
+                    "%s: transient Claude error (%s) on attempt %d/%d. Retrying in %.1fs.",
+                    context,
+                    type(e).__name__,
+                    attempt,
+                    max_attempts,
+                    sleep_s,
+                )
+                time.sleep(sleep_s)
+            except anthropic.APIStatusError as e:
+                self._append_error_csv(
+                    {
+                        "timestamp": datetime.now().isoformat(),
+                        "context": context,
+                        "stage": "api_status",
+                        "error_type": type(e).__name__,
+                        "error_message": f"status={getattr(e, 'status_code', '?')} {str(e)[:300]}",
+                    }
+                )
+                # Status 5xx is typically retryable; other status codes are not.
+                status = int(getattr(e, "status_code", 0) or 0)
+                if status == 429 and attempt < max_attempts:
+                    last_err = e
+                    sleep_s = self._record_rate_limit_and_get_backoff(e, attempt)
+                    logger.warning(
+                        "%s: Claude 429 on attempt %d/%d. Retrying in %.1fs.",
+                        context,
+                        attempt,
+                        max_attempts,
+                        sleep_s,
+                    )
+                    time.sleep(sleep_s)
+                    continue
+                if 500 <= status < 600 and attempt < max_attempts:
+                    last_err = e
+                    sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
+                    logger.warning(
+                        "%s: Claude %s on attempt %d/%d. Retrying in %.1fs.",
+                        context,
+                        status,
+                        attempt,
+                        max_attempts,
+                        sleep_s,
+                    )
+                    time.sleep(sleep_s)
+                    continue
+                self._write_debug_file(
+                    f"calls/{slug}/error.json",
+                    json.dumps(
+                        {
+                            "context": context,
+                            "attempt": attempt,
+                            "error_type": type(e).__name__,
+                            "status_code": status,
+                            "error_message": str(e),
+                        },
+                        indent=2,
+                    ),
+                )
+                raise
+
+        if resp is None:
+            logger.error("%s: Claude response missing after retries: %s", context, last_err)
+            return None
+
+        text_parts = []
+        for block in resp.content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str) and text:
+                text_parts.append(text)
+        usage = getattr(resp, "usage", None)
+        return {
+            "text": "".join(text_parts),
+            "input_tokens": int(getattr(usage, "input_tokens", 0) or 0) if usage else 0,
+            "output_tokens": int(getattr(usage, "output_tokens", 0) or 0) if usage else 0,
+            "stop_reason": getattr(resp, "stop_reason", None),
+        }
+
     def extract_region(self, crop: Image.Image, region_id: str = "unknown") -> Dict[str, Any]:
         return self._call(prompts.REGION_EXTRACTION_PROMPT, crop, max_tokens=1400, context=f"region:{region_id}")
 
     def extract_page(self, page: Image.Image, page_number: int = 0) -> Dict[str, Any]:
         return self._call(prompts.WHOLE_PAGE_EXTRACTION_PROMPT, page, max_tokens=1800, context=f"page:{page_number}")
+
+
+class GLMExtractor(ClaudeExtractor):
+    """
+    GLM-4.6V (Z.ai / Zhipu) extractor — for a head-to-head bake-off against Claude.
+
+    Subclasses ClaudeExtractor and overrides ONLY the provider call
+    (`_invoke_model`) plus client construction. It reuses the identical prompts,
+    image encoding, exact-response cache, JSON recovery, token accounting, and
+    debug logging — so a comparison varies the *model* and nothing else.
+
+    Calls Z.ai's OpenAI-compatible Chat Completions endpoint via the `openai`
+    SDK pointed at the GLM base URL.
+
+    Config (constructor arg or env):
+      GLM_API_KEY / ZAI_API_KEY   — required (no key → clear RuntimeError)
+      GLM_BASE_URL                — default Z.ai OpenAI-compatible base
+      GLM_MODEL                   — default "glm-4.6v"
+
+    Privacy note: this hits Z.ai's HOSTED API, so use it on sample / non-
+    confidential drawings only. Running the open weights locally (the real
+    privacy win) is a later step.
+    """
+
+    DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4"
+    DEFAULT_MODEL = "glm-4.6v"
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        base_url: Optional[str] = None,
+        debug_dir: Optional[Path] = None,
+        token_budget: Optional[int] = None,
+    ):
+        # NOTE: intentionally does NOT call super().__init__ — that path requires
+        # ANTHROPIC_API_KEY and builds an Anthropic client. We build the GLM
+        # client, then reuse the shared state via _init_common.
+        self.api_key = api_key or os.getenv("GLM_API_KEY") or os.getenv("ZAI_API_KEY")
+        if not self.api_key:
+            raise RuntimeError(
+                "GLM_API_KEY (or ZAI_API_KEY) is not set (env or .env). "
+                "Set it to run the GLM extractor."
+            )
+        try:
+            from openai import OpenAI  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError(
+                "GLMExtractor requires the 'openai' package for Z.ai's "
+                "OpenAI-compatible API. Install it with: pip install openai"
+            ) from exc
+        self._base_url = base_url or os.getenv("GLM_BASE_URL", self.DEFAULT_BASE_URL)
+        self.client = OpenAI(api_key=self.api_key, base_url=self._base_url)
+        self.model = model or os.getenv("GLM_MODEL", self.DEFAULT_MODEL)
+        self._init_common(debug_dir=debug_dir, token_budget=token_budget)
+
+    def _invoke_model(
+        self,
+        *,
+        prompt: str,
+        image_b64: str,
+        media_type: str,
+        max_tokens: int,
+        context: str,
+        slug: str,
+    ) -> Optional[Dict[str, Any]]:
+        """GLM provider call via Z.ai's OpenAI-compatible Chat Completions."""
+        max_attempts = 4
+        backoff_seconds = [2.0, 5.0, 10.0]
+        last_err: Optional[Exception] = None
+        resp = None
+        data_url = f"data:{media_type};base64,{image_b64}"
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                self._apply_request_pacing(context)
+                resp = self.client.chat.completions.create(
+                    model=self.model,
+                    max_tokens=max_tokens,
+                    temperature=0.0,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "image_url", "image_url": {"url": data_url}},
+                                {"type": "text", "text": prompt},
+                            ],
+                        }
+                    ],
+                )
+                break
+            except Exception as e:  # openai raises its own exception hierarchy
+                last_err = e
+                self._append_error_csv(
+                    {
+                        "timestamp": datetime.now().isoformat(),
+                        "context": context,
+                        "stage": "glm_api_retryable",
+                        "error_type": type(e).__name__,
+                        "error_message": str(e)[:400],
+                    }
+                )
+                if attempt == max_attempts:
+                    self._write_debug_file(
+                        f"calls/{slug}/error.json",
+                        json.dumps(
+                            {
+                                "context": context,
+                                "attempt": attempt,
+                                "error_type": type(e).__name__,
+                                "error_message": str(e),
+                                "provider": "glm",
+                            },
+                            indent=2,
+                        ),
+                    )
+                    raise
+                sleep_s = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
+                logger.warning(
+                    "%s: transient GLM error (%s) on attempt %d/%d. Retrying in %.1fs.",
+                    context, type(e).__name__, attempt, max_attempts, sleep_s,
+                )
+                time.sleep(sleep_s)
+
+        if resp is None:
+            logger.error("%s: GLM response missing after retries: %s", context, last_err)
+            return None
+
+        choices = getattr(resp, "choices", None) or []
+        choice = choices[0] if choices else None
+        message = getattr(choice, "message", None) if choice else None
+        content = getattr(message, "content", "") if message else ""
+        # OpenAI-compatible content is normally a string; coerce defensively.
+        text = content if isinstance(content, str) else str(content or "")
+
+        # Normalize finish_reason → Anthropic-style stop_reason so the truncation
+        # check in _call (== "max_tokens") works uniformly across providers.
+        finish = getattr(choice, "finish_reason", None) if choice else None
+        stop_reason = "max_tokens" if finish == "length" else (finish or None)
+
+        usage = getattr(resp, "usage", None)
+        return {
+            "text": text,
+            "input_tokens": int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+            "output_tokens": int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+            "stop_reason": stop_reason,
+        }
+
+
+def make_extractor(
+    model: Optional[str] = None,
+    debug_dir: Optional[Path] = None,
+    token_budget: Optional[int] = None,
+) -> ClaudeExtractor:
+    """
+    Build the extractor for the configured provider.
+
+    Selected by env var VISTA_LLM_PROVIDER:
+      - unset / "claude" / "anthropic"  → ClaudeExtractor (default; unchanged behavior)
+      - "glm" / "zai" / "zhipu"         → GLMExtractor (Z.ai GLM-4.6V)
+
+    Defaulting to Claude means existing runs are byte-for-byte unaffected unless
+    a user explicitly opts into GLM. The GLM branch ignores any Claude-shaped
+    `model` string and resolves its model from GLM_MODEL.
+    """
+    provider = str(os.getenv("VISTA_LLM_PROVIDER", "claude")).strip().lower()
+    if provider in {"glm", "zai", "zhipu", "glm-4.6v", "glm4v", "glmv"}:
+        logger.info("make_extractor: using GLM provider (Z.ai GLM-4.6V).")
+        return GLMExtractor(debug_dir=debug_dir, token_budget=token_budget)
+    return ClaudeExtractor(
+        model=model or "claude-sonnet-4-5-20250929",
+        debug_dir=debug_dir,
+        token_budget=token_budget,
+    )

@@ -36,16 +36,22 @@ class InputField:
     choices: list[str] | None = None     # for enum-style fields
     default: Any = None
     hint: str = ""                       # shown as tooltip in Excel
+    group: str = ""                      # optional section header (shown when group changes)
+    optional: bool = False               # if True, a blank/missing value is allowed (→ None)
 
     def validate(self, value: Any) -> Any:
         """Cast and validate a raw value. Raises ValueError on failure."""
-        if self.choices is not None:
+        if self.choices is not None and self.dtype == str:
+            # String choices are strict — e.g. bar size, grate type, plan type, yes/no
             if str(value) not in self.choices:
                 raise ValueError(
                     f"{self.name}: '{value}' not in {self.choices}"
                 )
-            return str(value)
+            return self.dtype(str(value))
 
+        # Numeric (int/float) fields with choices are free-form — choices are
+        # just the standard plan values; any value is accepted (nearest-neighbour
+        # lookup handles off-table inputs in the rules).
         try:
             v = self.dtype(value)
         except (TypeError, ValueError):
@@ -89,9 +95,18 @@ class BarRow:
     qty: int
     length_in: float                    # always stored in inches internally
     shape: str = "Str"                  # "Str", "L", "U", "Hook"
-    leg_a_in: float | None = None       # for shaped bars
-    leg_b_in: float | None = None
-    leg_c_in: float | None = None
+    bend_type: str = ""                 # Caltrans/CRSI bend type number, e.g. "2", "11"
+    leg_a_in: float | None = None       # bend chart A dimension
+    leg_b_in: float | None = None       # bend chart B dimension
+    leg_c_in: float | None = None       # bend chart C dimension
+    leg_d_in: float | None = None       # bend chart D dimension
+    leg_e_in: float | None = None       # bend chart E dimension (UI/PDF only)
+    leg_f_in: float | None = None       # bend chart F dimension (UI/PDF only)
+    leg_g_in: float | None = None       # bend chart G dimension
+    leg_o_in: float | None = None       # bend chart O dimension (UI/PDF only)
+    leg_k_in: float | None = None       # bend chart K dimension (UI/PDF only)
+    leg_j_in: float | None = None       # bend chart J dimension (UI/PDF only)
+    leg_r_in: float | None = None       # bend chart R dimension / inside radius (UI/PDF only)
     notes: str = ""
     ref: str = ""                       # Feature F: shop drawing reference pin (e.g. "Sht 3, Det 4/S3")
     source_rule: str = ""               # which rule produced this row
@@ -116,17 +131,56 @@ class BarRow:
     def leg_c_ft_in(self) -> str:
         return fmt_inches(self.leg_c_in) if self.leg_c_in is not None else ""
 
+    @property
+    def leg_d_ft_in(self) -> str:
+        return fmt_inches(self.leg_d_in) if self.leg_d_in is not None else ""
+
+    @property
+    def leg_e_ft_in(self) -> str:
+        return fmt_inches(self.leg_e_in) if self.leg_e_in is not None else ""
+
+    @property
+    def leg_f_ft_in(self) -> str:
+        return fmt_inches(self.leg_f_in) if self.leg_f_in is not None else ""
+
+    @property
+    def leg_g_ft_in(self) -> str:
+        return fmt_inches(self.leg_g_in) if self.leg_g_in is not None else ""
+
+    @property
+    def leg_o_ft_in(self) -> str:
+        return fmt_inches(self.leg_o_in) if self.leg_o_in is not None else ""
+
+    @property
+    def leg_k_ft_in(self) -> str:
+        return fmt_inches(self.leg_k_in) if self.leg_k_in is not None else ""
+
+    @property
+    def leg_j_ft_in(self) -> str:
+        return fmt_inches(self.leg_j_in) if self.leg_j_in is not None else ""
+
+    @property
+    def leg_r_ft_in(self) -> str:
+        return fmt_inches(self.leg_r_in) if self.leg_r_in is not None else ""
+
     def to_row(self) -> list[Any]:
-        """Flat list for writing to Excel / CSV."""
+        """Flat list for writing to Excel / CSV. Dimension columns match the
+        on-screen barlist: A, B, C, D, G, J, K, O."""
         return [
             self.mark,
             self.size,
             self.qty,
             self.length_ft_in,
             self.shape,
+            self.bend_type,
             self.leg_a_ft_in,
             self.leg_b_ft_in,
             self.leg_c_ft_in,
+            self.leg_d_ft_in,
+            self.leg_g_ft_in,
+            self.leg_j_ft_in,
+            self.leg_k_ft_in,
+            self.leg_o_ft_in,
             self.notes,
             self.ref,            # Feature F: shop drawing reference pin
             self.review_flag,
@@ -145,12 +199,20 @@ def fmt_inches(total_in: float) -> str:
     inches = total_in % 12
     # round to nearest 1/8 inch
     frac = round(inches * 8) / 8
+    # carry over if rounding pushes inches to 12 (e.g. 59.996 → 5'-0" not 4'-12")
+    if frac >= 12.0:
+        feet += 1
+        frac = 0.0
     if frac == int(frac):
         inch_str = f'{int(frac)}"'
     else:
         whole = int(frac)
         num = round((frac - whole) * 8)
-        inch_str = f'{whole} {num}/8"'
+        # reduce fraction: 4/8 → 1/2, 2/8 → 1/4, 6/8 → 3/4, etc.
+        from math import gcd
+        g = gcd(num, 8)
+        num, den = num // g, 8 // g
+        inch_str = f'{whole} {num}/{den}"' if whole else f'{num}/{den}"'
     if feet == 0:
         return f'0\'-{inch_str}'
     return f"{feet}'-{inch_str}"
