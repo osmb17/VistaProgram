@@ -201,15 +201,16 @@ dimension, C = toe dimension; they partition the full footing width.
 A1: 48+30=78 ✓ · A2: 51+30=81 ✓. Use for validation.
 
 Footing transverse bars (3 total):
-- bottom (heel, bottom mat) = `B − 3 − 18`  (formula written on sheet) ✓ 3 cases
-- top toe (top mat)         = `C − 3 + 18`  (formula written on sheet) ✓ 3 cases
-- line 1 = **main D-bar, size = table `d`** (#5 when d=#5, #6 in A4). Length
-  **WORKING ASSUMPTION `W − 3 − 18`** but the 4 recorded values DON'T fit
-  (deductions W−row1 = 21/4/13/15 for A1-A4 — no consistent constant):
-    A1 W=78→57 ; A2 W=81→77 ; A3 W=79→66 ; A4 W=99→84
-  Dane confirmed this sheet family has hand-input errors → the row-1 lengths are
-  likely unreliable. Use `W − 3 − 18` (matches A1, consistent w/ written pattern)
-  until Dane supplies the real formula or corrected numbers.
+- bottom (heel, bottom mat) = `B − 3 − 18`  (formula written on sheet) ✓
+- top toe (top mat)         = `C − 3 + 18`  (formula written on sheet) ✓
+- line 1 = **main D-bar (heel TOP mat), size = table `d`** = **`B − 3 + 18`**
+  ✅ RESOLVED 2026-06-27 — Dane WROTE this formula on the H=10 sheet
+  ("(B-dimension − 3 + 18)"). Completes the mat pattern: heel-top `B−3+18`,
+  heel-bottom `B−3−18`, toe-top `C−3+18`. Matches A3/H10/A4 exactly:
+    A3 B=51→66=5'-6" ✓ ; H10 B=60→75=6'-3" ✓ ; A4 B=69→84=7'-0" ✓
+  A1 (sheet 4'-9"=W−3−18) and A2 (sheet 6'-5", fits neither) are the L=10
+  outliers — superseded as hand-variance. My earlier `W − 3 − 18` guess was
+  wrong (it only ever matched A1); golden tests updated to `B − 3 + 18`.
 
 c-bar `O = H + 23`: 23 = (F−3) + 10 with F=16; candidate general form `O = H + F + 7`
 (needs a varied-F case to confirm the split).
@@ -230,13 +231,14 @@ best-effort guesses and are superseded. `bend_types.py["13"]` updated to `[B,K,O
 
 ## NEEDS MORE CASES / OPEN ITEMS
 
-1. **Row-1 length formula** — 4 values fit nothing; Dane to supply formula or
-   corrected numbers. Working assumption `W − 3 − 18`.
+1. ~~**Row-1 length formula**~~ — ✅ RESOLVED 2026-06-27: `B − 3 + 18` (Dane's
+   written formula on the H=10 sheet; matches A3/H10/A4). See above.
 2. **distribution count = 32 @ H12** — breaks H_ft+8 (→20). Suspected sheet
-   error; Dane to re-verify.
-3. **footing-longitudinal count vs W** — 2 W-clusters (17 @ ~80", 21 @ 99");
-   need 1-2 more W points for the exact across-width spacing rule.
-4. **spreader row count vs H** — 3 (H4-8), 4 (H12); need the threshold rule.
+   error; Dane to re-verify. (H=10 sheet gave 18 = H_ft+8 ✓, supports the rule.)
+3. ~~**footing-longitudinal count vs W**~~ — ✅ CONFIRMED 2026-06-27 across 3 W
+   points: W=79→17, W=88→19, W=99→21 all fit `round(W/5)+1`.
+4. ~~**spreader row count vs H**~~ — ✅ CONFIRMED: H=10 gives 3 rows, fits
+   `max(3, floor(H/4)+1)` (=3 at H≤11, =4 at H=12).
 5. ~~**c-bar bend B-leg** — Dane's detailer verifying~~ — ✅ RESOLVED 2026-06-26:
    Type 13 = 2-leg L-bend, B=H+F−3, K=1'-0" foot, R=9", O=H+F+7 (see above).
 6. **panel count for non-multiple-of-10 LOL** — need e.g. LOL=15 for rounding.

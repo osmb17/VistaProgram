@@ -147,29 +147,30 @@ def rule_ww_geometry(p: Params, log: ReasoningLogger) -> list[BarRow]:
 def rule_ww_abc_footing_transverse(p: Params, log: ReasoningLogger) -> list[BarRow]:
     """
     Three footing transverse bars (bars run across the footing width, spaced @S
-    along the wall), in gold order:
-      1. main D-bar (top mat, full width), size = table d, length = W - 3 - 18
-      2. bottom transverse (heel), #5, length = B - 3 - 18
-      3. top toe transverse, #5, length = C - 3 + 18
+    along the wall), in gold order. Footing mat = heel side (B) + toe side (C):
+      1. main D-bar = heel TOP, size = table d, length = B - 3 + 18
+      2. bottom transverse = heel BOTTOM, #5, length = B - 3 - 18
+      3. top toe transverse = toe TOP, #5, length = C - 3 + 18
+    The +18/-18 is the standard hook (top bars hook up, bottom bars hook down);
+    heel bars key off B, the toe bar off C. Row-1 = B-3+18 is Dane's written
+    formula on the H=10 sheet (2026-06-27), matching A3/H10/A4 exactly.
     """
     if p.wingwall_type not in _ABC:
         return []
 
     row = lookup_case_row(_case_for(p), p.wall_height_ft)
-    W, B, C, S, d = row["W"], row["B"], row["C"], row["S"], row["d"]
+    B, C, S, d = row["B"], row["C"], row["S"], row["d"]
     lol_in = p.wall_length_ft * 12.0
     qty = _along_count(lol_in, S, p.wall_length_ft)
 
-    len_main = (W or 0.0) - _COVER - _HOOK
+    len_main = (B or 0.0) - _COVER + _HOOK
     len_bot = (B or 0.0) - _COVER - _HOOK
     len_toe = (C or 0.0) - _COVER + _HOOK
 
     bars = [
         BarRow(mark="WF1", size=d, qty=qty, length_in=len_main, shape="Str",
-               notes=f"footing transverse main D-bar (top mat, full width) @{S}\" oc, W-3-18",
-               source_rule="rule_ww_abc_footing_transverse",
-               review_flag="row-1 length W-3-18 is a working assumption (no formula on gold "
-                           "sheets; fits H6 only) — pending Dane"),
+               notes=f"footing transverse main D-bar (heel top mat) @{S}\" oc, B-3+18",
+               source_rule="rule_ww_abc_footing_transverse"),
         BarRow(mark="WF2", size="#5", qty=qty, length_in=len_bot, shape="Str",
                notes=f"footing transverse bottom (heel) @{S}\" oc, B-3-18",
                source_rule="rule_ww_abc_footing_transverse"),
@@ -177,7 +178,7 @@ def rule_ww_abc_footing_transverse(p: Params, log: ReasoningLogger) -> list[BarR
                notes=f"footing transverse top toe @{S}\" oc, C-3+18",
                source_rule="rule_ww_abc_footing_transverse"),
     ]
-    log.step(f"Footing transverse: D-bar {d} x{qty} @{fmt_inches(len_main)} (W-3-18), "
+    log.step(f"Footing transverse: D-bar {d} x{qty} @{fmt_inches(len_main)} (B-3+18), "
              f"bottom #5 @{fmt_inches(len_bot)} (B-3-18), toe #5 @{fmt_inches(len_toe)} (C-3+18)",
              source="WingwallFooting")
     return _mult(bars, _nstruct(p))

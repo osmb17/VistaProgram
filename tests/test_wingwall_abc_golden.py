@@ -5,6 +5,7 @@ Dane Rios (Vista Steel) across four cases:
 
     A1  H=6'  LOL=10'  S=12"   A2  H=4'  LOL=10'  S=12"
     A3  H=8'  LOL=20'  S=12"   A4  H=12' LOL=20'  S=9"
+    H10 H=10' LOL=20'  S=11"   (5th case, 2026-06-27 — all 11 rows match)
 
 See WINGWALL_GOLD.md for the full derivation. SCOPE for A/B/C is the stem +
 footing ONLY (no parapet / box ties / cutoff — those are a separate D84 layer).
@@ -22,8 +23,9 @@ KNOWN DEVIATIONS FROM THE HAND SHEETS (pending Dane's correction):
     hand-rounded this to 3'-7". A3 (C=2'-4") matches the sheet exactly at 3'-7".
   * Distribution length uses LOL-6 (=footing-long); A1/A2 sheets wrote LOL-4
     (9'-8") — a 2" hand variance.
-  * Row-1 "D-bar" uses W-3-18; the A2/A3/A4 sheets show non-conforming lengths
-    (suspected hand-input errors — no formula was written for this line).
+  * Row-1 "D-bar" = B-3+18 (heel top mat) — Dane's written formula on the H=10
+    sheet (2026-06-27); matches A3/H10/A4 exactly. A1 (sheet 4'-9") and A2 (sheet
+    6'-5") are the L=10 outliers and now diverge from the formula.
   * A4 distribution count uses H_ft+8 = 20; that sheet shows 32 (suspected
     input error — Dane re-verifying).
   * c-bar Type-13 interior bend legs are best-effort (Dane's detailer checking);
@@ -61,7 +63,7 @@ def _params(h_ft, lol_ft):
 # ---------------------------------------------------------------------------
 
 GOLDEN_A1_H6_L10 = [
-    (11, "#5", "4'-9\"",  "Str"),      # row-1 D-bar  W-3-18 (=78-21)
+    (11, "#5", "5'-3\"",  "Str"),      # row-1 D-bar  B-3+18 (=48-3+18); A1 sheet ink 4'-9" diverges
     (11, "#5", "2'-3\"",  "Str"),      # bottom heel  B-3-18 (=48-21)
     (11, "#5", "3'-9\"",  "Str"),      # top toe      C-3+18 (=30+15); sheet ink "3'-7"
     (11, "#5", "7'-11\"", "Str"),      # front vert   O = H+F+7 = 72+16+7
@@ -75,7 +77,7 @@ GOLDEN_A1_H6_L10 = [
 ]
 
 GOLDEN_A2_H4_L10 = [
-    (11, "#5", "5'-0\"",  "Str"),      # row-1 D-bar  W-3-18 (=81-21); sheet "6'-5" suspect
+    (11, "#5", "5'-6\"",  "Str"),      # row-1 D-bar  B-3+18 (=51-3+18); A2 sheet 6'-5" outlier (fits neither formula)
     (11, "#5", "2'-6\"",  "Str"),      # bottom heel  B-3-18 (=51-21)
     (11, "#5", "3'-9\"",  "Str"),      # top toe      C-3+18
     (11, "#5", "5'-11\"", "Str"),      # front vert   O = 48+16+7
@@ -90,7 +92,7 @@ GOLDEN_A2_H4_L10 = [
 ]
 
 GOLDEN_A3_H8_L20 = [
-    (22, "#5", "4'-10\"", "Str"),      # row-1 D-bar  W-3-18 (=79-21); sheet "5'-6" suspect
+    (22, "#5", "5'-6\"",  "Str"),      # row-1 D-bar  B-3+18 (=51-3+18) — matches A3 sheet exactly
     (22, "#5", "2'-6\"",  "Str"),      # bottom heel
     (22, "#5", "3'-7\"",  "Str"),      # top toe C-3+18 (C=2'-4") — matches sheet exactly
     (22, "#5", "9'-11\"", "Str"),      # front vert O = 96+16+7
@@ -104,7 +106,7 @@ GOLDEN_A3_H8_L20 = [
 ]
 
 GOLDEN_A4_H12_L20_S9 = [
-    (29, "#6", "6'-6\"",  "Str"),      # row-1 D-bar = table d (#6) W-3-18 (=99-21); sheet "7'-0" suspect
+    (29, "#6", "7'-0\"",  "Str"),      # row-1 D-bar = table d (#6) B-3+18 (=69-3+18) — matches A4 sheet exactly
     (29, "#5", "4'-0\"",  "Str"),      # bottom heel  B-3-18 (=69-21)
     (29, "#5", "3'-9\"",  "Str"),      # top toe      C-3+18
     (22, "#5", "14'-1\"", "Str"),      # front vert @12" (qty 22, not 29) O = 144+18+7
@@ -116,6 +118,23 @@ GOLDEN_A4_H12_L20_S9 = [
     (12, "#4", "1'-8\"",  "U"),
     (12, "#4", "1'-10\"", "U"),
     (12, "#4", "2'-0\"",  "U"),
+]
+
+# H=10' L=20' S=11" — 5th gold case (Dane Rios, 2026-06-27). W=7'-4", B=5'-0",
+# C=2'-3"; D-bars/c-bars #6 @11". Matches the engine on ALL 11 rows, and was the
+# sheet that supplied the explicit row-1 formula B-3+18 (=60-3+18=6'-3").
+GOLDEN_H10_L20_S11 = [
+    (24, "#6", "6'-3\"",   "Str"),     # row-1 D-bar  B-3+18 (=60-3+18) — sheet-written formula
+    (24, "#5", "3'-3\"",   "Str"),     # bottom heel  B-3-18 (=60-21)
+    (24, "#5", "3'-7\"",   "Str"),     # top toe      C-3+18
+    (22, "#5", "11'-11\"", "Str"),     # front vert @12" (qty 22)  O = 120+16+7
+    (24, "#6", "11'-11\"", "L"),       # c-bar @11" (qty 24)
+    (19, "#5", "19'-6\"",  "Str"),     # footing long (W=88 -> round(88/5)+1 = 19)
+    (18, "#5", "19'-6\"",  "Str"),     # distribution H_ft+8 = 18
+    (18, "#4", "4'-9\"",   "Standee"), # standees 3x6
+    (12, "#4", "1'-6\"",   "U"),       # spreaders 3 rows (gaps 6,8,10)
+    (12, "#4", "1'-8\"",   "U"),
+    (12, "#4", "1'-10\"",  "U"),
 ]
 
 
@@ -137,6 +156,10 @@ def test_wingwall_a3_h8_l20() -> None:
 
 def test_wingwall_a4_h12_l20_s9() -> None:
     assert _sig(_generate(_params(12.0, 20.0))) == GOLDEN_A4_H12_L20_S9
+
+
+def test_wingwall_h10_l20_s11() -> None:
+    assert _sig(_generate(_params(10.0, 20.0))) == GOLDEN_H10_L20_S11
 
 
 def test_wingwall_abc_scope_excludes_parapet_and_ties() -> None:
