@@ -69,9 +69,13 @@ BEND_TYPE_DIMS: dict[str, list[str]] = {
     #       Angled/tapered bar with hook end: B=left vert leg, J/A=hook detail,
     #       C=top horiz, D=right vert leg, H=shorter vert at right, K=horiz at base,
     #       E=bottom tail. NO G column.
-    "13": ["B", "C", "D", "G", "J", "K", "O", "R"],
-    #       Curved-corner L-bar: K=top width, B=diagonal/angled leg, R=corner radius,
-    #       C=left horiz, D=inner horiz span, O=overall horiz, J=hook tail, G=hook width.
+    "13": ["B", "K", "O", "R"],
+    #       2-leg 90° L-bend (Dane Rios, 2026-06-26 — supersedes earlier 8-dim guess).
+    #       B=long (sloped) leg, K=short 90° hook foot, O=overall out-to-out cut length,
+    #       R=inside bend radius. Used for Caltrans wingwall stem c-bars / footing dowels:
+    #       long leg runs up the stem (battered front face), short foot hooks into the
+    #       footing. Example (#6 footing dowel): B=3'-4", K=1'-0", R=9", O=4'-2"
+    #       (B+K minus ~2" bend deduction). For the continuous stem c-bar O=H+F+7.
     "14": ["A", "B", "C", "D", "E", "H", "O"],
     #       Trapezoidal bar (wide flat U with angled sides): O=overall top width,
     #       A=left top leg, E=right top leg, B=left angled side, D=right angled side,
@@ -287,7 +291,7 @@ BEND_TYPE_DESC: dict[str, str] = {
     "10": "D-shape half-circle hoop (A, B, C, R, O)",
     "11": "L/hook bar (A, B, C, D, R, J, O) — NO G column",
     "12": "Angled/tapered bar with hook end (A, B, C, D, E, K, H, J) — NO G column",
-    "13": "Curved-corner L-bar with hook (B, C, D, G, J, K, O, R)",
+    "13": "2-leg 90° L-bend (B, K, O, R) — B=long sloped leg, K=hook foot, O=overall, R=inside radius",
     "14": "Trapezoidal bar angled sides (A, B, C, D, E, O, two H) — O=overall, C=bottom, B/D=diagonals, A/E=top legs, H=bottom tails",
     "16": "Stepped angled bar with foot (A, B, C, D, E, K, H) — NO G column",
     "17": "Simple U-channel / Z-bar (B, C, D) — NO G column",

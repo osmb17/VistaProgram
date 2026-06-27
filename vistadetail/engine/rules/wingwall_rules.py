@@ -204,19 +204,24 @@ def rule_ww_abc_verticals(p: Params, log: ReasoningLogger) -> list[BarRow]:
     qty_front = _along_count(lol_in, 12.0, p.wall_length_ft)
     qty_back = _along_count(lol_in, S, p.wall_length_ft)
 
-    # Type 13 bend legs (B/C/D/K under detailer review; O and R are firm).
-    leg_b = h_in + F - _COVER          # vertical leg ≈ stem height + footing embed
+    # Type 13 = 2-leg 90° L-bend (Dane Rios, 2026-06-26 — supersedes the earlier
+    # B/C/D/K interior-leg guess):
+    #   B = long sloped leg up the stem = H + F - cover
+    #   K = 90° hook foot into footing = 12" (1'-0", same as Dane's #6 dowel detail)
+    #   O = overall = B + K - 2" bend deduction = H + F + 7   (gold-confirmed)
+    #   R = 9" inside radius
+    leg_b = h_in + F - _COVER          # long leg up the stem
+    leg_k = 12.0                       # 90° hook foot into footing (1'-0")
     bars = [
         BarRow(mark="WV1", size="#5", qty=qty_front, length_in=O, shape="Str",
                notes="stem vertical, front face (length = O = H+F+7), @12\" oc",
                source_rule="rule_ww_abc_verticals"),
         BarRow(mark="WV2", size=c, qty=qty_back, length_in=O, shape="L", bend_type="13",
-               leg_o_in=O, leg_b_in=leg_b, leg_r_in=9.0,
-               notes=f"stem vertical c-bar, back face, Type 13 bend (O=H+F+7), @{S}\" oc; "
+               leg_o_in=O, leg_b_in=leg_b, leg_k_in=leg_k, leg_r_in=9.0,
+               notes=f"stem vertical c-bar, back face, Type 13 bend (2-leg L: B={fmt_inches(leg_b)} "
+                     f"long leg, K=1'-0\" hook foot, R=9\", O=H+F+7), @{S}\" oc; "
                      "footing anchorage included (no separate dowel)",
-               source_rule="rule_ww_abc_verticals",
-               review_flag="Type 13 bend interior legs (B/C/D/K) pending Dane's detailer; "
-                           "bar length O is firm"),
+               source_rule="rule_ww_abc_verticals"),
     ]
     log.step(f"Stem verticals: front #5 x{qty_front} @12\" + back c-bar {c} x{qty_back} @{S}\", "
              f"O={fmt_inches(O)} (=H+F+7)", source="WingwallStem")

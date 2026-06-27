@@ -214,11 +214,17 @@ Footing transverse bars (3 total):
 c-bar `O = H + 23`: 23 = (F−3) + 10 with F=16; candidate general form `O = H + F + 7`
 (needs a varied-F case to confirm the split).
 
-c-bar is **bend type 13** (`bend_types.py` → B,C,D,G,J,K,O,R). Model as a bent bar
-with legs recorded, NOT `shape="Str"`. Leg values:
-- A1: O=95, B=85, C=15, D=30.5, K=4, R=9
-- A2: O=71, B=65, C=15, D=45,  K=2.5, R=9
-(B/D/K vary case-to-case via footing geometry; O is the clean headline length.)
+c-bar is **bend type 13** — RESOLVED by Dane 2026-06-26 as a **simple 2-leg 90°
+L-bend** (NOT the earlier 8-dim "curved-corner" guess). Legs:
+- **B = long sloped leg = H + F − 3"** (3" top cover)
+- **K = 90° hook foot into footing = 12" (1'-0")** — same as Dane's #6 dowel detail
+- **R = 9"** inside radius
+- **O = B + K − 2" bend deduction = H + F + 7** (gold-confirmed; the `+7` is just
+  `foot 12 − cover 3 − deduction 2`)
+
+Verified against all four gold O's: A1 85+12−2=95 ✓, A2 61+12−2=71 ✓,
+A3 109+12−2=119 ✓, A4 159+12−2=169 ✓. The earlier per-case B/C/D/K numbers were
+best-effort guesses and are superseded. `bend_types.py["13"]` updated to `[B,K,O,R]`.
 
 ---
 
@@ -231,7 +237,8 @@ with legs recorded, NOT `shape="Str"`. Leg values:
 3. **footing-longitudinal count vs W** — 2 W-clusters (17 @ ~80", 21 @ 99");
    need 1-2 more W points for the exact across-width spacing rule.
 4. **spreader row count vs H** — 3 (H4-8), 4 (H12); need the threshold rule.
-5. **c-bar bend B-leg** — Dane's detailer verifying; not needed for length.
+5. ~~**c-bar bend B-leg** — Dane's detailer verifying~~ — ✅ RESOLVED 2026-06-26:
+   Type 13 = 2-leg L-bend, B=H+F−3, K=1'-0" foot, R=9", O=H+F+7 (see above).
 6. **panel count for non-multiple-of-10 LOL** — need e.g. LOL=15 for rounding.
 7. **distribution `H_ft+8` at odd H** — all samples even H (and H12 broke it).
 
