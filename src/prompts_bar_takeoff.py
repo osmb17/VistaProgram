@@ -914,15 +914,26 @@ This triggers the deterministic rule engine which computes the full bar schedule
   "caltrans_params": {{
     "plan_code": "D89A",
     "L_ft": <headwall length in feet, integer>,
+    "l_in": <headwall length in TOTAL INCHES — preferred, exact (e.g. L=14'-9" → 177)>,
     "D_in": <pipe inside diameter in inches, integer>,
-    "H_in": <design height in inches — read from dimension label H on the drawing>
+    "H_in": <design height in inches — read from dimension label H on the drawing>,
+    "ftg_w_in": <footing width in TOTAL INCHES, from "FTG W = F-I" (e.g. 3-3 → 39)>,
+    "ftg_thk_in": <footing thickness in TOTAL INCHES, from "FTG THK = F-I" (e.g. 1-2 → 14)>
   }}
 
 How to find each value:
-- L_ft: The headwall total length. Often in the drawing title "8 FT LONG" or on the plan view.
+- plan_code: Read the standard-plan tag printed beside the structure: "D89A", "D89B",
+             or "D89C". D89B footings are noticeably NARROWER than D89A. If you see
+             "D89B" use it — do NOT default everything to D89A.
+- L_ft / l_in: The headwall total length. From the drawing title ("8 FT LONG"), the plan
+             view, or the schedule header line "L = 14-9". Prefer l_in (exact total inches).
 - D_in: The pipe diameter. Often labeled on the section as "36IN PIPE", "48IN DIA CMP", etc.
 - H_in: The height dimension labeled "H" on the section figure. Convert ft+in to total inches.
          Example: H=5'-11" → H_in=71. H=7'-6" → H_in=90.
+- ftg_w_in / ftg_thk_in: Read from the schedule header block lines "FTG W = 3-3" and
+             "FTG THK = 1-2" (feet-dash-inches). Convert to TOTAL INCHES: 3-3 → 39, 1-2 → 14.
+             These drive footing-bar cut lengths — include them whenever the FTG W / FTG THK
+             lines are visible, especially for D89B (table widths do not match real footings).
 
 ⚠️ If you can read at least L_ft and D_in, output caltrans_params even if H_in must be estimated.
 ⚠️ H_in can often be derived: H=5'-11" is standard for a 36in pipe; H=6'-11" for 48in pipe.
@@ -3430,8 +3441,11 @@ CORRECT extract:
       "caltrans_params": {{
         "plan_code": "D89A",
         "L_ft": 8,
+        "l_in": 96,
         "D_in": 36,
-        "H_in": 71
+        "H_in": 71,
+        "ftg_w_in": 64,
+        "ftg_thk_in": 12
       }},
       "dimensions": {{
         "length": "8-0",

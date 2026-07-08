@@ -226,13 +226,17 @@ def _foundation_horz_count(H_in: int) -> int:
     return H1 // 6 + 1
 
 
-def _transverse_bar_length(B: int, F: int) -> int:
+def _transverse_bar_length(ftg_w_in: float, end_cover_in: float = 2.0) -> int:
     """
-    Bottom mat bars, D-bars, and pipe-opening bars all run transversely
-    (across the footing width) with length = B + F.
-    Confirmed for both reference cases.
+    Bottom-mat bars, D-bars, and pipe-opening bars run transversely *across the
+    footing width*; cut length = footing width − cover at each end.
+
+    Driving this off the drawing's true footing width (rather than the D89A
+    table) keeps it correct on any footing:
+      8ft D89A footing  W = 5'-4" (64")  → 64 − 4 = 60" = 5'-0"  ✓ confirmed
+      D89B "DS 9" footing W = 3'-3" (39") → 39 − 4 = 35" = 2'-11" ✓ drawing
     """
-    return B + F
+    return int(round(ftg_w_in - 2 * end_cover_in))
 
 
 def _vert_length(H_in: int) -> int:
@@ -302,6 +306,8 @@ def solve_d89a_headwall(
     L_ft: int,
     D_in: int,
     H_in: int,
+    ftg_w_in: Optional[float] = None,
+    l_in: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """
     Return a barlist for a D89A straight headwall given wall length, pipe
@@ -311,13 +317,19 @@ def solve_d89a_headwall(
         L_ft:  Total headwall length in feet (e.g. 8 or 10).
         D_in:  Circular pipe inside diameter in inches (e.g. 36 or 48).
         H_in:  Design height in inches from the D89A table (e.g. 71 for 5'11").
+        ftg_w_in: Optional actual footing width (inches) read off the drawing
+                  (e.g. 39 for FTG W = 3'-3").  When given, transverse footing
+                  bars are cut to width − 4"; otherwise the D89A table is used.
 
     Returns:
         List of bar-row dicts with keys matching barlist.csv schema.
         Cut lengths are stored in ``dim_b`` (straight bars) or as structured
         shape fields (C-bars, hoops).  ``source`` is set to "caltrans_headwall".
     """
-    L_in = L_ft * 12
+    # Exact length in inches when supplied (e.g. l_in=177 for 14'-9"); otherwise
+    # whole feet.  L_ft_eff feeds the per-foot counts so they track the true length.
+    L_in = int(l_in) if l_in is not None else L_ft * 12
+    L_ft_eff = max(1, int(round(L_in / 12)))
 
     # Lookup / derive dimensional parameters
     dims = _dim_params(D_in, H_in)
@@ -337,12 +349,20 @@ def solve_d89a_headwall(
     bot_mat_count = _bottom_mat_count(L_in)
     d_bar_count = _d_bar_count(L_in)
     fhorz_count = _foundation_horz_count(H_in)
-    pipe_open_count = L_ft
-    spreader_count = L_ft
-    standee_count = L_ft
+    pipe_open_count = L_ft_eff
+    spreader_count = L_ft_eff
+    standee_count = L_ft_eff
 
     # Bar lengths
-    transv_len = _transverse_bar_length(B, F)   # e.g. 60" = 5'0"
+    # Transverse footing bars span the footing width.  When the drawing's actual
+    # FTG W is supplied, use it (width − 2" cover each end); otherwise fall back
+    # to the legacy D89A-table value B+F, which is confirmed for the 36"/48"
+    # reference cases.  The fallback is byte-for-byte unchanged so no existing
+    # output moves until a real FTG W is plumbed in.
+    if ftg_w_in is not None:
+        transv_len = _transverse_bar_length(float(ftg_w_in))
+    else:
+        transv_len = B + F   # legacy table fallback (60" @36"/71", 80" @48"/90")
     vert_len = _vert_length(H_in)                # e.g. 90" = 7'6"
     wall_horz_len = L_in - 6                     # e.g. 8ft → 7'6" (3" cover each end)
     fhorz_len = L_in - 6                         # same
@@ -528,7 +548,17 @@ class D89AHeadwallSolver:
         L_ft = int(dimensions.get("L_ft") or dimensions["L_in"] // 12)
         D_in = int(dimensions["D_in"])
         H_in = int(dimensions["H_in"])
-        return solve_d89a_headwall(L_ft=L_ft, D_in=D_in, H_in=H_in)
+        raw_ftg_w = (
+            dimensions.get("ftg_w_in")
+            or dimensions.get("FTG_W")
+            or dimensions.get("footing_width_in")
+        )
+        ftg_w_in = float(raw_ftg_w) if raw_ftg_w is not None else None
+        raw_l_in = dimensions.get("l_in") or dimensions.get("L_in")
+        l_in = int(round(float(raw_l_in))) if raw_l_in is not None else None
+        return solve_d89a_headwall(
+            L_ft=L_ft, D_in=D_in, H_in=H_in, ftg_w_in=ftg_w_in, l_in=l_in
+        )
 
 
 # Self-register when this module is imported

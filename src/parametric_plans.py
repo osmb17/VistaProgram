@@ -272,6 +272,7 @@ def _ensure_solvers_loaded() -> None:
     # Import each solver module; their module-level register_solver() calls
     # will populate _REGISTRY automatically.
     _try_import("src.caltrans_headwall")
+    _try_import("src.caltrans_d89b_headwall")
     _try_import("src.caltrans_g2_inlet")
     _try_import("src.caltrans_cage")
 

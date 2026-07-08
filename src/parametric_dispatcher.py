@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 _PLAN_CODE_ALIASES: Dict[str, str] = {
     "D89A": "CALTRANS_D89A",
-    "D89B": "CALTRANS_D89A",   # handled by same solver; dims differ
+    "D89B": "CALTRANS_D89B",   # now has its own solver (narrower footing, sizes)
     "D89C": "CALTRANS_D89A",
     "CALTRANS_D89A": "CALTRANS_D89A",
     "G2": "G2_INLET",
@@ -184,6 +184,23 @@ _KEY_ALIASES: Dict[str, List[str]] = {
     # Wing wall length (feet) — future use
     "W_ft": [
         "W_ft", "w_ft", "wing_length", "wingwall_length", "wing_len",
+    ],
+    # Actual footing width (inches) read off the drawing (e.g. "FTG W = 3-3").
+    # Lets the headwall solver cut transverse footing bars to the true width
+    # instead of the D89A table.
+    "ftg_w_in": [
+        "ftg_w_in", "FTG_W", "ftg_w", "footing_width_in", "footing_width",
+        "ftg_width", "footing_w",
+    ],
+    # Actual footing thickness/depth (inches), e.g. "FTG THK = 1-2".
+    "ftg_thk_in": [
+        "ftg_thk_in", "FTG_THK", "ftg_thk", "footing_thickness_in",
+        "footing_thickness", "footing_depth_in", "ftg_depth",
+    ],
+    # Exact headwall length (inches), e.g. "L = 14-9" → 177.  Preferred over
+    # whole-foot L_ft so length-based bar counts track the true length.
+    "l_in": [
+        "l_in", "L_in", "length_in", "wall_length_in", "headwall_length_in",
     ],
 }
 
