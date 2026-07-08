@@ -1,0 +1,261 @@
+"""
+Archetype parameter schemas — the contract between perception and solver.
+
+Each archetype gets ONE JSON schema describing the small set of values the
+extraction layer must read off the drawings. The deterministic template
+(vistadetail engine) consumes these parameters and computes the full barlist
+— including shop-standard bars that are never drawn.
+
+Design rules (see docs/ARCHITECTURE_TAKEOFF.md §3.1):
+
+- Values are VERBATIM strings from the drawing ("13'-2\"",
+  "#8 @ 10\" O.C. EACH SIDE, VERTICAL"). Normalization to inches is a
+  deterministic downstream step; keeping the verbatim text makes every
+  extracted value auditable against the sheet.
+- Every reinforcement callout carries `verbatim` and `evidence_view` (the
+  section/plan it was read from) so a reviewer can verify it in seconds and
+  so cross-view CONFLICTS (e.g. #6 vs #8 wall horizontals in two different
+  sections) are representable: extraction lists BOTH; the conflict gate
+  flags them; nothing is silently picked.
+- `additionalProperties: false` everywhere; no numeric range constraints
+  (structured-outputs compatible).
+- Missing means missing. The extractor must not fill defaults; absent
+  required data flags review.
+
+These schemas are used two ways:
+  1. as `output_config.format` / tool schemas for the extraction call
+  2. as the validated input shape for archetype solvers / templates
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+SCHEMA_VERSION = 1
+
+# ── shared fragments ───────────────────────────────────────────────────────
+
+# One reinforcement callout as read off a view, verbatim.
+REBAR_CALLOUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "bar_size": {
+            "type": "string",
+            "description": "Bar size token exactly as drawn, e.g. \"#8\"",
+        },
+        "spacing": {
+            "type": "string",
+            "description": "Spacing exactly as drawn, e.g. \"10\\\" O.C.\"; empty if none",
+        },
+        "distribution": {
+            "type": "string",
+            "description": "e.g. \"each face\", \"top & bottom each way\", \"each side\"; empty if none",
+        },
+        "verbatim": {
+            "type": "string",
+            "description": "The full callout text exactly as written on the drawing",
+        },
+        "evidence_view": {
+            "type": "string",
+            "description": "View it was read from, e.g. \"SECTION B-B\", \"CATCH BASIN PLAN\"",
+        },
+    },
+    "required": ["bar_size", "verbatim", "evidence_view"],
+}
+
+# A dimension read off the drawing, verbatim (e.g. "13'-2\"", "1'-6\"", "10\"").
+DIM = {
+    "type": "string",
+    "description": "Dimension verbatim from the drawing in ft-in or in notation",
+}
+
+PENETRATION = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "size": DIM,
+        "member": {
+            "type": "string",
+            "enum": ["wall", "floor", "roof", "unknown"],
+            "description": "Which concrete member the opening passes through",
+        },
+        "kind": {
+            "type": "string",
+            "description": "sleeve / pipe / conduit / opening — as labeled",
+        },
+        "verbatim": {"type": "string"},
+        "evidence_view": {"type": "string"},
+    },
+    "required": ["size", "member", "verbatim"],
+}
+
+
+def _schema(name: str, description: str, properties: Dict[str, Any], required: List[str]) -> Dict[str, Any]:
+    return {
+        "$schema_version": SCHEMA_VERSION,
+        "name": name,
+        "description": description,
+        "type": "object",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": required,
+    }
+
+
+# ── rect_vault (catch basin / utility vault) ───────────────────────────────
+# Modeled directly on the Yara Port Hueneme case (data/gold/yara/).
+
+RECT_VAULT = _schema(
+    "rect_vault",
+    "Rectangular cast-in-place utility vault / catch basin: floor slab, four "
+    "walls, optional roof slab, penetrations, optional sump. The solver "
+    "computes mats, wall curtains, corner bars, penetration trim, and shop-"
+    "standard extras (standees, spreaders) from these parameters.",
+    {
+        "structure_label": {"type": "string", "description": "e.g. \"CATCH BASIN\""},
+        "outside_length": DIM,
+        "outside_width": DIM,
+        "wall_thickness": DIM,
+        "floor_thickness": DIM,
+        "roof_thickness": {**DIM, "description": DIM["description"] + "; empty if no roof slab"},
+        "top_elevation": {**DIM, "description": "e.g. \"EL. 0'-1\\\"\"; empty if not given"},
+        "bottom_elevation": {**DIM, "description": "e.g. \"EL. -4'-8\\\"\"; empty if not given"},
+        "overall_height": {**DIM, "description": "overall structure height if dimensioned directly; empty otherwise"},
+        "wall_vertical": {"type": "array", "items": REBAR_CALLOUT,
+                          "description": "ALL wall-vertical callouts found (conflicts included)"},
+        "wall_horizontal": {"type": "array", "items": REBAR_CALLOUT,
+                            "description": "ALL wall-horizontal callouts found (conflicts included)"},
+        "floor_mat": {"type": "array", "items": REBAR_CALLOUT},
+        "roof_mat": {"type": "array", "items": REBAR_CALLOUT},
+        "special_bars": {"type": "array", "items": REBAR_CALLOUT,
+                         "description": "explicit one-off bars, e.g. \"#6 BAR @ 6'-0\\\" LONG IN TOP OF FLOOR SLAB AT SUMP CORNERS\""},
+        "cover_notes": {"type": "array", "items": {"type": "string"},
+                        "description": "verbatim cover callouts/notes, e.g. \"3\\\" CLR. (TYP.)\""},
+        "penetrations": {"type": "array", "items": PENETRATION},
+        "sump": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "present": {"type": "boolean"},
+                "depth": DIM,
+                "plan_size": {**DIM, "description": "sump plan dimensions if given"},
+                "verbatim": {"type": "string"},
+            },
+            "required": ["present"],
+        },
+        "keyway_waterstop": {"type": "boolean",
+                             "description": "true if keyway and/or waterstop called out at joints"},
+        "epoxy_coated": {"type": "boolean",
+                         "description": "true if bars are specified epoxy-coated"},
+        "notes": {"type": "array", "items": {"type": "string"},
+                  "description": "other takeoff-relevant notes verbatim (laps, hooks, submittal rules)"},
+    },
+    [
+        "structure_label", "outside_length", "outside_width", "wall_thickness",
+        "floor_thickness", "wall_vertical", "wall_horizontal", "floor_mat",
+        "penetrations", "sump",
+    ],
+)
+
+
+# ── drilled_shaft_cage ─────────────────────────────────────────────────────
+# Mirrors vistadetail CageTemplate inputs, with verbatim evidence added.
+
+DRILLED_SHAFT_CAGE = _schema(
+    "drilled_shaft_cage",
+    "Circular rebar cage for a drilled pier/caisson: vertical bars plus "
+    "rings/hoops. The solver computes ring OD from hole diameter and cover, "
+    "ring length from OD and lap, hoop count from spacing, and shop extras "
+    "(e.g. rack brace).",
+    {
+        "structure_label": {"type": "string"},
+        "cage_depth": {**DIM, "description": "depth/height of cage or hole, e.g. \"5ft\""},
+        "hole_diameter": {**DIM, "description": "drilled hole diameter, e.g. \"3ft\""},
+        "vertical_bars": {"type": "array", "items": REBAR_CALLOUT,
+                          "description": "callouts like \"4 #5 Verts\""},
+        "rings": {"type": "array", "items": REBAR_CALLOUT,
+                  "description": "callouts like \"4 #5 Rings at 16in OC\""},
+        "ring_od": {**DIM, "description": "ring outside diameter if stated, e.g. \"OD: 2ft-6in\""},
+        "lap": {**DIM, "description": "ring lap if stated, e.g. \"Lap: 3ft\""},
+        "cover_notes": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}},
+    },
+    ["cage_depth", "hole_diameter", "vertical_bars", "rings"],
+)
+
+
+# ── equipment_pad ──────────────────────────────────────────────────────────
+# Mirrors vistadetail EquipmentPadTemplate inputs, with verbatim evidence.
+
+EQUIPMENT_PAD = _schema(
+    "equipment_pad",
+    "Rectangular concrete equipment/utility pad, single or double mat, "
+    "optionally thickened edge/footing. Solver computes bar counts from "
+    "spacing over plan dims and lengths from dims minus cover (plus hooks "
+    "when the section shows bent mat bars).",
+    {
+        "structure_label": {"type": "string"},
+        "pad_length": DIM,
+        "pad_width": DIM,
+        "pad_thickness": DIM,
+        "mats": {"type": "array", "items": REBAR_CALLOUT,
+                 "description": "mat callouts, e.g. \"#4 REINFORCING BAR @ 12\\\" O.C. EACH WAY\""},
+        "edge_condition": {
+            "type": "string",
+            "enum": ["flat", "thickened_edge", "footing", "unknown"],
+            "description": "what the section shows at the pad edge — drives straight vs hooked mat bars",
+        },
+        "footing_depth": {**DIM, "description": "thickened edge / footing depth if shown; empty otherwise"},
+        "dowels": {"type": "array", "items": REBAR_CALLOUT,
+                   "description": "vertical dowels/anchor-bar callouts that are REBAR (never anchor rods)"},
+        "cover_notes": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}},
+    },
+    ["pad_length", "pad_width", "pad_thickness", "mats", "edge_condition"],
+)
+
+
+# ── registry ───────────────────────────────────────────────────────────────
+
+ARCHETYPE_PARAM_SCHEMAS: Dict[str, Dict[str, Any]] = {
+    "rect_vault": RECT_VAULT,
+    "drilled_shaft_cage": DRILLED_SHAFT_CAGE,
+    "equipment_pad": EQUIPMENT_PAD,
+}
+
+
+def get_schema(archetype: str) -> Dict[str, Any]:
+    """Return the parameter schema for an archetype (KeyError if unknown)."""
+    return ARCHETYPE_PARAM_SCHEMAS[archetype]
+
+
+def list_archetypes() -> List[str]:
+    return sorted(ARCHETYPE_PARAM_SCHEMAS.keys())
+
+
+def validate_schema_shape(schema: Dict[str, Any]) -> List[str]:
+    """
+    Lightweight structural lint used by tests: every schema must be a closed
+    object whose required fields exist in properties, recursively.
+    Returns a list of problems (empty = clean).
+    """
+    problems: List[str] = []
+
+    def _walk(node: Any, path: str) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "object":
+            if node.get("additionalProperties") is not False:
+                problems.append(f"{path}: object without additionalProperties:false")
+            props = node.get("properties", {})
+            for req in node.get("required", []):
+                if req not in props:
+                    problems.append(f"{path}: required field '{req}' missing from properties")
+            for name, child in props.items():
+                _walk(child, f"{path}.{name}")
+        if node.get("type") == "array":
+            _walk(node.get("items", {}), f"{path}[]")
+
+    _walk(schema, schema.get("name", "?"))
+    return problems

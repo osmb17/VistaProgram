@@ -852,6 +852,24 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     _progress("calculating", "Running rebar calculations and exporting…", 90)
     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
+
+    # ── Correction-capture flywheel (additive, never fatal) ─────────────────
+    # Log every predicted bar row to the central bank so estimator review
+    # edits can be attached later. This is the intake valve for the
+    # retrieval-few-shot / fine-tuning data asset (docs/ARCHITECTURE_TAKEOFF.md §3.2).
+    try:
+        from .correction_capture import TakeoffCaptureStore, bar_record_to_capture_row
+        _cap = TakeoffCaptureStore()
+        _cap_n = _cap.record_predictions(
+            job_id,
+            (bar_record_to_capture_row(b) for b in all_bars),
+            source="extraction",
+            context={"out_dir": str(out_dir), "pdf": str(pdf)},
+        )
+        logger.info("Correction capture: banked %d predicted row(s) -> %s", _cap_n, _cap.bank_path)
+    except Exception as _cap_err:
+        logger.warning("Correction capture failed (non-fatal): %s", _cap_err)
+
     _progress("done", "Outputs ready", 100)
     logger.info(f"Results exported to {out_dir}")
 
