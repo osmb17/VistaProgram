@@ -1,0 +1,103 @@
+{
+  "_comment": "rect_vault parameter instance for the Yara Port Hueneme stormwater vault (GAI dwgs R230303-10-000-00-S-001/S-002, issued-for-bid 4/10/2026). Every value read off the drawings by tile-level transcription; conforms to src/archetype_schemas.py::RECT_VAULT. This is the INPUT side of the gold pair; the OUTPUT side is dane_barlist_TRANSCRIBED_UNVERIFIED.csv.",
+  "_schema": "rect_vault",
+  "_schema_version": 1,
+  "structure_label": "CATCH BASIN",
+  "outside_length": "13'-2\"",
+  "outside_width": "7'-0\"",
+  "wall_thickness": "1'-6\"",
+  "floor_thickness": "1'-0\"",
+  "roof_thickness": "",
+  "top_elevation": "EL. 0'-1\"",
+  "bottom_elevation": "EL. -4'-8\"",
+  "overall_height": "",
+  "wall_vertical": [
+    {
+      "bar_size": "#8",
+      "spacing": "10\" O.C.",
+      "distribution": "each side (each face)",
+      "verbatim": "#8 @ 10\" O.C. EACH SIDE, VERTICAL",
+      "evidence_view": "SECTION A-A"
+    },
+    {
+      "bar_size": "#8",
+      "spacing": "10\" O.C.",
+      "distribution": "each side",
+      "verbatim": "#8 @ 10\" O.C. EACH SIDE, VERTICAL",
+      "evidence_view": "SECTION B-B"
+    }
+  ],
+  "wall_horizontal": [
+    {
+      "bar_size": "#6",
+      "spacing": "12\" O.C.",
+      "distribution": "each side (each face)",
+      "verbatim": "#6 @ 12\" O.C. EACH SIDE HORIZONTAL",
+      "evidence_view": "SECTION A-A"
+    },
+    {
+      "bar_size": "#8",
+      "spacing": "12\" O.C.",
+      "distribution": "each side",
+      "verbatim": "#8 @ 12\" O.C. EACH SIDE, HORIZONTAL",
+      "evidence_view": "SECTION B-B"
+    }
+  ],
+  "floor_mat": [
+    {
+      "bar_size": "#8",
+      "spacing": "10\" O.C.",
+      "distribution": "top and bottom, each way",
+      "verbatim": "#8 @ 10\" O.C. TOP AND BOTTOM EACH WAY",
+      "evidence_view": "SECTION A-A"
+    },
+    {
+      "bar_size": "#8",
+      "spacing": "10\" O.C.",
+      "distribution": "top & bottom, each way",
+      "verbatim": "#8 BARS @ 10\" O.C. TOP & BOTTOM, EACH WAY",
+      "evidence_view": "SECTION B-B"
+    }
+  ],
+  "roof_mat": [],
+  "special_bars": [
+    {
+      "bar_size": "#6",
+      "spacing": "",
+      "distribution": "top of floor slab at sump corners",
+      "verbatim": "#6 BAR @ 6'-0\" LONG IN TOP OF FLOOR SLAB AT SUMP CORNERS",
+      "evidence_view": "CATCH BASIN PLAN"
+    }
+  ],
+  "cover_notes": [
+    "3\" CLR. (TYP.) — SECTION A-A",
+    "4 1/2\" CLR. (TYP.) at pipe penetration — SECTION B-B",
+    "R2 (S-001): unformed vs ground 3\"; formed/weather (walls, roof, riser) 2\"; interior vault walls 2\""
+  ],
+  "penetrations": [
+    { "size": "24\" I.D.", "member": "wall", "kind": "RC pipe + steel wall sleeve (2 locations)", "verbatim": "24\" I.D. RC PIPE / STEEL WALL SLEEVE", "evidence_view": "SECTION A-A / C-C" },
+    { "size": "2'-10\"", "member": "wall", "kind": "pipe sleeve (2 locations, see note 3)", "verbatim": "2'-10\" PIPE SLEEVE, SEE NOTE 3", "evidence_view": "CATCH BASIN PLAN" },
+    { "size": "8\"", "member": "wall", "kind": "PVC pipe w/ link seal", "verbatim": "8\" PVC PIPE", "evidence_view": "SECTION B-B" },
+    { "size": "12\"", "member": "wall", "kind": "pipe sleeve", "verbatim": "12\" PIPE SLEEVE", "evidence_view": "CATCH BASIN PLAN" },
+    { "size": "3.5\"", "member": "wall", "kind": "pipe sleeve", "verbatim": "3.5\" PIPE SLEEVE", "evidence_view": "CATCH BASIN PLAN" },
+    { "size": "3\"", "member": "wall", "kind": "pipe sleeve", "verbatim": "3\" PIPE SLEEVE", "evidence_view": "CATCH BASIN PLAN" },
+    { "size": "1 1/2\"", "member": "wall", "kind": "SCH 80 PVC conduit", "verbatim": "1 1/2\" SCH. 80 PVC CONDUIT", "evidence_view": "SECTION B-B" },
+    { "size": "3/4\"", "member": "wall", "kind": "SCH 80 PVC conduit", "verbatim": "3/4\" SCH. 80 PVC CONDUIT", "evidence_view": "SECTION B-B" }
+  ],
+  "sump": {
+    "present": true,
+    "depth": "2\"",
+    "plan_size": "1'-0\" x 1'-4\"",
+    "verbatim": "2\" DEEP SUMP IN VAULT FLOOR"
+  },
+  "keyway_waterstop": true,
+  "epoxy_coated": true,
+  "notes": [
+    "CONFLICT (real, both verbatim above): wall horizontals read #6 @ 12\" in SECTION A-A but #8 @ 12\" in SECTION B-B — Dane's barlist uses #6 for horizontals; treat as per-wall difference pending confirmation.",
+    "Tension lap splice table on S-001 governs laps (Grade 60, f'c 4500 psi, values in inches).",
+    "R7: continuous bars run around corners, lapped at splices, hooked at discontinuous ends.",
+    "Detail 2 penetration rule: added bars each direction each side = interrupted/2 within D/2, min 1 each side; full height/width; 180-degree hooks on interrupted bars.",
+    "Slope floor slab towards sump (~1%).",
+    "Roof: removable galvanized grating spans the top (4\" seats each end) — roof slab extent limited; verify roof mat treatment with detailer."
+  ]
+}
