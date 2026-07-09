@@ -360,7 +360,7 @@ def validate_bar_dims(bend_type: str, **leg_kwargs) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Bend-dimension gate (VistaProgram addition — TODO: upstream to RebarGenerator)
+# Bend-dimension gate (lives upstream in RebarGenerator; vendored copies inherit it)
 # ---------------------------------------------------------------------------
 # Full BarRow leg attribute → bend-chart letter mapping.
 # BarRow stores A,B,C,D,E,F,G,J,K,O,R as explicit columns; H is not a BarRow

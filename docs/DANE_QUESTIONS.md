@@ -64,6 +64,10 @@ wall horiz #6@12" EF, cover 3" typ.
 
 ## B. Equipment pad (from archetype_eval: engine F1 0.00 vs 1.s3 gold)
 
+*Re-verified 2026-07-08 against the freshly-vendored RebarGenerator engine —
+identical score, so the gap exists upstream too. Per the source-of-truth
+rule, B and C fixes should land in RebarGenerator first, then re-vendor.*
+
 13. **Bent vs straight mats.** 1.s3's gold mat bars are U-bars (0-10
     returns) into a thickened edge; the template emits straight bars. Rule:
     when the section shows a footing/thickened edge, mats always hook down?

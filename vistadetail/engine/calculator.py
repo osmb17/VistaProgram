@@ -91,7 +91,7 @@ def generate_barlist(
     # ── 3c. Populate Ref column from source_rule lookup ──────────────────
     _apply_refs(all_bars)
 
-    # ── 3d. Bend-dimension gate (deterministic; VistaProgram addition) ───
+    # ── 3d. Bend-dimension gate (deterministic) ──────────────────────────
     # Verify every populated leg column is valid for the bar's bend type per
     # the gold chart in bend_types.py. A dimension in the wrong column is a
     # silent, high-cost shop error — flag it for review rather than ship it.
@@ -443,8 +443,7 @@ def _apply_refs(bars: list[BarRow]) -> None:
 
 def _validate_bend_dims(bars: list[BarRow], log: ReasoningLogger) -> None:
     """
-    Deterministic bend-dimension gate (VistaProgram addition — TODO: upstream
-    to RebarGenerator so the desktop app gets the same protection).
+    Deterministic bend-dimension gate.
 
     For each bar that declares a bend type, verify that every populated leg
     column (A,B,C,D,E,F,G,J,K,O,R) is valid for that bend type per the gold
