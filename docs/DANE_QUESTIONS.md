@@ -84,8 +84,21 @@ wall horiz #6@12" EF, cover 3" typ.
 19. **Ring bend type.** Should rings be stamped T3 (ring w/ lap) so the
     bend-dim gate can validate their legs?
 
+## D. Wingwall (RG re-vendor deltas, 2026-07)
+
+20. **Stirrup size.** The June rules emitted **#4** footing stirrups for
+    H≤24 (stepping to #5 at H≥26); current RebarGenerator emits **#5 at
+    H=18**. Was the size-step rule deliberately changed to all-#5 (or a
+    lower step height)? The regression now locks RG's behavior — confirm
+    it's intended.
+21. **Load-case decoupling (FYI, locked).** RG now selects B3-1 A/B/C steel
+    by the `load_case` input only; the wingwall letter is geometry. The June
+    tests assumed letter→case. Tests updated to RG semantics — flag if that
+    redesign is not final.
+
 ---
 
 *Answering A1–A12 fully specs the catch-basin template. B and C close the
-two verified template gaps. Every answer gets encoded once, regression-
-locked against gold, and reused on every future job of that archetype.*
+two verified template gaps. D confirms the RG re-vendor deltas. Every answer
+gets encoded once, regression-locked against gold, and reused on every future
+job of that archetype.*

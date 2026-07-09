@@ -169,6 +169,29 @@ WALL SPREADERS vs. STANDEES — both are bent #4 bars, both may share the same q
 - Standees: inverted-U bars that support the bottom mat. location="standees".
 - These are always separate rows. Never merge them.
 
+CALTRANS STANDARD PLAN D89A — PARAMETRIC PARAMS (REQUIRED):
+For any CalTrans D89A (or D89B/D89C) pipe culvert headwall, you MUST output a
+"caltrans_params" field directly inside the structure dict (NOT inside rebar_callouts).
+This triggers the deterministic rule engine which computes the full bar schedule.
+
+  "caltrans_params": {
+    "plan_code": "D89A",
+    "L_ft": <headwall length in feet, integer>,
+    "D_in": <pipe inside diameter in inches, integer>,
+    "H_in": <design height in inches — read from dimension label H on the drawing>
+  }
+
+How to find each value:
+- L_ft: The headwall total length. Often in the drawing title "8 FT LONG" or on the plan view.
+- D_in: The pipe diameter. Often labeled on the section as "36IN PIPE", "48IN DIA CMP", etc.
+- H_in: The height dimension labeled "H" on the section figure. Convert ft+in to total inches.
+        Example: H=5'-11" -> H_in=71. H=7'-6" -> H_in=90.
+
+- If you can read at least L_ft and D_in, output caltrans_params even if H_in must be estimated.
+- H_in can often be derived: H=5'-11" is standard for a 36in pipe; H=6'-11" for 48in pipe.
+- ALWAYS include caltrans_params for D89A headwalls — this is the most reliable path to a
+  correct barlist. Still extract rebar_callouts as normal for cross-checking.
+
 WORKED EXAMPLE — 8ft long, 36in pipe (D89a type):
 Table: c BARS #5@12, d BARS #6@8, H=5-11, T=10in, W=5-4, B=4-0, F=1-0
 Figure callouts: "9 #4 bottom mat bars @12oc", "12 #6 D-bars top invert @8oc",
@@ -176,8 +199,10 @@ Figure callouts: "9 #4 bottom mat bars @12oc", "12 #6 D-bars top invert @8oc",
   "12 #4 Vert @12oc", "12 #5 C-bars Vert @9oc mk 500",
   "22 #4 Wall horz", "3 #5 Top of wall", "8 #4 Wall spreaders mk 401", "8 #4 Standees mk 400"
 
-Correct output has 11 separate rebar_callouts, one per group above.
+Correct output has 11 separate rebar_callouts, one per group above, AND the structure dict
+carries "caltrans_params": {"plan_code": "D89A", "L_ft": 8, "D_in": 36, "H_in": 71}.
 Wrong output: only 2 rows from the table (#5@12 and #6@8) — misses 9 bar groups.
+Wrong output: omitting caltrans_params on a D89a sheet — the rule engine never fires.
 Wrong output: merging "12 #4 Vert" and "12 #5 C-bars" into one row.
 Wrong output: merging "wall spreaders" and "standees" into one row.
 """

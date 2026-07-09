@@ -275,9 +275,10 @@ def _ensure_solvers_loaded() -> None:
     _try_import("src.caltrans_d89b_headwall")
     _try_import("src.caltrans_g2_inlet")
     _try_import("src.caltrans_cage")
-
-    # Add future solvers here as they are created, e.g.:
-    # _try_import("src.caltrans_wingwall")
+    # RebarGenerator-backed solvers (vendored vistadetail.engine) — collar,
+    # equipment pad, slab-on-grade, flat slab, seatwall, concrete header,
+    # pipe encasement, wingwall. See src/vista_engine_adapter.py.
+    _try_import("src.vista_engine_adapter")
 
 
 def _try_import(module_name: str) -> None:

@@ -31,6 +31,7 @@ class BaseTemplate(ABC):
     # Rule function names in evaluation order (registered in RULE_REGISTRY)
     rules: list[str] = field(default_factory=list)
 
+
     def parse_and_validate(self, raw: dict) -> Params:
         """
         Validate and coerce a dict of raw user inputs.
@@ -40,7 +41,11 @@ class BaseTemplate(ABC):
         validated: dict = {}
         for f in self.inputs:
             raw_val = raw.get(f.name, f.default)
-            if raw_val is None:
+            blank = raw_val is None or (isinstance(raw_val, str) and raw_val.strip() == "")
+            if blank:
+                if getattr(f, "optional", False):
+                    validated[f.name] = None      # optional field left empty → None
+                    continue
                 raise ValueError(f"Required input missing: '{f.name}' ({f.label or f.name})")
             validated[f.name] = f.validate(raw_val)
         return Params(validated)

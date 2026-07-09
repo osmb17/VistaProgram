@@ -1,130 +1,100 @@
 """
-Template: Inlet – 9in Wall  (v2.1)
+Template: G2 Inlet  (v5.0)
 
-Standard rectangular inlet wall with horizontal and vertical bars each face,
-optional corner L-bars, and standard hooks.
+Caltrans G2 standard inlet box.
 
-Caltrans Standard Plan D73A / AASHTO LRFD reference.
+Geometry rules (Caltrans Standard Plan D73A):
+  - Y interior is ALWAYS fixed at 3'-0" (36.0").
+    Y exterior = Y_interior + 2 × T.  Y is never a free input.
+  - X exterior is the primary user input.
+    X interior = X_exterior − 2 × T.
+  - Wall thickness T is always explicitly inputted (9" standard, 11" for
+    larger spans).
+
+If a non-standard Y interior is needed use the G2 Expanded Inlet template instead.
+Bar sizes and spacings per Vista Steel G2 Inlet spreadsheet (D73A).
 """
+
+# Rules: vistadetail/engine/rules/inlet_wall_rules.py
+
 
 from __future__ import annotations
 
-from vistadetail.engine.schema import BAR_SIZES, HOOK_TYPES, InputField, Params
+from vistadetail.engine.schema import InputField, Params
 from vistadetail.engine.templates.base import BaseTemplate
 
 
 class InletWallTemplate(BaseTemplate):
-    name: str = "Inlet – 9in Wall"
-    version: str = "2.1"
-    description: str = (
-        "Rectangular inlet wall, 9 in nominal thickness. "
-        "Generates horizontal EF, vertical EF, and corner L-bars."
-    )
 
     def __init__(self):
         super().__init__()
-        self.name = "Inlet – 9in Wall"
-        self.version = "2.1"
+        self.name = "G2 Inlet"
+        self.version = "5.0"
         self.description = (
-            "Rectangular inlet wall, 9 in nominal thickness. "
-            "Generates horizontal EF, vertical EF, and corner L-bars."
+            "Caltrans G2 inlet — Y interior fixed at 3'-0\" per D73A. "
+            "X exterior and wall thickness T are the primary inputs. "
+            "Bar sizes/spacings per Vista Steel spreadsheet."
         )
 
         self.inputs = [
             InputField(
-                "wall_length_ft", float,
-                label="Wall Length (ft)",
-                min=2.0, max=60.0, default=12.5,
-                hint="Measured face-to-face of concrete",
+                "x_dim_ft", float,
+                label="X -- Exterior Width (ft)",
+                min=2.5, max=20.0, default=5.5,
+                hint="Exterior face-to-face width in plan. "
+                     "Interior X = X − 2×T.",
             ),
             InputField(
                 "wall_height_ft", float,
                 label="Wall Height (ft)",
-                min=2.0, max=20.0, default=6.0,
-                hint="From bottom of footing to top of wall",
+                min=2.0, max=20.0, default=4.0,
+                hint="Bottom of footing to top of wall",
+            ),
+            InputField(
+                "y_dim_ft", float,
+                label="Y -- Exterior Depth (ft)",
+                min=2.5, max=20.0, default=None, optional=True,
+                hint="Exterior Y (front-to-back). Leave blank for the D73A "
+                     "standard 3'-0\" interior; set it to override. "
+                     "Interior Y = Y − 2×T.",
             ),
             InputField(
                 "wall_thick_in", int,
                 label="Wall Thickness (in)",
-                min=6, max=24, default=9,
-                hint="Nominal wall thickness",
+                min=9, max=12, default=9,
+                hint="9\" standard; 11\" for larger spans. "
+                     "Y exterior = 2'-11 3/8\" + 2×T.",
             ),
             InputField(
-                "cover_in", float,
-                label="Clear Cover (in)",
-                min=1.5, max=4.0, default=2.0,
-                hint="Clear cover to outermost bar — check exposure class",
+                "grate_type", str,
+                label="Grate Type",
+                choices=["Type 24", "Type 18"], default="Type 24",
+                hint="Controls grate deduction: Type 24 = 24\", Type 18 = 18\"",
             ),
             InputField(
-                "horiz_bar_size", str,
-                label="Horiz Bar Size",
-                choices=BAR_SIZES, default="#5",
-                hint="Horizontal bars, each face",
-            ),
-            InputField(
-                "horiz_spacing_in", float,
-                label="Horiz Spacing (in)",
-                min=6.0, max=18.0, default=12.0,
-                hint="Center-to-center spacing of horizontal bars",
-            ),
-            InputField(
-                "vert_bar_size", str,
-                label="Vert Bar Size",
-                choices=BAR_SIZES, default="#5",
-                hint="Vertical bars, each face",
-            ),
-            InputField(
-                "vert_spacing_in", float,
-                label="Vert Spacing (in)",
-                min=6.0, max=18.0, default=12.0,
-                hint="Center-to-center spacing of vertical bars",
-            ),
-            InputField(
-                "hook_type", str,
-                label="Hook Type",
-                choices=HOOK_TYPES, default="std_90",
-                hint="Hook type for horizontal bar ends",
-            ),
-            InputField(
-                "corner_bars", str,
-                label="Corner L-Bars",
-                choices=["yes", "no"], default="yes",
-                hint="Include corner L-bars at wall edges",
-            ),
-            InputField(
-                "corner_bar_size", str,
-                label="Corner Bar Size",
-                choices=BAR_SIZES, default="#4",
-                hint="Size for corner L-bars (if enabled)",
+                "num_structures", int,
+                label="Number of Structures",
+                min=1, max=50, default=1,
+                hint="Multiplier for quantities (bottom mat, right angle, hoops)",
             ),
         ]
 
         self.rules = [
-            "rule_horizontal_bars_EF",
-            "rule_vertical_bars_EF",
-            "rule_corner_L_bars",
-            "rule_validate_min_cover",
-            "rule_validate_max_spacing_ACI",
+            "rule_g2_geometry",
+            "rule_g2_bottom_mat",
+            "rule_g2_horizontals",
+            "rule_g2_verticals",
+            "rule_g2_ab_bars",
+            "rule_g2_right_angle",
+            "rule_g2_hoops",
         ]
 
     def evaluate_triggers(self, params: Params) -> list[str]:
         triggers: list[str] = []
-
-        cover = params.cover_in
-        if cover < 1.5 or cover > 3.0:
-            triggers.append("cover_unusual")
-        if cover <= 2.0:
-            triggers.append("thin_cover_soil")
-
-        h_sp = params.horiz_spacing_in
-        v_sp = params.vert_spacing_in
-        if h_sp > 16.0 or v_sp > 16.0:
-            triggers.append("spacing_near_max")
-
-        ratio = params.wall_height_ft / max(params.wall_length_ft, 0.1)
+        x_ft = getattr(params, "x_dim_ft", 5.5)
+        ratio = params.wall_height_ft / max(x_ft, 0.1)
         if ratio > 2.5:
             triggers.append("aspect_ratio_high")
-
         return triggers
 
 

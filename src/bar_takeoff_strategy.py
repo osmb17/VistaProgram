@@ -44,32 +44,52 @@ def _norm_text(*parts: Any) -> str:
     return " ".join(str(part or "") for part in parts).strip()
 
 
-def classify_page(page_map: Optional[Dict[str, Any]]) -> str:
-    if not page_map:
+def classify_page(page_map: Optional[Dict[str, Any]], extra_text: str = "") -> str:
+    """
+    Classify the page for prompt routing.
+
+    `extra_text` carries raw page-text candidate lines (PyMuPDF words / OCR).
+    Why: the Claude page-map pre-pass can describe a D89A headwall sheet as a
+    generic "wall-to-footing section" without ever saying "headwall", while the
+    word HEADWALL is printed verbatim on the page. Raw text is used only as a
+    NARROW fallback (headwall tokens, when the page-map classification is
+    non-specific) so existing routing behavior is preserved everywhere else.
+    """
+    raw_text = str(extra_text or "").lower()
+    if not page_map and not raw_text.strip():
         return "unknown"
 
-    page_type = str(page_map.get("page_type") or "").strip().lower()
+    pm: Dict[str, Any] = page_map or {}
+    page_type = str(pm.get("page_type") or "").strip().lower()
     text = _norm_text(
         page_type,
-        page_map.get("notes"),
-        " ".join(str(item or "") for item in (page_map.get("cross_refs") or [])),
-        " ".join(str(item or "") for item in (page_map.get("special_notations") or [])),
-        " ".join(str(struct.get("name") or "") for struct in (page_map.get("structures") or [])),
+        pm.get("notes"),
+        " ".join(str(item or "") for item in (pm.get("cross_refs") or [])),
+        " ".join(str(item or "") for item in (pm.get("special_notations") or [])),
+        " ".join(str(struct.get("name") or "") for struct in (pm.get("structures") or [])),
     ).lower()
 
+    primary = "unknown"
     if page_type == "barlist" or any(tok in text for tok in ("barlist", "bar list", "bar schedule", "rebar schedule", "bending schedule", "rfq")):
-        return "schedule_page"
-    if any(tok in text for tok in ("headwall", "wingwall", "endwall")):
+        primary = "schedule_page"
+    elif any(tok in text for tok in ("headwall", "wingwall", "endwall")):
+        primary = "headwall_page"
+    elif "collar" in text:
+        primary = "collar_page"
+    elif any(tok in text for tok in ("cage", "drilled pier", "spiral", "hoop", "stirrup")):
+        primary = "cage_page"
+    elif any(tok in text for tok in ("pad", "slab", "equipment base", "equipment pad", "concrete base")):
+        primary = "pad_page"
+    elif page_type in {"detail_drawing", "section_view", "plan_view", "mixed"}:
+        primary = "detail_page"
+
+    # Raw-text fallback: only upgrades a non-specific classification, and only
+    # for headwall family tokens (the known page-map blind spot for D89A sheets).
+    if primary in {"detail_page", "unknown"} and any(
+        tok in raw_text for tok in ("headwall", "wingwall", "endwall", "d89a", "d89b", "d89c")
+    ):
         return "headwall_page"
-    if "collar" in text:
-        return "collar_page"
-    if any(tok in text for tok in ("cage", "drilled pier", "spiral", "hoop", "stirrup")):
-        return "cage_page"
-    if any(tok in text for tok in ("pad", "slab", "equipment base", "equipment pad", "concrete base")):
-        return "pad_page"
-    if page_type in {"detail_drawing", "section_view", "plan_view", "mixed"}:
-        return "detail_page"
-    return "unknown"
+    return primary
 
 
 def identify_structure_archetypes(
@@ -126,13 +146,21 @@ def build_prompt_plan(
     missing_names: Optional[List[str]] = None,
     corpus_path: Optional[Path] = None,
 ) -> PromptPlan:
-    page_class = classify_page(page_map)
+    extra_text = " ".join(str(line or "") for line in (ocr_lines or []))
+    page_class = classify_page(page_map, extra_text=extra_text)
     archetypes = identify_structure_archetypes(page_map, structure_focus=structure_focus)
     dominant_archetype = next((arch for arch in archetypes if arch != "general"), "general")
 
     if page_class == "schedule_page" and "schedule_page" not in archetypes:
         archetypes = ["schedule_page"] + [arch for arch in archetypes if arch != "schedule_page"]
         dominant_archetype = "schedule_page"
+
+    # When routing says headwall_page, guarantee the headwall prompt module is
+    # included even if per-structure archetype guessing missed it (e.g. page map
+    # named the structure "wall-to-footing connection" on a D89A sheet).
+    if page_class == "headwall_page" and "headwall" not in archetypes:
+        archetypes = ["headwall"] + [arch for arch in archetypes if arch != "headwall"]
+        dominant_archetype = "headwall"
 
     query = build_query_fingerprint(
         page_map=page_map,

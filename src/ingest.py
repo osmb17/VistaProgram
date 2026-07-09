@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 _ENHANCE_DPI_THRESHOLD = 150   # below this → enhance
 _ENHANCE_TARGET_DPI    = 300   # upscale to reach this effective DPI
 _ENHANCE_MAX_SCALE     = 8.0   # never upscale more than 8×
+# Minimum fraction of the page area the embedded image's PLACEMENT rect must
+# cover before we replace the whole page render with the extracted raster.
+# Why: on mixed pages (vector plan view + one embedded raster section view)
+# replacing the full render with the raster silently deletes every vector
+# element — plan views, dimension strings, mark callouts. Replacement is only
+# safe for true scan pages where the raster effectively IS the page.
+_ENHANCE_MIN_PAGE_COVERAGE = 0.85
 
 
 def _enhance_low_dpi_page(
@@ -91,6 +98,27 @@ def _enhance_low_dpi_page(
             best_h_px = h_px
 
     if best_xref is None:
+        return False, 0, 0
+
+    # Guard: the image must actually be PLACED over (almost) the whole page.
+    # The score above is a DPI-consistency proxy computed from pixel counts —
+    # it says nothing about where the image is drawn. Use the real placement
+    # rect(s); if the largest placement covers < _ENHANCE_MIN_PAGE_COVERAGE of
+    # the page, this is a mixed vector+raster sheet and overwriting the render
+    # would destroy the vector content (plan views, dims, mark callouts).
+    try:
+        placement_rects = page.get_image_rects(best_xref) or []
+    except Exception as exc:
+        logger.debug("_enhance_low_dpi_page: get_image_rects failed for xref %d: %s", best_xref, exc)
+        placement_rects = []
+    covered_pts2 = max((abs(r.width * r.height) for r in placement_rects), default=0.0)
+    if page_pts2 <= 0 or (covered_pts2 / page_pts2) < _ENHANCE_MIN_PAGE_COVERAGE:
+        logger.debug(
+            "_enhance_low_dpi_page: dominant image covers %.0f%% of page (< %.0f%%) — "
+            "keeping full PyMuPDF render to preserve vector content.",
+            100.0 * covered_pts2 / page_pts2 if page_pts2 > 0 else 0.0,
+            100.0 * _ENHANCE_MIN_PAGE_COVERAGE,
+        )
         return False, 0, 0
 
     # Compute effective DPI of the dominant image

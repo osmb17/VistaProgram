@@ -151,6 +151,10 @@ def solve_d89b_headwall(
             "location": location,
             "description": description,
             "source": "caltrans_d89b",
+            # bar_type MUST be "fixed_qty": solver-counted rows. Without it,
+            # rebar_calculator defaults to "grid" and re-derives quantities
+            # as spacing grids (AUDIT P1 — the 21-wrong-rows incident).
+            "bar_type": "fixed_qty",
             "confidence": confidence,
         }
         if dim_b is not None:

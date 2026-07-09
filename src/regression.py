@@ -151,6 +151,140 @@ def _extract_pred_signatures(barlist_csv: Path) -> Tuple[Counter, Set[str], int]
     return qty_size_counter, marks, len(df)
 
 
+def _extract_pred_bend_rows(barlist_csv: Path) -> List[Dict[str, Any]]:
+    """
+    Read per-bar bend-type rows from a generated barlist.csv for the
+    per-bend-type diagnostic breakdown.
+
+    Returns a list of dicts: {bend_key, needs_review, confidence, qty}.
+    Empty list when the file is missing or unreadable.
+
+    The bend key prefers BendChartType (the canonical bend designation), then
+    BendType, then BarShape — whichever is first populated. This is a
+    prediction-side diagnostic that surfaces WHICH shapes the pipeline emits and
+    how often each needs review, so effort can target the hard shapes that fail
+    most. It does NOT alter accuracy scoring.
+    """
+    if not barlist_csv.exists():
+        return []
+    try:
+        df = pd.read_csv(barlist_csv)
+    except Exception:
+        # A malformed barlist must never break a regression run; the accuracy
+        # path reports its own status separately.
+        return []
+
+    def _norm_bend_token(s: str) -> str:
+        # Pandas reads an all-numeric bend column as float, so "11" arrives as
+        # "11.0". Strip the artifact so it groups with "11" read as a string
+        # elsewhere. Only touches "<digits>.0" — "2.5", "S1", "truss" pass through.
+        s = str(s).strip()
+        m = re.fullmatch(r"(\d+)\.0+", s)
+        return m.group(1) if m else s
+
+    def _first_nonempty(*vals) -> str:
+        for v in vals:
+            s = str(v).strip()
+            if s and s.lower() != "nan":
+                return _norm_bend_token(s)
+        return "unknown"
+
+    def _as_bool(v) -> bool:
+        return str(v).strip().lower() in {"true", "1", "yes"}
+
+    records: List[Dict[str, Any]] = []
+    for _, row in df.iterrows():
+        bend_key = _first_nonempty(
+            row.get("BendChartType", ""),
+            row.get("BendType", ""),
+            row.get("BarShape", ""),
+        )
+        try:
+            conf = float(row.get("Confidence", 0.0) or 0.0)
+        except Exception:
+            conf = 0.0
+        try:
+            qty = int(float(str(row.get("Quantity", 0)).strip() or 0))
+        except Exception:
+            qty = 0
+        records.append(
+            {
+                "bend_key": bend_key,
+                "needs_review": _as_bool(row.get("NeedsReview", False)),
+                "confidence": conf,
+                "qty": qty,
+            }
+        )
+    return records
+
+
+def _write_bend_type_breakdown(bend_rows: List[Dict[str, Any]], out_dir: Path) -> None:
+    """
+    Write a per-bend-type diagnostic across all scored cases to
+    ``bend_type_breakdown.csv``.
+
+    Columns:
+    - BendType:        canonical bend designation (BendChartType/BendType/Shape)
+    - Rows:            predicted bar rows of this type
+    - TotalQty:        summed quantity
+    - NeedsReviewRows: rows flagged for review
+    - NeedsReviewPct:  NeedsReviewRows / Rows
+    - AvgConfidence:   mean predicted confidence
+    - Cases:           number of distinct PDFs this type appeared in
+
+    Purpose: surface WHICH shapes the pipeline emits and which carry the most
+    review risk, so the hardest shapes can be targeted first. Purely additive —
+    does not touch macro/micro accuracy metrics.
+    """
+    cols = [
+        "BendType",
+        "Rows",
+        "TotalQty",
+        "NeedsReviewRows",
+        "NeedsReviewPct",
+        "AvgConfidence",
+        "Cases",
+    ]
+    if not bend_rows:
+        pd.DataFrame(columns=pd.Index(cols)).to_csv(out_dir / "bend_type_breakdown.csv", index=False)
+        return
+
+    agg: Dict[str, Dict[str, Any]] = {}
+    for br in bend_rows:
+        key = str(br.get("bend_key") or "unknown")
+        a = agg.setdefault(
+            key,
+            {"rows": 0, "qty": 0, "review": 0, "conf_sum": 0.0, "cases": set()},
+        )
+        a["rows"] += 1
+        a["qty"] += int(br.get("qty") or 0)
+        a["review"] += 1 if br.get("needs_review") else 0
+        a["conf_sum"] += float(br.get("confidence") or 0.0)
+        a["cases"].add(str(br.get("case") or ""))
+
+    records: List[Dict[str, Any]] = []
+    for key, a in agg.items():
+        rows_n = max(1, int(a["rows"]))
+        records.append(
+            {
+                "BendType": key,
+                "Rows": int(a["rows"]),
+                "TotalQty": int(a["qty"]),
+                "NeedsReviewRows": int(a["review"]),
+                "NeedsReviewPct": round(a["review"] / rows_n, 4),
+                "AvgConfidence": round(a["conf_sum"] / rows_n, 4),
+                "Cases": len(a["cases"]),
+            }
+        )
+    # Highest review risk first, then most rows — hard shapes float to the top.
+    records.sort(
+        key=lambda r: (-float(r["NeedsReviewPct"]), -int(r["Rows"]), str(r["BendType"]))
+    )
+    # records carry keys in `cols` order, so column order is preserved without
+    # passing columns= (which trips pandas-stubs' Axes typing).
+    pd.DataFrame(records).to_csv(out_dir / "bend_type_breakdown.csv", index=False)
+
+
 def _counter_prf(pred: Counter, exp: Counter) -> Tuple[int, int, int, float, float, float]:
     keys = set(pred) | set(exp)
     tp = sum(min(pred[k], exp[k]) for k in keys)
@@ -306,6 +440,8 @@ def run_regression(
     status_label = ",".join(sorted({s.strip().lower() for s in (pair_statuses or {"confirmed"}) if str(s).strip()}))
     logger.info("Regression start: %d pair(s) [pair_status in: %s]", len(pairs), status_label or "confirmed")
     rows: List[Dict[str, object]] = []
+    # Per-bend-type diagnostic accumulator (additive; never affects scoring).
+    bend_rows_all: List[Dict[str, Any]] = []
     consecutive_infra_failures = 0
     infra_abort_threshold = 2
 
@@ -375,6 +511,16 @@ def run_regression(
             except Exception:
                 status = "pred_read_failed"
                 error_tail = traceback.format_exc()[-1800:]
+
+        # Per-bend-type diagnostic: collect predicted bend rows for this case.
+        # Defensive and additive — failures here never change scoring or status.
+        if status == "ok":
+            try:
+                for _br in _extract_pred_bend_rows(case_out / "barlist.csv"):
+                    _br["case"] = pair.input_pdf
+                    bend_rows_all.append(_br)
+            except Exception:
+                logger.warning("Bend-type breakdown collection failed for %s (non-fatal)", pair.input_pdf)
 
         exp_counter: Counter = Counter()
         exp_marks: Set[str] = set()
@@ -565,4 +711,8 @@ def run_regression(
         }
 
     pd.DataFrame([summary]).to_csv(out_dir / "summary.csv", index=False)
+
+    # Per-bend-type diagnostic breakdown (additive; independent of accuracy math).
+    _write_bend_type_breakdown(bend_rows_all, out_dir)
+
     logger.info("Regression complete. Summary: %s", summary)

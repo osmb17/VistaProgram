@@ -68,7 +68,9 @@ _PER_STRUCT_CROP_PAD = 40
 def _build_page_context_block(page_map: Dict[str, Any]) -> str:
     """
     Format the Pass-1 page map JSON into a compact context block that gets
-    prepended to the BAR_TAKEOFF_PROMPT for Pass 2.
+    prepended to the routed extraction prompt (built by
+    bar_takeoff_strategy.build_prompt_plan from prompts_bar_takeoff_archetypes)
+    for Pass 2.
 
     Goals:
     - Give the extraction pass concrete guidance about where dims and rebar live.
@@ -469,6 +471,10 @@ def _score_candidate_line(line: str) -> int:
         "mk", "mark", "bars", "vert", "horz", "wall", "footing", "foundation",
         "top of wall", "bottom mat", "standee", "spreader", "opening", "hoop",
         "top and bottom", "transv", "long", "collar",
+        # Structure-identity tokens: title lines naming the structure or the
+        # governing standard plan are critical for prompt routing (classify_page
+        # raw-text fallback) even when they contain no bar callout.
+        "headwall", "wingwall", "endwall", "d89",
     )
     if re.search(r"\b\d+\s*#\d{1,2}\b", line):
         score += 4

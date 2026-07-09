@@ -405,6 +405,11 @@ def solve_d89a_headwall(
             "location": location,
             "description": description,
             "source": "caltrans_headwall",
+            # bar_type MUST be "fixed_qty": these quantities come from the
+            # Dane-validated solver tables. Without it, rebar_calculator
+            # defaults to "grid" and re-derives qty as spacing grids
+            # (AUDIT P1 — the 21-wrong-rows incident).
+            "bar_type": "fixed_qty",
             "confidence": 1.0,
         }
         if dim_b is not None:
