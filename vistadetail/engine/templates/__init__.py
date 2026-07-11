@@ -13,6 +13,7 @@ from vistadetail.engine.templates.double_box_culvert import TEMPLATE as DOUBLE_B
 from vistadetail.engine.templates.retaining_wall import TEMPLATE as RETAINING_WALL
 from vistadetail.engine.templates.flat_slab import TEMPLATE as FLAT_SLAB
 from vistadetail.engine.templates.cage import TEMPLATE as CAGE
+from vistadetail.engine.templates.catch_basin import TEMPLATE as CATCH_BASIN
 from vistadetail.engine.templates.collar import TEMPLATE as COLLAR
 from vistadetail.engine.templates.slab_on_grade import TEMPLATE as SLAB_ON_GRADE
 from vistadetail.engine.templates.equipment_pad import TEMPLATE as EQUIPMENT_PAD
@@ -73,6 +74,8 @@ TEMPLATE_REGISTRY: dict = {
     SEATWALL.name:               SEATWALL,
     CONCRETE_HEADER.name:        CONCRETE_HEADER,
     CAGE.name:                   CAGE,
+    # DRAFT — conventions pending Dane (rows review-flagged)
+    CATCH_BASIN.name:            CATCH_BASIN,
 }
 
 TEMPLATE_NAMES: list[str] = list(TEMPLATE_REGISTRY.keys())

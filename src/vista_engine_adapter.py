@@ -246,6 +246,7 @@ def _register_all() -> None:
         from vistadetail.engine.templates.concrete_header import ConcreteHeaderTemplate
         from vistadetail.engine.templates.pipe_encasement import PipeEncasementTemplate
         from vistadetail.engine.templates.wingwall import WingwallTemplate
+        from vistadetail.engine.templates.catch_basin import CatchBasinTemplate
     except ImportError as exc:
         logger.warning("vista_engine_adapter: vendored engine unavailable: %s", exc)
         return
@@ -314,8 +315,22 @@ def _register_all() -> None:
         # A/B/C wingwall never touches it — template defaults are safe there.
         default_ok=["box_span_ft", "box_height_ft", "max_earth_cover_ft"],
     ))
+    register_solver(VistaTemplateSolver(
+        "VISTA_RECT_VAULT", CatchBasinTemplate,
+        keywords=["catch basin", "catchbasin", "utility vault", "valve vault",
+                  "stormwater vault", "rect vault"],
+        dim_aliases={"length_ft": "outside_length_ft", "width_ft": "outside_width_ft",
+                     "height_ft": "overall_height_ft",
+                     "L_ft": "outside_length_ft", "W_ft": "outside_width_ft",
+                     "H_ft": "overall_height_ft", "T_in": "wall_thickness_in"},
+        plan_description="Catch basin / rectangular utility vault v0.1-DRAFT "
+                         "(RebarGenerator engine; rows review-flagged pending Dane)",
+        # Convention placeholders: their defaults ARE the draft convention
+        # (observed on Dane's Yara sheet, flagged via DANE_QUESTIONS A3/A4).
+        default_ok=["mat_hook_return_in", "wall_horiz_return_in", "vert_foot_in"],
+    ))
 
-    logger.info("vista_engine_adapter: registered 8 RebarGenerator-backed solvers")
+    logger.info("vista_engine_adapter: registered 9 RebarGenerator-backed solvers")
 
 
 _register_all()

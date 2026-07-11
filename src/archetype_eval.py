@@ -204,6 +204,32 @@ DEFAULT_CASES: List[ArchetypeCase] = [
         },
         gold_pdf="data/gold/barlistexpected/cage.example.barlist.5ft.tall.3ft.wide.rings16oc.pdf",
     ),
+    ArchetypeCase(
+        label="catch_basin__yara.port.hueneme",
+        template_name="Catch Basin (Draft)",
+        # Drawing: 13'-2" x 7'-0" x ~4'-9"; walls 18"; floor #8@10 T&B EW;
+        # verts #8@10 EF; horiz #6@12 EF (yara_params.json).
+        # Gold is Dane's barlist TRANSCRIPTION (unverified — see the CSV);
+        # the template is v0.1-DRAFT, so this case MEASURES the convention
+        # gap (A1-A11) rather than asserting success.
+        params={
+            "outside_length_ft": 13.167,
+            "outside_width_ft": 7.0,
+            "overall_height_ft": 4.75,
+            "wall_thickness_in": 18.0,
+            "floor_thickness_in": 12.0,
+            "floor_bar_size": "#8",
+            "floor_spacing_in": 10.0,
+            "wall_vert_size": "#8",
+            "wall_vert_spacing_in": 10.0,
+            "wall_horiz_size": "#6",
+            "wall_horiz_spacing_in": 12.0,
+            "mat_hook_return_in": 24.0,
+            "wall_horiz_return_in": 42.0,
+            "vert_foot_in": 18.0,
+        },
+        gold_pdf="data/gold/yara/dane_barlist_TRANSCRIBED_UNVERIFIED.csv",
+    ),
 ]
 
 

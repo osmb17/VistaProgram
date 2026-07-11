@@ -1,108 +1,107 @@
-# Questions for Dane — convention rules the templates need
+# Open Questions & Needs — Vista takeoff automation
 
-These are the engineering conventions the code must NOT guess
-(CLAUDE.md: "do not fabricate engineering facts"). Each answer becomes a
-deterministic rule; the Yara barlist (`data/gold/yara/`) is then the
-regression gold that proves the template right.
+**To:** Dane Rios  ·  **From:** Oswaldo + Waldo (the AI assistant)  ·  **Updated:** 2026-07-08
 
-Format: what the drawing gives → what your barlist shows → the question.
+**How to answer:** reply inline under each numbered item — a sentence or a
+formula is enough. Every answer becomes a permanent rule in RebarGenerator,
+locked by a regression test against your own gold barlists, and reused on
+every future job of that structure type. Nothing here gets guessed: where we
+don't have your answer, the software flags the row for review instead.
+
+**Context in one paragraph:** we're teaching the system to do what you did on
+the Yara Port Hueneme vault — read a dozen values off the bid drawings, then
+*compute* the full barlist including the bars nobody draws (standees,
+spreaders, supports, trim). The math engine is RebarGenerator (your app). The
+questions below are the conventions only you can confirm.
+
+**Attachments to review:**
+- `data/gold/yara/yara_params.json` — the 12 parameters we read off the Yara drawings
+- `data/gold/yara/dane_barlist_TRANSCRIBED_UNVERIFIED.csv` — our transcription
+  of your handwritten Yara barlist (3 rows low-confidence — please correct)
 
 ---
 
-## A. Catch basin / rect vault (Yara job — template spec)
+## A. Catch basin / rectangular vault (Yara job — highest value)
 
-Geometry read from the drawings: outside 13'-2" × 7'-0", walls 1'-6",
-interior 10'-2" × 4'-0", floor ~1'-0" thick, top EL 0'-1" → bottom
-EL −4'-8" (≈4'-9" overall), floor mat #8@10" T&B EW, wall verts #8@10" EF,
-wall horiz #6@12" EF, cover 3" typ.
+Geometry we read from the drawings: outside 13'-2" × 7'-0", walls 1'-6",
+interior 10'-2" × 4'-0", floor ~1'-0" thick, top EL 0'-1" → bottom EL −4'-8"
+(≈4'-9" overall), floor mat #8@10" T&B EW, wall verts #8@10" EF, wall horiz
+#6@12" EF, cover 3" typ.
 
-1. **Bottom mat transverse — qty 46.** One layer along 13'-2" @ 10" ≈ 17
-   bars; top & bottom = 34. Your form shows **46 #8 × 11'-0" (Type 2,
-   2-0/7-0/2-0)**. What gets it from 34 to 46 — roof mat included in the
-   same line? extra bars at edges/sump? different counting rule
-   (round-up + N)?
-2. **Bottom mat longitudinal — qty 28, B = 14'-0".** Across 7'-0" @ 10" ≈
-   9–10/layer → ~20 T&B. And leg B is written 14'-0" though the box is
-   13'-2" out-to-out. Is B = box length + laps? Where do the extra ~8 bars
-   come from?
-3. **U-bar returns.** Mat bars carry 2'-0" returns; wall horizontals carry
-   3'-6" returns. Are these class-B lap lengths of the mating bar (per the
-   S-001 splice table), a standard hook return, or shop-standard values by
-   bar size?
-4. **Verticals — qty 125 × 7'-6" (1-6 foot + 6-0 vertical).** Perimeter
-   both faces @ 10" gives ~105–115 depending on corner handling. What's the
-   exact counting rule (per-wall +1 each face? corner extras?), and is the
-   1'-6" foot a standard footing hook for all wall verts?
-5. **Horizontals — 33 long + 33 short.** Wall height ≈ 4'-9" @ 12" ≈ 5–6
-   rows/face → 24 per direction for 2 walls × 2 faces. What produces 33 —
-   rows in the footing/roof zone? a per-wall rule?
-6. **Wall horizontal size conflict.** Section A-A reads **#6**@12",
-   Section B-B reads **#8**@12". Your barlist uses #6 horizontals. Was the
-   #8 in B-B a different wall / an error / superseded? (This drives whether
-   the system flags this drawing pair as a real conflict or a drafting
-   inconsistency.)
-7. **Standees — 15 #5 × 6'-0" Type 27.** Floor plan ≈ 92 sf → ≈1 per 6 sf.
-   What's the rule (1 per N sf of top mat? rows at N'-0" o.c.?) and are the
-   legs (1-6/1-0/1-0/1-0/1-6) fixed or slab-thickness-driven?
-8. **Wall spreaders — 40 #5 × 2'-0" (1-0/0-6/0-6).** What drives the 40
-   (per sf of wall? per N verticals?) and is 2'-0" tied to the 1'-6" wall
-   thickness (wall − 2×cover + hooks)?
-9. **Drain support — 25 #8 × 8'-6" (Type 3?).** We couldn't read this row
-   confidently and nothing on the drawing names it. What is it, and what's
-   the rule?
-10. **Opening trim — 40 #8 × 10'-0" straight (plus a "32 #8 8-0" line on
-    the sketch).** Is this Detail 2's rule (added = interrupted/2 each side
-    each direction, min 1) tallied across all penetrations? Why straight
-    10'-0" stock rather than hooked-to-match?
-11. **Roof.** The top is mostly removable grating with 4" seats. Did this
-    job have a roof slab mat at all, or do the "bottom mat" lines cover
-    everything horizontal?
-12. **Please correct
-    `data/gold/yara/dane_barlist_TRANSCRIBED_UNVERIFIED.csv`** — 3 rows are
-    marked low-confidence transcription. Once corrected it becomes the
-    regression gold for the whole template.
+A **DRAFT catch-basin template now exists in RebarGenerator** using
+placeholder conventions — every row it emits is review-flagged until you
+confirm or correct these:
 
-## B. Equipment pad (from archetype_eval: engine F1 0.00 vs 1.s3 gold)
+| # | Item | Drawing says | Your barlist shows | Draft assumes (flagged) | Question |
+|---|---|---|---|---|---|
+| A1 | Bottom mat transverse qty | #8@10" over 13'-2" → ~17/layer, 34 T&B | **46** × 11'-0" | 17/layer × 2 | What gets 34→46? Roof mat in same line? end extras? different rounding? |
+| A2 | Bottom mat longitudinal | across 7'-0" → ~9/layer, ~20 T&B; box is 13'-2" | **28** × 18'-0", leg B=**14'-0"** | 9/layer × 2; B=13'-2" | Where do the extra ~8 come from? Is B = box length + lap? |
+| A3 | U-bar hook returns | — | mat legs **2'-0"**; wall-horiz legs **3'-6"** | those exact values as defaults | Are these class-B laps of the mating bar (per S-001 table), standard hook returns, or shop values by bar size? |
+| A4 | Wall verticals | #8@10" EF, wall height ≈4'-9" | **125** × 7'-6" (1'-6" foot + **6'-0"** leg) | perimeter/10" both faces; leg = height + foot | Exact counting rule (corners? +1 per face per wall?), and why is the leg 6'-0" on a 4'-9" wall — roof lap? |
+| A5 | Wall horizontals | #6@12" EF | **33** long + **33** short | rows = H/12+1 per face | What produces 33 (≈24 by our math) — footing/roof-zone rows? |
+| A6 | Size conflict | Sec A-A says **#6**@12" horiz; Sec B-B says **#8**@12" | you used #6 | flags the conflict for review | Was #8 a different wall / an error / superseded? |
+| A7 | Standees | not drawn | **15 #5** × 6'-0" Type 27 (legs 1-6/1-0/1-0/1-0/1-6) | none emitted (stub) | Rule? (1 per N sf of top mat? rows @ N ft o.c.?) Legs fixed or slab-driven? |
+| A8 | Wall spreaders | not drawn | **40 #5** × 2'-0" (1-0/0-6/0-6) | none emitted (stub) | Rule? (per sf of wall? per N verts?) Is 2'-0" tied to the 18" wall? |
+| A9 | Drain support | not drawn | **25 #8** × 8'-6" (Type 3?) | none emitted (stub) | What is this bar and what drives its qty/size/legs? |
+| A10 | Opening trim | Detail 2 rule on dwg | **40 #8** × 10'-0" straight (+ a "32 #8 8-0" line on the sketch) | none emitted (stub) | Is 40 the Detail-2 tally (interrupted/2 each side each direction, min 1) across all penetrations? Why straight 10'-0" stock instead of hooked-to-match? |
+| A11 | Roof | grating spans top, 4" seats | (in bottom-mat lines?) | no separate roof mat | Did this job have a roof slab mat, or do the mat lines cover everything horizontal? |
+| A12 | Transcription check | — | — | — | Please correct `dane_barlist_TRANSCRIBED_UNVERIFIED.csv` (3 rows marked low-confidence). Corrected file becomes the regression gold. |
 
-*Re-verified 2026-07-08 against the freshly-vendored RebarGenerator engine —
-identical score, so the gap exists upstream too. Per the source-of-truth
-rule, B and C fixes should land in RebarGenerator first, then re-vendor.*
+## B. Equipment pad (engine F1 0.00 vs your 1.s3 gold)
 
-13. **Bent vs straight mats.** 1.s3's gold mat bars are U-bars (0-10
-    returns) into a thickened edge; the template emits straight bars. Rule:
-    when the section shows a footing/thickened edge, mats always hook down?
-    Return length rule?
+*Re-verified 2026-07-08 against current RebarGenerator — the gap exists
+upstream, so fixes land in RebarGenerator first, then re-vendor.*
+
+13. **Bent vs straight mats.** Your 1.s3 gold mat bars are U-bars (0-10
+    returns) into the thickened edge; the template emits straight bars.
+    Rule: when the section shows a footing/thickened edge, mats always hook
+    down? Return length rule?
 14. **Qty +2.** Gold shows 6 & 10 where extent/spacing gives 4 & 8. Is the
-    rule count+1 each end / count+2?
+    rule count+1 each end?
 15. **Footing bars mk402/403 (2 #4 each, 2-0 legs).** What generates these
-    two extra footing bar groups?
+    two extra groups?
 
-## C. Drilled shaft cage (from archetype_eval: engine F1 0.29 vs gold)
+## C. Drilled shaft cage (engine F1 0.29 vs gold — also upstream)
 
-16. **Vert length.** Gold = 4'-6" for a 5'-0" hole (depth − 6"?); engine
-    does depth + embed. What's the rule?
-17. **Ring size.** Engine hardcodes #4 rings; the drawing/gold say #5. Ring
-    size should follow the callout — confirm no shop override exists.
-18. **Rack brace — 2 #4 (1-0/2-5/1-0).** Rule for when a cage gets one and
-    how it's sized (2-5 ≈ ring OD?).
+16. **Vert length.** Gold = 4'-6" for a 5'-0" hole (depth − 6"?); engine does
+    depth + embed. What's the rule?
+17. **Ring size.** Engine hardcodes #4 rings; drawing/gold say #5. Confirm
+    ring size should follow the callout.
+18. **Rack brace — 2 #4 (1-0/2-5/1-0).** When does a cage get one, and how
+    is it sized (2-5 ≈ ring OD?)?
 19. **Ring bend type.** Should rings be stamped T3 (ring w/ lap) so the
-    bend-dim gate can validate their legs?
+    bend-dimension gate can validate their legs?
 
-## D. Wingwall (RG re-vendor deltas, 2026-07)
+## D. Wingwall (deltas found when adopting current RebarGenerator)
 
-20. **Stirrup size.** The June rules emitted **#4** footing stirrups for
-    H≤24 (stepping to #5 at H≥26); current RebarGenerator emits **#5 at
-    H=18**. Was the size-step rule deliberately changed to all-#5 (or a
-    lower step height)? The regression now locks RG's behavior — confirm
-    it's intended.
-21. **Load-case decoupling (FYI, locked).** RG now selects B3-1 A/B/C steel
-    by the `load_case` input only; the wingwall letter is geometry. The June
-    tests assumed letter→case. Tests updated to RG semantics — flag if that
+20. **Stirrup size.** June rules: **#4** footing stirrups for H≤24 (step to
+    #5 at H≥26). Current RebarGenerator emits **#5 at H=18**. Tests now lock
+    RG's behavior — confirm the all-#5 (or lower step) rule is intended.
+21. **Load-case decoupling (FYI, locked).** RG selects B3-1 A/B/C steel by
+    the `load_case` input only; the wingwall letter is geometry. Flag if that
     redesign is not final.
+22. **Hand-sheet deviations (from the June gold work) still marked "Dane
+    re-verifying":** A4 distribution count (sheet 32 vs formula 20); A1/A2
+    row-1 D-bar sheet values vs the B-3+18 formula; Type-13 c-bar interior
+    bend legs (lengths are firm; legs were best-effort).
 
 ---
 
-*Answering A1–A12 fully specs the catch-basin template. B and C close the
-two verified template gaps. D confirms the RG re-vendor deltas. Every answer
-gets encoded once, regression-locked against gold, and reused on every future
-job of that archetype.*
+## E. Operational needs (Oswaldo, not Dane)
+
+- **GLM bake-off:** get a Z.ai API key → `pip install openai`, set
+  `GLM_API_KEY`, then `python -m src.glm_probe <sample images>` (step 1), and
+  `VISTA_LLM_PROVIDER=glm` on a regression run (step 2). Use
+  **non-confidential drawings only** for the hosted probe.
+- **Start the flywheel:** after any pipeline run, have the reviewer edit a
+  copy of `barlist.csv`, then
+  `python -m src.correction_capture ingest-review --job <id> --original <orig> --reviewed <edited> --by DR`.
+  Every edit becomes training data; ~200 accumulated pairs unlock
+  fine-tuning experiments (~$10 each).
+- **Desktop app:** the bend-dimension gate is in RebarGenerator source
+  (`e82fe51`) but reaches the installed app only after a sidecar rebuild
+  (`cd desktop && ./build-app.sh`).
+- **Push RebarGenerator** commit(s) to the remote when ready (nothing pushed
+  by the assistant).
+- **Template roadmap data:** a ranked list of past jobs by structure type
+  (even rough) tells us which archetype templates to build next.

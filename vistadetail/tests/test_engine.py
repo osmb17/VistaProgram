@@ -724,19 +724,19 @@ class TestCageHoopsConfinement:
 
 class TestGenerateCageBarlist:
     def test_standard_cage_returns_V1_H1(self, log):
-        """No confinement → 1 straight vert (mark='') + one #4 hoop (400)."""
+        """No confinement → 1 straight vert (mark='') + one #4 hoop (401)."""
         bars = generate_barlist(CAGE_TEMPLATE, CAGE_TEMPLATE.input_defaults(),
                                 log, call_ai=False)
         marks = {b.mark for b in bars}
-        assert marks == {"", "400"}
+        assert marks == {"", "401"}
 
     def test_confinement_cage_returns_V1_H1_H2(self, log):
-        """With confinement → straight vert ('') + two #4 hoops (400, 401)."""
+        """With confinement → straight vert ('') + two #4 hoops (401, 402)."""
         params = CAGE_TEMPLATE.input_defaults()
         params["has_confinement_zone"] = 1.0
         bars = generate_barlist(CAGE_TEMPLATE, params, log, call_ai=False)
         marks = {b.mark for b in bars}
-        assert marks == {"", "400", "401"}
+        assert marks == {"", "401", "402"}
 
     def test_all_bars_have_ref(self, log):
         """All cage bars must have a non-empty ref (ACI / SDC clause)."""
@@ -1098,7 +1098,7 @@ class TestPipeEncasement:
         params.update({"encasement_width_in": 44.0, "encasement_height_in": 44.0,
                         "cover_in": 2.0})
         bars = generate_barlist(PE_TEMPLATE, params, log, call_ai=False)
-        e1 = next(b for b in bars if b.mark == "500")   # E1 → 500 (#5 Rect)
+        e1 = next(b for b in bars if b.mark == "501")   # E1 → 501 (first #5 Rect)
         expected = 2 * 40.0 + 2 * 40.0 - bend_reduce("shape_4", e1.size)  # = 160 − dev
         assert e1.length_in == pytest.approx(expected)
         # closed hoop must carry fabrication dims (was blank before the fix)
@@ -1107,11 +1107,11 @@ class TestPipeEncasement:
         assert e1.bend_type == "T1"
 
     def test_hoop_qty_formula(self, log):
-        """Hoop qty = floor(length_in / spacing). E1→500."""
+        """Hoop qty = floor(length_in / spacing). E1→501."""
         params = PE_TEMPLATE.input_defaults()
         params.update({"encasement_length_ft": 234.0, "hoop_spacing_in": 9.0})
         bars = generate_barlist(PE_TEMPLATE, params, log, call_ai=False)
-        e1 = next(b for b in bars if b.mark == "500")
+        e1 = next(b for b in bars if b.mark == "501")
         expected = _m3.floor(234.0 * 12 / 9.0)
         assert e1.qty == expected
 
@@ -1119,7 +1119,7 @@ class TestPipeEncasement:
         bars = generate_barlist(PE_TEMPLATE, PE_TEMPLATE.input_defaults(),
                                 log, call_ai=False)
         marks = {b.mark for b in bars}
-        assert "500" in marks          # E1 → 500 (#5 Rect, bent)
+        assert "501" in marks          # E1 → 501 (first #5 Rect, bent)
         assert "" in marks             # E2 longitudinals (straight, no mark)
 
     def test_all_bars_have_ref(self, log):
@@ -4212,12 +4212,7 @@ class TestD91BParity:
     rather than silently serving divergent junction values in the live app."""
 
     def test_web_table_matches_engine(self):
-        import pytest
         from vistadetail.engine.rules.junction_structure_rules import _D91B
-        # RG-repo parity check: `web` is RebarGenerator's app package and is
-        # deliberately not vendored into VistaProgram — skip when absent.
-        pytest.importorskip("web.caltrans_tables",
-                            reason="RebarGenerator web/ package not vendored")
         from web.caltrans_tables import TABLE_D91B
 
         # Reshape the engine table into the (Hb, Span) -> {cover: {...}} form
@@ -4288,3 +4283,124 @@ class TestMergeIdentical:
         a = self._bar(leg_a_in=80.0, leg_g_in=None)
         b = self._bar(leg_a_in=80.0, leg_g_in=9.0)
         assert len(_merge_identical([a, b])) == 2
+
+
+# ---------------------------------------------------------------------------
+# 8. 3D CAD export pipeline (web/rebar3d.py + serializers)
+# ---------------------------------------------------------------------------
+class TestRebar3D:
+    """Placement + serializer regression: every placed group must match the
+    engine qty exactly, stay inside the concrete envelope, and serialize to
+    valid DXF / IFC. Uses the two templates registered in LAYOUT_REGISTRY."""
+
+    @staticmethod
+    def _geo(template_name: str, raw: dict | None):
+        import sys
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+        from vistadetail.engine.calculator import generate_barlist
+        from vistadetail.engine.templates import TEMPLATE_REGISTRY
+        from web.rebar3d import build_geometry
+
+        tpl = TEMPLATE_REGISTRY[template_name]
+        if raw is None:
+            raw = {f.name: str(f.default) if f.default is not None else ""
+                   for f in tpl.inputs}
+        bars = generate_barlist(tpl, raw, ReasoningLogger(sheet=None),
+                                call_ai=False)
+        return build_geometry(template_name, bars, raw), bars
+
+    BC_RAW = {"span_ft": "8", "height_ft": "6", "barrel_length_ft": "20",
+              "max_earth_cover_ft": "10"}
+
+    def test_all_registered_layouts_counts_and_bounds(self, capsys):
+        """Every template in LAYOUT_REGISTRY must place exactly qty bars per
+        group, all inside the concrete envelope, using template defaults."""
+        import sys
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+        from web.rebar3d import LAYOUT_REGISTRY, check_geometry
+        for name in LAYOUT_REGISTRY:
+            geo, bars = self._geo(name, self.BC_RAW if name == "Box Culvert" else None)
+            probs = check_geometry(geo, bars)
+            assert probs == [], f"{name}: {probs}"
+            assert sum(len(g.polylines) for g in geo.groups) == sum(b.qty for b in bars), name
+
+    def test_headwall_pipe_variant(self, capsys):
+        from web.rebar3d import check_geometry
+        geo, bars = self._geo("Straight Headwall", {
+            "wall_width_ft": "8", "wall_height_ft": "5.92", "pipe_qty": "1",
+            "pipe_dia_in": '36"', "loading_case": "D89A", "ftg_w": ""})
+        assert check_geometry(geo, bars) == []
+        labels = {g.label for g in geo.groups}
+        assert "PH-pipe" in labels and "PO-pipe" in labels
+
+    def test_l_headwall_return_wall(self, capsys):
+        from web.rebar3d import check_geometry
+        geo, bars = self._geo("L Headwall", {
+            "wall_width_ft": "8", "l2_ft": "4", "wall_height_ft": "5",
+            "loading_case": "D89A", "pipe_qty": "0"})
+        assert check_geometry(geo, bars) == []
+        labels = {g.label for g in geo.groups}
+        assert {"COR-horiz", "COR-tow", "LW-L2"} <= labels   # true L-shape bars
+
+    def test_tube_mesh_open_and_closed(self):
+        from web.rebar3d import tube_mesh
+        # open 2-segment bar: 3 rings x 8 verts, 16 wall quads + 2 caps
+        v, f = tube_mesh([(0, 0, 0), (10, 0, 0), (10, 0, 8)], 0.5, sides=8)
+        assert len(v) == 24 and len(f) == 18
+        # closed hoop (first == last): no caps, faces wrap around
+        from web.rebar3d import _circle
+        loop = _circle((0, 0, 0), 5.0, "z", segs=12)
+        v, f = tube_mesh(loop, 0.5, sides=8)
+        assert len(v) == 12 * 8 and len(f) == 12 * 8
+
+    def test_unsupported_template_raises(self):
+        from web.rebar3d import Unsupported3DTemplate, build_geometry
+        with pytest.raises(Unsupported3DTemplate):
+            build_geometry("Sound Wall", [], {})
+
+    def test_dxf_serializes_valid(self, capsys, tmp_path):
+        ezdxf = pytest.importorskip("ezdxf")
+        from web.dxf_export import make_dxf_bytes
+        geo, bars = self._geo("Box Culvert", self.BC_RAW)
+        data = make_dxf_bytes(geo)
+        p = tmp_path / "t.dxf"
+        p.write_bytes(data)
+        doc = ezdxf.readfile(p)
+        assert len(doc.audit().errors) == 0
+        # modern flavor (default): R2018 + MESH for AutoCAD 2018+
+        assert doc.dxfversion == "AC1032"
+        meshes = [e for e in doc.modelspace() if e.dxftype() == "MESH"]
+        assert len(meshes) == sum(b.qty for b in bars) + 1
+
+    def test_dxf_legacy_flavor_is_r2000_polyface(self, capsys, tmp_path):
+        """Legacy flavor: R2000 + POLYFACE only, for DesignCAD/TurboCAD/older
+        viewers that reject modern DXF (Dane Rios, DesignCAD, 2026-07-09)."""
+        ezdxf = pytest.importorskip("ezdxf")
+        from web.dxf_export import make_dxf_bytes
+        geo, bars = self._geo("Box Culvert", self.BC_RAW)
+        p = tmp_path / "legacy.dxf"
+        p.write_bytes(make_dxf_bytes(geo, flavor="legacy"))
+        doc = ezdxf.readfile(p)
+        assert len(doc.audit().errors) == 0
+        assert doc.dxfversion == "AC1015"          # R2000
+        polyfaces = [e for e in doc.modelspace()
+                     if e.dxftype() == "POLYLINE" and e.is_poly_face_mesh]
+        assert len(polyfaces) == sum(b.qty for b in bars) + 1
+        assert not any(e.dxftype() == "MESH" for e in doc.modelspace())
+
+    def test_dxf_unknown_flavor_raises(self, capsys):
+        from web.dxf_export import make_dxf_bytes
+        geo, _bars = self._geo("Box Culvert", self.BC_RAW)
+        with pytest.raises(ValueError):
+            make_dxf_bytes(geo, flavor="dcd")
+
+    def test_ifc_serializes_entities(self, capsys):
+        from web.ifc_export import make_ifc_bytes
+        geo, bars = self._geo("Junction Structure", None)
+        text = make_ifc_bytes(geo).decode()
+        assert text.startswith("ISO-10303-21;")
+        assert text.rstrip().endswith("END-ISO-10303-21;")
+        assert text.count("IFCREINFORCINGBAR(") == sum(b.qty for b in bars)
+        assert text.count("IFCSWEPTDISKSOLID(") == sum(b.qty for b in bars)
+        assert "IFCFACETEDBREP(" in text            # concrete envelope
+        assert "IFCCONVERSIONBASEDUNIT" in text     # inch units declared

@@ -233,7 +233,24 @@ from vistadetail.engine.rules.g_type_inlet_rules import (
     rule_g6_bottom_mat, rule_g6_hoops, rule_g6_validate,
 )
 
+from vistadetail.engine.rules.catch_basin_rules import (
+    rule_cb_floor_mat_transverse,
+    rule_cb_floor_mat_longitudinal,
+    rule_cb_wall_verticals,
+    rule_cb_wall_horizontals,
+    rule_cb_shop_extras_stub,
+    rule_validate_catch_basin,
+)
+
 RULE_REGISTRY: dict = {
+    # Catch Basin / Rectangular Utility Vault (DRAFT)
+    "rule_cb_floor_mat_transverse":   rule_cb_floor_mat_transverse,
+    "rule_cb_floor_mat_longitudinal": rule_cb_floor_mat_longitudinal,
+    "rule_cb_wall_verticals":         rule_cb_wall_verticals,
+    "rule_cb_wall_horizontals":       rule_cb_wall_horizontals,
+    "rule_cb_shop_extras_stub":       rule_cb_shop_extras_stub,
+    "rule_validate_catch_basin":      rule_validate_catch_basin,
+
     # G2 Inlet / G2 Expanded Inlet
     "rule_g2_inlet_geometry":         rule_g2_inlet_geometry,
     "rule_horizontal_bars_EF":       rule_horizontal_bars_EF,

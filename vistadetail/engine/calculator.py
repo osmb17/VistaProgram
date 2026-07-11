@@ -406,16 +406,17 @@ def _apply_numeric_marks(bars: list[BarRow]) -> None:
     Assign sequential numeric marks to all non-straight bars, in list order.
 
     Bar size drives the hundreds digit: #4 → 400-series, #5 → 500-series, etc.
-    Within each size, bars are numbered 0, 1, 2… in the order they appear in
-    the barlist (top to bottom as the estimator sees them).
+    Within each size, bars are numbered 1, 2, 3… in the order they appear in
+    the barlist (Vista Steel convention — the first #4 is 401, not 400).
 
-    Straight bars (shape == "Str") keep their original letter marks unchanged.
+    Straight bars (shape == "Str") carry no mark — they're identified by size
+    and length on the barlist, per shop practice.
 
     Examples:
-      First #4 bent bar  → mark="400"
-      Second #4 bent bar → mark="401"
-      First #5 bent bar  → mark="500"
-      First #6 bent bar  → mark="600"
+      First #4 bent bar  → mark="401"
+      Second #4 bent bar → mark="402"
+      First #5 bent bar  → mark="501"
+      First #6 bent bar  → mark="601"
     """
     counters: dict[int, int] = {}
     for bar in bars:
@@ -426,9 +427,9 @@ def _apply_numeric_marks(bars: list[BarRow]) -> None:
             size_num = int(bar.size.lstrip("#"))
         except (ValueError, AttributeError):
             continue   # unrecognised size — leave mark unchanged
-        n = counters.get(size_num, 0)
+        n = counters.get(size_num, 0) + 1
         bar.mark = str(size_num * 100 + n)
-        counters[size_num] = n + 1
+        counters[size_num] = n
 
 
 def _apply_refs(bars: list[BarRow]) -> None:
