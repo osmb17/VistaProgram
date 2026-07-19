@@ -104,8 +104,44 @@ class JobStore:
                     new_value TEXT,
                     override_by TEXT DEFAULT 'user',
                     feed_to_gold INTEGER NOT NULL DEFAULT 0,
+                    note TEXT,
+                    curation_status TEXT,
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     UNIQUE(job_id, row_idx, field)
+                )
+                """
+            )
+            # ── Tier 3: Job-level customer feedback ──────────────────────────
+            # The customer's overall read on a barlist ("didn't feel good about
+            # this one") — distinct from the engine's per-row NeedsReview and
+            # from individual row edits. One row per job; upserted.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_feedback (
+                    job_id TEXT PRIMARY KEY,
+                    low_confidence INTEGER NOT NULL DEFAULT 0,
+                    comment TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+            # ── Tier 3: Bug reports (from 'bug'-triaged edits) ───────────────
+            # Resolution lifecycle for edits triaged 'bug' in the weekly review.
+            # Keyed to the correction (job_id, row_idx, field); the bug list is
+            # driven by barlist_overrides.curation_status='bug' joined to this
+            # for open/resolved state, so re-triaging away from bug drops it.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bug_reports (
+                    job_id TEXT NOT NULL,
+                    row_idx INTEGER NOT NULL,
+                    field TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    resolution TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (job_id, row_idx, field)
                 )
                 """
             )
@@ -144,6 +180,8 @@ class JobStore:
             # ── Schema migrations (idempotent ALTER TABLE for existing DBs) ──────
             for _col_sql in (
                 "ALTER TABLE job_metrics ADD COLUMN llm_tokens INTEGER DEFAULT 0",
+                "ALTER TABLE barlist_overrides ADD COLUMN note TEXT",
+                "ALTER TABLE barlist_overrides ADD COLUMN curation_status TEXT",
             ):
                 try:
                     conn.execute(_col_sql)
@@ -260,6 +298,8 @@ class JobStore:
         with self._connect() as conn:
             conn.execute("DELETE FROM job_progress WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM barlist_overrides WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM job_feedback WHERE job_id = ?", (job_id,))
+            conn.execute("DELETE FROM bug_reports WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM chat_log WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM job_metrics WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
@@ -350,18 +390,22 @@ class JobStore:
         old_value: Optional[str],
         new_value: str,
         feed_to_gold: bool = False,
+        note: Optional[str] = None,
     ) -> None:
+        # Empty/whitespace notes stored as NULL so the column stays meaningful.
+        note = (note or "").strip() or None
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO barlist_overrides (job_id, row_idx, field, old_value, new_value, feed_to_gold)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO barlist_overrides (job_id, row_idx, field, old_value, new_value, feed_to_gold, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id, row_idx, field) DO UPDATE SET
                     new_value = excluded.new_value,
                     feed_to_gold = excluded.feed_to_gold,
+                    note = COALESCE(excluded.note, note),
                     created_at = datetime('now')
                 """,
-                (job_id, row_idx, field, old_value, new_value, 1 if feed_to_gold else 0),
+                (job_id, row_idx, field, old_value, new_value, 1 if feed_to_gold else 0, note),
             )
 
     def get_overrides(self, job_id: str) -> List[Dict[str, Any]]:
@@ -371,6 +415,180 @@ class JobStore:
                 (job_id,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ── Customer-feedback triage ──────────────────────────────────────────────
+    # Every substantive row edit a customer makes is feedback we review weekly.
+    # curation_status holds the team's triage outcome for each edit:
+    #   NULL/'' → pending (untriaged), 'gold', 'bug', 'dismissed'.
+    # Only 'gold' teaches the retrieval memory (see retrieval_memory). feed_to_gold
+    # is the customer's capture-time hint ("worth teaching"), surfaced in triage
+    # so team members can fast-track those to gold — it no longer gates the corpus.
+
+    # The accept-all path writes NeedsReview=false overrides; those are bulk
+    # acceptances, not feedback, so the weekly bank excludes them.
+    _FEEDBACK_EXCLUDED_FIELDS = ("NeedsReview",)
+
+    def list_feedback_corrections(self, only_gold: bool = False) -> List[Dict[str, Any]]:
+        """Every customer row edit across jobs, newest first, joined to the
+        job filename, with its triage outcome and the customer's feed_to_gold
+        hint. Excludes NeedsReview accept-all rows. only_gold restricts to the
+        team-approved gold subset (what actually teaches)."""
+        clauses = ["o.field NOT IN (%s)" % ",".join("?" * len(self._FEEDBACK_EXCLUDED_FIELDS))]
+        params: List[Any] = list(self._FEEDBACK_EXCLUDED_FIELDS)
+        if only_gold:
+            clauses.append("o.curation_status = 'gold'")
+        where = " AND ".join(clauses)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT o.job_id, j.filename, o.row_idx, o.field,
+                       o.old_value, o.new_value, o.note, o.feed_to_gold,
+                       COALESCE(NULLIF(o.curation_status, ''), 'pending') AS curation_status,
+                       o.created_at
+                FROM barlist_overrides o
+                LEFT JOIN jobs j ON j.job_id = o.job_id
+                WHERE {where}
+                ORDER BY o.created_at DESC, o.job_id, o.row_idx, o.field
+                """,
+                params,
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_triage_status(
+        self, job_id: str, row_idx: int, field: str, status: Optional[str]
+    ) -> int:
+        """Set one edit's triage outcome; 'pending'/None clears it back to the
+        untriaged default. Returns rows updated (0 = no such edit)."""
+        stored = None if status in (None, "", "pending") else status
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE barlist_overrides SET curation_status = ?
+                WHERE job_id = ? AND row_idx = ? AND field = ?
+                """,
+                (stored, job_id, row_idx, field),
+            )
+        return cur.rowcount
+
+    # ── Job-level customer sentiment ──────────────────────────────────────────
+
+    def set_job_feedback(
+        self, job_id: str, low_confidence: bool, comment: Optional[str] = None
+    ) -> None:
+        """Upsert the customer's overall read on a job's barlist."""
+        comment = (comment or "").strip() or None
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_feedback (job_id, low_confidence, comment)
+                VALUES (?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    low_confidence = excluded.low_confidence,
+                    comment = excluded.comment,
+                    updated_at = datetime('now')
+                """,
+                (job_id, 1 if low_confidence else 0, comment),
+            )
+
+    def get_job_feedback(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM job_feedback WHERE job_id = ?", (job_id,)
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["low_confidence"] = bool(d.get("low_confidence", 0))
+        return d
+
+    def list_job_feedback(self) -> List[Dict[str, Any]]:
+        """All job-level feedback, joined to filename, newest first — for the
+        weekly review to show which whole barlists customers distrusted."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT f.job_id, j.filename, f.low_confidence, f.comment, f.updated_at
+                FROM job_feedback f
+                LEFT JOIN jobs j ON j.job_id = f.job_id
+                ORDER BY f.updated_at DESC, f.job_id
+                """
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["low_confidence"] = bool(d.get("low_confidence", 0))
+            out.append(d)
+        return out
+
+    # ── Bug list ──────────────────────────────────────────────────────────────
+    # Every edit triaged 'bug' is an engine/product issue to fix. The list is
+    # driven by the live triage outcome joined to bug_reports for open/resolved
+    # state, so an item re-triaged away from 'bug' leaves the list automatically.
+
+    _BUG_STATUSES = ("open", "resolved")
+
+    def list_bugs(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Bug-triaged edits with resolution state, newest first. The customer's
+        note is the engine-problem description. status filters open/resolved;
+        None returns all."""
+        clauses = ["o.curation_status = 'bug'", "o.field NOT IN (%s)" %
+                   ",".join("?" * len(self._FEEDBACK_EXCLUDED_FIELDS))]
+        params: List[Any] = list(self._FEEDBACK_EXCLUDED_FIELDS)
+        if status in self._BUG_STATUSES:
+            clauses.append("COALESCE(b.status, 'open') = ?")
+            params.append(status)
+        where = " AND ".join(clauses)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT o.job_id, j.filename, o.row_idx, o.field,
+                       o.old_value, o.new_value, o.note, o.created_at,
+                       COALESCE(b.status, 'open') AS status,
+                       b.resolution, b.updated_at AS resolved_at
+                FROM barlist_overrides o
+                LEFT JOIN jobs j ON j.job_id = o.job_id
+                LEFT JOIN bug_reports b
+                    ON b.job_id = o.job_id AND b.row_idx = o.row_idx AND b.field = o.field
+                WHERE {where}
+                ORDER BY o.created_at DESC, o.job_id, o.row_idx, o.field
+                """,
+                params,
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_bug_status(
+        self, job_id: str, row_idx: int, field: str,
+        status: str, resolution: Optional[str] = None,
+    ) -> None:
+        """Upsert a bug's open/resolved state. Only meaningful for edits still
+        triaged 'bug'; the list join enforces that at read time."""
+        resolution = (resolution or "").strip() or None
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO bug_reports (job_id, row_idx, field, status, resolution)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, row_idx, field) DO UPDATE SET
+                    status = excluded.status,
+                    resolution = excluded.resolution,
+                    updated_at = datetime('now')
+                """,
+                (job_id, row_idx, field, status, resolution),
+            )
+
+    def count_open_bugs(self) -> int:
+        """Open bug count for the admin badge — bug-triaged edits not resolved."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n
+                FROM barlist_overrides o
+                LEFT JOIN bug_reports b
+                    ON b.job_id = o.job_id AND b.row_idx = o.row_idx AND b.field = o.field
+                WHERE o.curation_status = 'bug' AND COALESCE(b.status, 'open') = 'open'
+                """
+            ).fetchone()
+        return int(row["n"]) if row else 0
 
     # ── Tier 4: Worker heartbeat ─────────────────────────────────────────────
 
