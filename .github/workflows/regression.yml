@@ -1,24 +1,22 @@
 name: Regression CI
 
+# Manual only, on purpose.
+#
+# This suite scores LLM extraction accuracy against the gold barlists under
+# data/gold/, but data/ is gitignored (line 6 of .gitignore), so the gold cases
+# and data/regression/regression_baseline.json never reach a CI runner. An
+# automatic run therefore cannot pass; it just prints a red X on unrelated PRs.
+# It also calls the model once per case with retries, so every trigger costs
+# real tokens and can flake, which makes it a poor merge gate.
+#
+# Run it deliberately instead:
+#   GitHub  : Actions > Regression CI > Run workflow
+#   Locally : python -m src.cli regress --gold-dir data/gold/<suite>
+#
+# To make this automatic again you would need to ship the gold cases and the
+# baseline to the repo (an IP decision, they are Dane's barlists) and set the
+# ANTHROPIC_API_KEY secret. Prefer a nightly run on main over a per-PR gate.
 on:
-  pull_request:
-    branches: [main, master, develop]
-    paths:
-      # Only trigger when extraction logic or prompts change
-      - "src/bar_takeoff.py"
-      - "src/prompts_bar_takeoff.py"
-      - "src/rebar_calculator.py"
-      - "src/cross_page_resolver.py"
-      - "src/pipeline.py"
-      - "data/gold/**"
-  push:
-    branches: [main, master]
-    paths:
-      - "src/bar_takeoff.py"
-      - "src/prompts_bar_takeoff.py"
-      - "src/rebar_calculator.py"
-      - "src/cross_page_resolver.py"
-      - "src/pipeline.py"
   workflow_dispatch:
     inputs:
       update_baseline:
