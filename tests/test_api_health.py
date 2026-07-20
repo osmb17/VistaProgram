@@ -10,9 +10,13 @@ def test_health_returns_200(client):
 
 
 def test_health_has_required_fields(client):
+    # Payload shape as served today: boolean `ok` + service identity + mode.
+    # (The old {"status": "ok|degraded|error"} shape was replaced when the
+    # queue/preview execution modes landed.)
     data = client.get("/api/v1/health").json()
-    assert "status" in data
-    assert data["status"] in ("ok", "degraded", "error")
+    assert data.get("ok") is True
+    assert data.get("name") == "Cnstruct"
+    assert data.get("mode") in ("preview", "queue")
 
 
 def test_health_no_auth_required(app):

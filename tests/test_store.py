@@ -28,7 +28,7 @@ def test_create_and_get_job(store):
         ocr=False,
     )
     assert job["job_id"] == "CN_001"
-    assert job["status"] == "pending"
+    assert job["status"] == "queued"
     fetched = store.get_job("CN_001")
     assert fetched is not None
     assert fetched["filename"] == "test.pdf"

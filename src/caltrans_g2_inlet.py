@@ -142,6 +142,11 @@ def solve_g2_inlet(
         r: Dict[str, Any] = {
             "quantity": qty,
             "bar_size": size,
+            # bar_type MUST be "fixed_qty": these are table-driven counts.
+            # Without it rebar_calculator defaults to "grid" and recomputes
+            # quantity from spacing × structure dims (same bug class as the
+            # D89A headwall fix on 2026-06-10).
+            "bar_type": "fixed_qty",
             "bar_marks": [],
             "location": location,
             "description": description,

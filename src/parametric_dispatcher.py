@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 _PLAN_CODE_ALIASES: Dict[str, str] = {
     "D89A": "CALTRANS_D89A",
-    "D89B": "CALTRANS_D89A",   # handled by same solver; dims differ
+    "D89B": "CALTRANS_D89B",   # now has its own solver (narrower footing, sizes)
     "D89C": "CALTRANS_D89A",
     "CALTRANS_D89A": "CALTRANS_D89A",
     "G2": "G2_INLET",
@@ -48,6 +48,31 @@ _PLAN_CODE_ALIASES: Dict[str, str] = {
     "G4": "G2_INLET",          # G4 shares solver
     "CAGE": "CALTRANS_CAGE",
     "CALTRANS_CAGE": "CALTRANS_CAGE",
+    # RebarGenerator-backed solvers (src/vista_engine_adapter.py)
+    "COLLAR": "VISTA_COLLAR",
+    "VISTA_COLLAR": "VISTA_COLLAR",
+    "EQUIPMENT_PAD": "VISTA_EQUIPMENT_PAD",
+    "CONCRETE_PAD": "VISTA_EQUIPMENT_PAD",
+    "VISTA_EQUIPMENT_PAD": "VISTA_EQUIPMENT_PAD",
+    "SLAB_ON_GRADE": "VISTA_SLAB_ON_GRADE",
+    "SOG": "VISTA_SLAB_ON_GRADE",
+    "VISTA_SLAB_ON_GRADE": "VISTA_SLAB_ON_GRADE",
+    "FLAT_SLAB": "VISTA_FLAT_SLAB",
+    "VISTA_FLAT_SLAB": "VISTA_FLAT_SLAB",
+    "SEATWALL": "VISTA_SEATWALL",
+    "VISTA_SEATWALL": "VISTA_SEATWALL",
+    "CONCRETE_HEADER": "VISTA_CONCRETE_HEADER",
+    "VISTA_CONCRETE_HEADER": "VISTA_CONCRETE_HEADER",
+    "PIPE_ENCASEMENT": "VISTA_PIPE_ENCASEMENT",
+    "VISTA_PIPE_ENCASEMENT": "VISTA_PIPE_ENCASEMENT",
+    "RECT_VAULT": "VISTA_RECT_VAULT",
+    "CATCH_BASIN": "VISTA_RECT_VAULT",
+    "VAULT": "VISTA_RECT_VAULT",
+    "VISTA_RECT_VAULT": "VISTA_RECT_VAULT",
+    "WINGWALL": "VISTA_WINGWALL",
+    "D84": "VISTA_WINGWALL",
+    "D85": "VISTA_WINGWALL",
+    "VISTA_WINGWALL": "VISTA_WINGWALL",
 }
 
 
@@ -184,6 +209,23 @@ _KEY_ALIASES: Dict[str, List[str]] = {
     # Wing wall length (feet) — future use
     "W_ft": [
         "W_ft", "w_ft", "wing_length", "wingwall_length", "wing_len",
+    ],
+    # Actual footing width (inches) read off the drawing (e.g. "FTG W = 3-3").
+    # Lets the headwall solver cut transverse footing bars to the true width
+    # instead of the D89A table.
+    "ftg_w_in": [
+        "ftg_w_in", "FTG_W", "ftg_w", "footing_width_in", "footing_width",
+        "ftg_width", "footing_w",
+    ],
+    # Actual footing thickness/depth (inches), e.g. "FTG THK = 1-2".
+    "ftg_thk_in": [
+        "ftg_thk_in", "FTG_THK", "ftg_thk", "footing_thickness_in",
+        "footing_thickness", "footing_depth_in", "ftg_depth",
+    ],
+    # Exact headwall length (inches), e.g. "L = 14-9" → 177.  Preferred over
+    # whole-foot L_ft so length-based bar counts track the true length.
+    "l_in": [
+        "l_in", "L_in", "length_in", "wall_length_in", "headwall_length_in",
     ],
 }
 
@@ -333,16 +375,62 @@ def apply_parametric_solvers(
         direct_plan_code: Optional[str] = None
         if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
             direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
-            solver_dims = {
-                k: float(v)
-                for k, v in caltrans_params.items()
-                if k != "plan_code" and v is not None
-            }
+            # Most params are numeric dimensions, but some templates take
+            # non-numeric enum inputs (e.g. wingwall_type="A"). Keep anything
+            # that won't coerce to float as-is rather than crashing the dispatch.
+            solver_dims = {}
+            for k, v in caltrans_params.items():
+                if k == "plan_code" or v is None:
+                    continue
+                try:
+                    solver_dims[k] = float(v)
+                except (TypeError, ValueError):
+                    solver_dims[k] = v
             logger.info(
                 "parametric_dispatcher: caltrans_params found for %r — "
                 "plan_code=%s dims=%s",
                 structure_label, direct_plan_code, solver_dims,
             )
+            # Backfill structure-level dimensions from caltrans_params when
+            # Vision left them empty. Why: rebar_calculator drops fixed_qty
+            # rows for structures with no dimensions at all (sanity gate), and
+            # the parametric path must be self-sufficient — its rows carry
+            # explicit lengths, so an empty dims dict should not void them.
+            existing_dims = struct.get("dimensions")
+            if not (isinstance(existing_dims, dict) and any(v for v in existing_dims.values())):
+                _DIM_NAME = {"l": "length", "w": "width", "h": "height",
+                             "t": "thickness", "d": "diameter"}
+                synth: Dict[str, Any] = {}
+                for k, v in caltrans_params.items():
+                    if k == "plan_code" or v is None:
+                        continue
+                    if k.endswith("_ft"):
+                        base, unit = k[:-3], "ft"
+                    elif k.endswith("_in"):
+                        base, unit = k[:-3], "in"
+                    else:
+                        continue
+                    b = base.lower()
+                    # Normalize to the standard dimension names the calculator
+                    # recognizes (length/width/height/...). Handles single-letter
+                    # bases (l/w/h) AND descriptive ones (wall_length->length,
+                    # wall_height->height) so fixed_qty rows aren't dropped by the
+                    # "no usable structure dimension" gate.
+                    if "length" in b or b == "l":
+                        name = "length"
+                    elif "width" in b or b == "w":
+                        name = "width"
+                    elif "height" in b or b == "h":
+                        name = "height"
+                    elif "thick" in b or b == "t":
+                        name = "thickness"
+                    elif "diam" in b or b == "d":
+                        name = "diameter"
+                    else:
+                        name = _DIM_NAME.get(b) or b
+                    synth[name] = f"{v}{unit}"
+                if synth:
+                    struct["dimensions"] = synth
         else:
             # ── Parse dimensions from string / dict ───────────────────────────
             raw_dims = struct.get("structure_dimensions") or struct.get("dimensions")
@@ -357,8 +445,12 @@ def apply_parametric_solvers(
             continue
 
         # ── Check Vision coverage first ───────────────────────────────────
+        # NOTE: explicit caltrans_params is exempt from this skip. The prompt
+        # deliberately asks Vision to ALSO extract callouts for cross-checking,
+        # so good Vision coverage must not suppress the deterministic solver —
+        # caltrans_params is the authoritative signal that a standard plan governs.
         vision_count = _vision_coverage_count(struct)
-        if vision_count >= VISION_COVERAGE_THRESHOLD:
+        if direct_plan_code is None and vision_count >= VISION_COVERAGE_THRESHOLD:
             logger.debug(
                 "parametric_dispatcher: %r already has %d well-marked Vision callouts — skipping",
                 structure_label, vision_count,
@@ -455,6 +547,15 @@ def _stamp_parametric(
     r.setdefault("source", source_tag)
     r["parametric_plan"] = plan_code
     r["confidence"] = r.get("confidence", 1.0)
+    # Safety net for ALL solvers: a parametric row with an explicit quantity is
+    # a counted row. If bar_type is missing, the downstream calculator defaults
+    # to "grid" and recomputes quantity from spacing × structure dims, replacing
+    # the solver's deterministic counts with directional grid expansions.
+    try:
+        if float(r.get("quantity") or 0) > 0:
+            r.setdefault("bar_type", "fixed_qty")
+    except (TypeError, ValueError):
+        pass
     return r
 
 

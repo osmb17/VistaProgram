@@ -437,30 +437,54 @@ def build_reviewed_override_entries(db_path: Path) -> List[Dict[str, Any]]:
             str(row["job_id"]): dict(row)
             for row in conn.execute("SELECT job_id, out_dir FROM jobs")
         }
+        # `note`/`curation_status` were added later; this may be a read-only
+        # copy of a DB that the store's ALTER TABLE migration never touched,
+        # so probe before selecting/filtering on them.
+        override_cols = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(barlist_overrides)")
+        }
+        note_expr = "note" if "note" in override_cols else "NULL AS note"
+        # Teach gate: only edits triaged 'gold' in the weekly review teach the
+        # memory — nothing learns without an explicit human decision. Legacy
+        # DBs predating the triage column fall back to the customer's
+        # feed_to_gold hint so old data still works.
+        if "curation_status" in override_cols:
+            teach_filter = "curation_status = 'gold'"
+        else:
+            teach_filter = "feed_to_gold = 1"
         override_rows = [
             dict(row)
             for row in conn.execute(
-                """
-                SELECT job_id, row_idx, field, new_value, feed_to_gold
+                f"""
+                SELECT job_id, row_idx, field, new_value, feed_to_gold, {note_expr}
                 FROM barlist_overrides
-                WHERE feed_to_gold = 1
+                WHERE {teach_filter}
                 ORDER BY job_id, row_idx, field
                 """
             )
         ]
         all_overrides = defaultdict(list)
+        # Same gate when applying corrected values onto row content: a non-gold
+        # edit's value must not leak into a gold entry via a sibling field.
         for row in conn.execute(
-            """
+            f"""
             SELECT job_id, row_idx, field, new_value
             FROM barlist_overrides
+            WHERE {teach_filter}
             ORDER BY job_id, row_idx, field
             """
         ):
             all_overrides[str(row["job_id"])].append(dict(row))
 
     flagged_by_job: Dict[str, set[int]] = defaultdict(set)
+    notes_by_row: Dict[str, Dict[int, List[str]]] = defaultdict(lambda: defaultdict(list))
     for row in override_rows:
-        flagged_by_job[str(row["job_id"])].add(int(row["row_idx"]))
+        job_key = str(row["job_id"])
+        idx = int(row["row_idx"])
+        flagged_by_job[job_key].add(idx)
+        note = str(row.get("note") or "").strip()
+        if note and note not in notes_by_row[job_key][idx]:
+            notes_by_row[job_key][idx].append(note)
 
     for job_id, flagged_rows in flagged_by_job.items():
         job = jobs.get(job_id)
@@ -474,7 +498,15 @@ def build_reviewed_override_entries(db_path: Path) -> List[Dict[str, Any]]:
             idx = int(override["row_idx"])
             if 0 <= idx < len(rows):
                 rows[idx][str(override["field"])] = str(override["new_value"])
-        filtered_rows = [dict(row) for idx, row in enumerate(rows) if idx in flagged_rows]
+        filtered_rows = []
+        for idx, row in enumerate(rows):
+            if idx not in flagged_rows:
+                continue
+            tagged = dict(row)
+            row_notes = notes_by_row.get(job_id, {}).get(idx) or []
+            if row_notes:
+                tagged["_correction_notes"] = row_notes
+            filtered_rows.append(tagged)
         grouped = _group_rows_by_structure(filtered_rows)
         for _key, struct_rows in grouped.items():
             entry = _entry_from_rows(
@@ -484,6 +516,13 @@ def build_reviewed_override_entries(db_path: Path) -> List[Dict[str, Any]]:
                 job_id=job_id,
             )
             if entry:
+                correction_notes = sorted({
+                    note
+                    for row in struct_rows
+                    for note in (row.get("_correction_notes") or [])
+                })[:8]
+                if correction_notes:
+                    entry["correction_notes"] = correction_notes
                 entries.append(entry)
     return entries
 
@@ -518,6 +557,9 @@ def write_structure_archetype_corpus(entries: List[Dict[str, Any]], out_path: Pa
     with open(out_path, "w", encoding="utf-8") as handle:
         for entry in entries:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
+    # Drop any cached copy so a rebuild in a long-lived process (e.g. the API
+    # server's curation endpoint) is visible to the next load.
+    _CORPUS_CACHE.pop(str(out_path.resolve()), None)
 
 
 def load_structure_archetype_corpus(corpus_path: Optional[Path] = None) -> List[Dict[str, Any]]:
@@ -701,5 +743,8 @@ def render_retrieval_prior_block(matches: List[RetrievalMatch], limit: int = 3) 
         conflicts = ", ".join(str(item) for item in (entry.get("conflict_patterns") or [])[:5])
         if conflicts:
             lines.append(f"  known conflict patterns: {conflicts}")
+        notes = "; ".join(str(item) for item in (entry.get("correction_notes") or [])[:3])
+        if notes:
+            lines.append(f"  reviewer notes: {notes}")
     lines.append("=== END REVIEWED SIMILAR STRUCTURES ===")
     return "\n".join(lines)

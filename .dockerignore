@@ -1,0 +1,30 @@
+# Keep the image small: only src/, vistadetail/, data/, requirements.txt are COPYed.
+.git
+.gitignore
+.claude/
+.venv/
+**/__pycache__/
+**/*.pyc
+*.pyc
+
+# Runtime output + local DBs (the container uses the /data volume instead).
+out/
+*.db
+*.db-shm
+*.db-wal
+
+# Not needed in the API image.
+tests/
+docs/
+research/
+excel/
+gold/
+scripts/
+notebooks/
+*.md
+.env
+.env.*
+
+# Node / editor cruft that may sit alongside.
+node_modules/
+.DS_Store

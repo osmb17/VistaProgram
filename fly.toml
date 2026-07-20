@@ -1,0 +1,55 @@
+# fly.toml — CNSTRUCT PRO extraction API.
+#
+# Sibling of RebarGenerator's `cnstruct-api` (the classic backend). This hosts
+# the upload-a-PDF Vision pipeline that the desktop/web PRO mode talks to via
+# VITE_PRO_API_BASE. Deploy from this repo: `fly deploy` (see docs/DEPLOY_PRO.md).
+
+app = 'cnstruct-pro-api'
+primary_region = 'sjc'
+
+[build]
+
+[env]
+  MPLBACKEND = 'Agg'
+  PORT = '8080'
+  # Browser origins allowed to call the PRO API — the hosted web app and the
+  # Tauri desktop webview. Exact origins only, never '*'. CORS is not the
+  # security boundary (see the auth note in docs/DEPLOY_PRO.md); adjust these to
+  # your real webview origin if it differs.
+  CNSTRUCT_ALLOWED_ORIGINS = 'https://app.cnstruct.io,tauri://localhost,https://tauri.localhost'
+  # Persist the gold-triaged retrieval corpus on the volume so learning from the
+  # weekly review survives redeploys (the takeoff strategy reads this path).
+  VISTA_MEMORY_CORPUS_PATH = '/data/retrieval/structure_archetype_corpus.jsonl'
+
+# SECRETS (never in this file) — set with `fly secrets set`:
+#   ANTHROPIC_API_KEY   required — Vision extraction; uploads fail without it
+#   CNSTRUCT_API_KEY    strongly recommended — requires X-API-Key on /api/v1/*
+#                       (this backend is otherwise unauthenticated; see DEPLOY_PRO.md)
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '20s'
+    method = 'GET'
+    path = '/api/v1/health'
+
+# Barlist DB + job artifacts + retrieval corpus live here so they survive
+# redeploys. IMPORTANT: the SQLite store and in-process queue are per-machine
+# state — do NOT scale this app past a single machine on one volume. For real
+# multi-machine scale, move to Postgres + Redis/RQ first.
+[mounts]
+  source = 'cnstruct_pro_data'
+  destination = '/data'
+
+[[vm]]
+  memory = '2gb'
+  cpus = 1
+  memory_mb = 2048

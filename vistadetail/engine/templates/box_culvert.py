@@ -1,15 +1,8 @@
-"""
-Template: Box Culvert  (v1.0)
-
-Cast-in-place or precast rectangular box culvert.
-Generates reinforcement for top slab, bottom slab, exterior walls, and haunches.
-
-Reference: Caltrans Standard Plans B3-1 through B3-6 / AASHTO LRFD §12.
-"""
+"""Template: Box Culvert (D80) v3.0 — Caltrans D80 CIP single box culvert."""
 
 from __future__ import annotations
 
-from vistadetail.engine.schema import BAR_SIZES, InputField, Params
+from vistadetail.engine.schema import InputField, Params
 from vistadetail.engine.templates.base import BaseTemplate
 
 
@@ -18,66 +11,63 @@ class BoxCulvertTemplate(BaseTemplate):
     def __init__(self):
         super().__init__()
         self.name = "Box Culvert"
-        self.version = "1.0"
+        self.version = "3.1"
         self.description = (
-            "Rectangular box culvert — top slab (T+B), walls (EF), "
-            "bottom slab (T+B), and haunch/corner bars."
+            "Caltrans D80 CIP single box culvert. "
+            "Bar sizes and concrete thicknesses looked up from the D80 table "
+            "by (span, height, max earth cover)."
         )
 
         self.inputs = [
-            InputField("clear_span_ft",      float, label="Clear Span (ft)",
-                       min=2.0, max=30.0, default=6.0,
-                       hint="Inside horizontal dimension"),
-            InputField("clear_rise_ft",       float, label="Clear Rise (ft)",
-                       min=2.0, max=20.0, default=4.0,
-                       hint="Inside vertical dimension"),
-            InputField("barrel_length_ft",    float, label="Barrel Length (ft)",
-                       min=4.0, max=200.0, default=20.0,
-                       hint="Total length along the culvert axis"),
-            InputField("wall_thick_in",       int,   label="Wall/Slab Thickness (in)",
-                       min=6, max=36, default=12,
-                       hint="Applies to all four sides (uniform section)"),
-            InputField("cover_in",            float, label="Clear Cover (in)",
-                       min=1.5, max=4.0, default=2.0,
-                       hint="Interior face; exterior soil face typically 2–3 in"),
-            InputField("slab_bar_size",       str,   label="Slab/Wall Bar Size",
-                       choices=BAR_SIZES, default="#5",
-                       hint="Used for top slab, wall, and haunch bars"),
-            InputField("slab_spacing_in",     float, label="Slab/Wall Bar Spacing (in)",
-                       min=6.0, max=18.0, default=12.0),
-            InputField("bot_slab_bar_size",   str,   label="Bot Slab Bar Size",
-                       choices=BAR_SIZES, default="#5",
-                       hint="Bottom slab bottom (primary tension) — often larger"),
-            InputField("bot_slab_spacing_in", float, label="Bot Slab Spacing (in)",
-                       min=6.0, max=18.0, default=9.0,
-                       hint="Often tighter than top bars due to bearing pressure"),
-            InputField("wall_bar_size",       str,   label="Wall Bar Size",
-                       choices=BAR_SIZES, default="#5"),
-            InputField("wall_spacing_in",     float, label="Wall Bar Spacing (in)",
-                       min=6.0, max=18.0, default=12.0),
-            InputField("haunch_size_in",      float, label="Haunch Size (in)",
-                       min=0.0, max=24.0, default=12.0,
-                       hint="Leg length of corner haunch (0 = no haunches)"),
+            InputField(
+                "span_ft", int, label="Span (ft)",
+                choices=["4", "5", "6", "7", "8", "10", "12", "14"],
+                default="8",
+                group="Geometry",
+                hint="Inside horizontal span dimension — D80 standard sizes",
+            ),
+            InputField(
+                "height_ft", float, label="Height (ft)",
+                min=2.0, max=14.0, default=6.0,
+                hint="Inside vertical height dimension",
+            ),
+            InputField(
+                "barrel_length_ft", float, label="Length (ft)",
+                min=4.0, max=200.0, default=20.0,
+                group="Geometry",
+                hint="Barrel length along the culvert axis — drives longitudinal bar quantities",
+            ),
+            InputField(
+                "max_earth_cover_ft", int, label="Max Earth Cover (ft)",
+                choices=["10", "20"],
+                default="10",
+                group="Loading",
+                hint="Maximum earth cover over the roof slab — governs D80 table row selection",
+            ),
         ]
 
         self.rules = [
-            "rule_top_slab_top",
-            "rule_top_slab_bottom",
-            "rule_wall_vertical",
-            "rule_bottom_slab_top",
-            "rule_bottom_slab_bottom",
-            "rule_haunch_bars",
-            "rule_validate_box_culvert",
+            "rule_bc_a_bars",
+            "rule_bc_b_bars",
+            "rule_bc_e_bars",
+            "rule_bc_h_bars",
+            "rule_bc_f_bars",
+            "rule_bc_i_bars",
+            "rule_bc_roof_long_bars",
+            "rule_bc_well_spreaders",
+            # rule_bc_haunch_bars: D80 Note 5 — only for paving notch condition.
+            # Re-enable when paving_notch input is added to the template.
+            "rule_bc_validate",
         ]
 
     def evaluate_triggers(self, params: Params) -> list[str]:
         triggers: list[str] = []
-        if params.clear_span_ft > 16.0:
-            triggers.append("wall_height_exceeds_table")
-        if params.cover_in < 2.0:
-            triggers.append("cover_unusual")
-        if params.clear_rise_ft / max(params.clear_span_ft, 0.1) > 1.5:
-            triggers.append("aspect_ratio_high")
+        span = int(params.span_ft)
+        # All D80 standard spans (4-14) now have table data — no interpolation triggers
+        if params.height_ft > 14.0:
+            triggers.append("height_exceeds_d80_table")
+        if span > 14:
+            triggers.append("span_exceeds_d80_table")
         return triggers
 
 

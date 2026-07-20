@@ -12,7 +12,12 @@ and special characters stripped, e.g.:
     "Box Culvert"        →  "Box_Culvert.csv"
 
 Override CSV format (matches BarList columns):
-    Mark, Size, Qty, Length, Shape, Leg A, Leg B, Leg C, Notes, Ref, Review Flag
+    Mark, Size, Qty, Length, Shape, Bend #,
+    Leg A, Leg B, Leg C, Leg D, Leg G, Leg J, Leg K, Leg O,
+    Notes, Ref, Review Flag
+
+Older 3-leg CSVs (Leg A/B/C only, no Bend #) are still read for backward
+compatibility — the extra leg/bend columns simply default to empty.
 
 Rules:
   - If an override CSV exists for the active template, it REPLACES the
@@ -105,12 +110,6 @@ def _row_to_barrow(row: dict) -> BarRow | None:
     if not mark:
         return None
 
-    def _float(val: str, default: float = 0.0) -> float:
-        try:
-            return float(val.strip()) if val and val.strip() else default
-        except ValueError:
-            return default
-
     def _int(val: str, default: int = 0) -> int:
         try:
             return int(float(val.strip())) if val and val.strip() else default
@@ -135,9 +134,13 @@ def _row_to_barrow(row: dict) -> BarRow | None:
         except ValueError:
             return 0.0
 
-    leg_a_raw = row.get("Leg A", "").strip()
-    leg_b_raw = row.get("Leg B", "").strip()
-    leg_c_raw = row.get("Leg C", "").strip()
+    def _leg(col: str) -> float | None:
+        raw = row.get(col, "").strip()
+        return _parse_length(raw) if raw else None
+
+    # Loudly surface that this row came from a hand-edited override so it shows
+    # in the barlist Review column, not just the reasoning log.
+    review_flag = row.get("Review Flag", "").strip() or "GOLD OVERRIDE"
 
     return BarRow(
         mark=mark,
@@ -145,12 +148,18 @@ def _row_to_barrow(row: dict) -> BarRow | None:
         qty=_int(row.get("Qty", "0")),
         length_in=_parse_length(row.get("Length", "")),
         shape=row.get("Shape", "Str").strip() or "Str",
-        leg_a_in=_parse_length(leg_a_raw) if leg_a_raw else None,
-        leg_b_in=_parse_length(leg_b_raw) if leg_b_raw else None,
-        leg_c_in=_parse_length(leg_c_raw) if leg_c_raw else None,
+        bend_type=row.get("Bend #", "").strip(),
+        leg_a_in=_leg("Leg A"),
+        leg_b_in=_leg("Leg B"),
+        leg_c_in=_leg("Leg C"),
+        leg_d_in=_leg("Leg D"),
+        leg_g_in=_leg("Leg G"),
+        leg_j_in=_leg("Leg J"),
+        leg_k_in=_leg("Leg K"),
+        leg_o_in=_leg("Leg O"),
         notes=row.get("Notes", "").strip(),
         ref=row.get("Ref", "").strip(),
-        review_flag=row.get("Review Flag", "").strip(),
+        review_flag=review_flag,
         source_rule="gold_override",
     )
 
@@ -172,8 +181,9 @@ def save_gold_override(
     _OVERRIDES_DIR.mkdir(parents=True, exist_ok=True)
     path = override_path(template_name)
 
-    header = ["Mark", "Size", "Qty", "Length", "Shape",
-              "Leg A", "Leg B", "Leg C", "Notes", "Ref", "Review Flag"]
+    header = ["Mark", "Size", "Qty", "Length", "Shape", "Bend #",
+              "Leg A", "Leg B", "Leg C", "Leg D", "Leg G", "Leg J", "Leg K", "Leg O",
+              "Notes", "Ref", "Review Flag"]
 
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -185,9 +195,15 @@ def save_gold_override(
                 bar.qty,
                 bar.length_ft_in,
                 bar.shape,
+                bar.bend_type,
                 bar.leg_a_ft_in,
                 bar.leg_b_ft_in,
                 bar.leg_c_ft_in,
+                bar.leg_d_ft_in,
+                bar.leg_g_ft_in,
+                bar.leg_j_ft_in,
+                bar.leg_k_ft_in,
+                bar.leg_o_ft_in,
                 bar.notes,
                 bar.ref,
                 bar.review_flag,

@@ -132,12 +132,47 @@ class RowOverrideIn(BaseModel):
     field: str
     new_value: str
     feed_to_gold: bool = False
+    # Optional reviewer explanation for the correction ("qty was the weight
+    # column", "mark propagated from wrong detail", …). Stored alongside the
+    # override and surfaced with feed_to_gold training pairs.
+    note: str = ""
 
 
 class ReprocessIn(BaseModel):
     model: Optional[str] = None
     ocr: Optional[bool] = None
     pages: Optional[str] = None
+
+
+class TriageItem(BaseModel):
+    job_id: str
+    row_idx: int
+    field: str
+
+
+# Weekly-review triage outcomes for a customer edit. 'gold' teaches the
+# retrieval memory; 'bug' flags an engine/product issue to fix; 'dismissed'
+# is no-action; 'pending' clears back to the untriaged queue.
+TRIAGE_STATUSES = {"pending", "gold", "bug", "dismissed"}
+
+
+class TriageIn(BaseModel):
+    items: List[TriageItem]
+    status: str
+
+
+class JobFeedbackIn(BaseModel):
+    low_confidence: bool = False
+    comment: str = ""
+
+
+BUG_STATUSES = {"open", "resolved"}
+
+
+class BugStatusIn(BaseModel):
+    items: List[TriageItem]
+    status: str  # 'open' | 'resolved'
+    resolution: str = ""
 
 
 import re as _re
@@ -1881,6 +1916,7 @@ def create_app(
             old_value=old_value,
             new_value=payload.new_value,
             feed_to_gold=payload.feed_to_gold,
+            note=payload.note,
         )
         return {
             "ok": True,
@@ -1889,6 +1925,7 @@ def create_app(
             "field": payload.field,
             "old_value": old_value,
             "new_value": payload.new_value,
+            "note": payload.note.strip(),
         }
 
     # ── 12. Accept all / accept reviewed ─────────────────────────────────────
@@ -1916,6 +1953,100 @@ def create_app(
                 )
                 accepted += 1
         return {"ok": True, "accepted": accepted}
+
+    # ── 12b. Customer-feedback review (weekly triage) ────────────────────────
+    # The bank the team reviews each week: every customer row edit plus each
+    # job's overall sentiment. Triage each edit (gold / bug / dismissed), then
+    # rebuild the retrieval corpus — only gold-triaged edits teach.
+
+    @app.get("/api/v1/feedback/corrections")
+    def list_feedback_corrections(only_gold: bool = False) -> Dict[str, Any]:
+        corrections = store.list_feedback_corrections(only_gold=only_gold)
+        job_feedback = store.list_job_feedback()
+        return {
+            "total": len(corrections),
+            "corrections": corrections,
+            "job_feedback": job_feedback,
+        }
+
+    @app.post("/api/v1/feedback/corrections/triage")
+    def triage_feedback_corrections(payload: TriageIn) -> Dict[str, Any]:
+        if payload.status not in TRIAGE_STATUSES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"status must be one of {sorted(TRIAGE_STATUSES)}",
+            )
+        updated = 0
+        for item in payload.items:
+            updated += store.set_triage_status(
+                item.job_id, item.row_idx, item.field, payload.status
+            )
+        return {"ok": True, "updated": updated, "status": payload.status}
+
+    @app.put("/api/v1/jobs/{job_id}/feedback")
+    def set_job_feedback(job_id: str, payload: JobFeedbackIn) -> Dict[str, Any]:
+        """Record the customer's overall read on a barlist (the "didn't feel
+        good about this one" signal), independent of per-row edits."""
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        store.set_job_feedback(job_id, payload.low_confidence, payload.comment)
+        return {"ok": True, "job_id": job_id, **(store.get_job_feedback(job_id) or {})}
+
+    @app.get("/api/v1/jobs/{job_id}/feedback")
+    def get_job_feedback(job_id: str) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        fb = store.get_job_feedback(job_id)
+        return fb or {"job_id": job_id, "low_confidence": False, "comment": None}
+
+    @app.post("/api/v1/feedback/corpus/rebuild")
+    def rebuild_feedback_corpus() -> Dict[str, Any]:
+        """Rebuild the structure-archetype retrieval corpus from this store's
+        gold-triaged edits (plus gold CSVs if VISTA_GOLD_DIR is set). Writes
+        where the takeoff strategy reads: VISTA_MEMORY_CORPUS_PATH or the
+        default out/retrieval path."""
+        from .retrieval_memory import (
+            DEFAULT_CORPUS_PATH,
+            build_structure_archetype_corpus,
+            write_structure_archetype_corpus,
+        )
+
+        gold_dir_env = os.getenv("VISTA_GOLD_DIR", "").strip()
+        corpus_env = os.getenv("VISTA_MEMORY_CORPUS_PATH", "").strip()
+        corpus_path = Path(corpus_env) if corpus_env else DEFAULT_CORPUS_PATH
+        entries = build_structure_archetype_corpus(
+            db_path=store.db_path,
+            gold_dir=Path(gold_dir_env) if gold_dir_env else None,
+        )
+        write_structure_archetype_corpus(entries, corpus_path)
+        return {"ok": True, "entries": len(entries), "corpus_path": str(corpus_path)}
+
+    # ── 12c. Bug list (engine issues from 'bug'-triaged edits) ────────────────
+    # Edits triaged 'bug' in the weekly review become engine issues to fix. The
+    # list tracks open/resolved so the team can work them down.
+
+    @app.get("/api/v1/bugs")
+    def list_bugs(status: Optional[str] = Query(None)) -> Dict[str, Any]:
+        if status is not None and status not in BUG_STATUSES:
+            raise HTTPException(
+                status_code=422, detail=f"status must be one of {sorted(BUG_STATUSES)}"
+            )
+        bugs = store.list_bugs(status=status)
+        return {"total": len(bugs), "open": store.count_open_bugs(), "bugs": bugs}
+
+    @app.post("/api/v1/bugs/status")
+    def set_bug_status(payload: BugStatusIn) -> Dict[str, Any]:
+        if payload.status not in BUG_STATUSES:
+            raise HTTPException(
+                status_code=422, detail=f"status must be one of {sorted(BUG_STATUSES)}"
+            )
+        updated = 0
+        for item in payload.items:
+            store.set_bug_status(
+                item.job_id, item.row_idx, item.field, payload.status, payload.resolution
+            )
+            updated += 1
+        return {"ok": True, "updated": updated, "status": payload.status}
 
     # ── 14. Excel export ─────────────────────────────────────────────────────
     @app.get("/api/v1/jobs/{job_id}/export/xlsx")
