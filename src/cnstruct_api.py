@@ -54,6 +54,12 @@ class _ApiKeyMiddleware(BaseHTTPMiddleware):
       - /               (dashboard HTML)
       - Any non-/api/v1 path
 
+    Browser-native GET requests (artifact <a href> downloads, page-render
+    <img src>) cannot attach headers, so the key is also accepted as an
+    `api_key` query parameter. Query keys can appear in server logs, but this
+    shared key is client-bundle-visible anyway — it is an abuse deterrent,
+    not a secret; real per-user auth is the Clerk path (docs/DEPLOY_PRO.md).
+
     The key is compared with a constant-time comparison to prevent
     timing-attack enumeration.
     """
@@ -67,7 +73,10 @@ class _ApiKeyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         if path.startswith("/api/v1/") and path not in self._EXEMPT_PATHS:
-            provided = request.headers.get("X-API-Key", "")
+            provided = (
+                request.headers.get("X-API-Key", "")
+                or request.query_params.get("api_key", "")
+            )
             # Use constant-time comparison to avoid timing-based key enumeration.
             import hmac as _hmac
             if not provided or not _hmac.compare_digest(provided, self._key):
@@ -318,10 +327,21 @@ def create_app(
     # Default: localhost origins only (safe for local dev / Docker).
     # Set CNSTRUCT_ALLOWED_ORIGINS=https://app.example.com for production.
     # Use "*" explicitly only if you truly need a public, unauthenticated API.
-    _cors_origins_env = os.getenv("CNSTRUCT_ALLOWED_ORIGINS", "http://localhost:8081,http://127.0.0.1:8081").strip()
+    # Includes the Vite dev server (5180) so the RebarGenerator desktop app's
+    # "CnstructPRO" tab (upload-a-PDF flow, desktop/src/proApi.ts) can call this
+    # API cross-origin in local dev without extra config. Widen via
+    # CNSTRUCT_ALLOWED_ORIGINS for any other deployment.
+    # https://app.cnstruct.io is in the defaults so the deployed frontend can
+    # talk to a locally running extraction API (its VITE_PRO_API_BASE default
+    # is 127.0.0.1:8081) until this backend is hosted properly.
+    _cors_origins_env = os.getenv(
+        "CNSTRUCT_ALLOWED_ORIGINS",
+        "http://localhost:8081,http://127.0.0.1:8081,http://localhost:5180,http://127.0.0.1:5180,https://app.cnstruct.io",
+    ).strip()
     _cors_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
     if not _cors_origins:
-        _cors_origins = ["http://localhost:8081", "http://127.0.0.1:8081"]
+        _cors_origins = ["http://localhost:8081", "http://127.0.0.1:8081",
+                         "http://localhost:5180", "http://127.0.0.1:5180"]
     _cors_credentials = "*" not in _cors_origins
     app.add_middleware(
         CORSMiddleware,
@@ -1639,6 +1659,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="Artifact not found")
         return FileResponse(str(p), filename=name)
 
+    # ── Rendered page image (for the evidence-linked review view) ────────────
+    # Serves out_dir/pages/page_NNN.png. `page` is a 1-based integer, so there
+    # is no path-traversal surface — the filename is fully derived, never
+    # taken from the request string. Additive; does not touch the output
+    # contract or any CSV.
+    @app.get("/api/v1/jobs/{job_id}/pages/{page}")
+    def get_page_image(job_id: str, page: int) -> FileResponse:
+        if page < 1 or page > 999:
+            raise HTTPException(status_code=400, detail="page out of range")
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        p = Path(row["out_dir"]) / "pages" / f"page_{page:03d}.png"
+        if not p.exists():
+            raise HTTPException(status_code=404, detail="Page render not found")
+        return FileResponse(str(p), media_type="image/png")
+
     @app.post("/api/v1/addendum/diff")
     def addendum_diff(payload: AddendumIn) -> Dict[str, Any]:
         old_job = store.get_job(payload.old_job_id)
@@ -1939,9 +1976,18 @@ def create_app(
             df = _load_barlist(row)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Barlist not yet generated")
+        # Evaluate flags on the MERGED view (CSV + overrides), matching what
+        # GET /rows serves — otherwise a row whose NeedsReview was changed by
+        # an override is judged on stale CSV state and the accept silently
+        # disagrees with what the user sees.
+        ov_map: Dict[int, str] = {}
+        for ov in store.get_overrides(job_id):
+            if ov["field"] == "NeedsReview":
+                ov_map[int(ov["row_idx"])] = ov["new_value"]
         accepted = 0
         for i, r in df.fillna("").iterrows():
-            needs_review = str(r.get("NeedsReview", "false")).lower() in {"true", "1", "yes"}
+            flag_val = ov_map.get(int(i), str(r.get("NeedsReview", "false")))  # type: ignore[arg-type]
+            needs_review = str(flag_val).lower() in {"true", "1", "yes"}
             if not reviewed_only or needs_review:
                 store.upsert_override(
                     job_id=job_id,

@@ -98,3 +98,25 @@ def test_health_bypasses_auth():
                 assert c.get("/api/v1/health", headers={"X-API-Key": "bad"}).status_code == 200
         finally:
             os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_auth_accepts_query_param_key():
+    """Browser-native GETs (<a href> downloads, <img src> page renders) cannot
+    attach headers, so ?api_key= must work as an alternative to X-API-Key."""
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "qp-secret"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                assert c.get("/api/v1/jobs?api_key=qp-secret").status_code == 200
+                assert c.get("/api/v1/jobs?api_key=wrong").status_code == 401
+                # Header still wins the day-to-day path.
+                assert c.get("/api/v1/jobs", headers={"X-API-Key": "qp-secret"}).status_code == 200
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)

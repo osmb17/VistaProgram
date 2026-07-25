@@ -19,8 +19,11 @@ the app origin but is **not** a security boundary (non-browser clients ignore it
 Before real traffic, do one of:
 
 - **Shared key (fast):** `fly secrets set CNSTRUCT_API_KEY=<random>` — the backend
-  then requires `X-API-Key` on every `/api/v1/*` route (except `/health`). The
-  desktop must send it; wire `VITE_PRO_API_KEY` → `X-API-Key` in `proApi.ts`
+  then requires the key on every `/api/v1/*` route (except `/health`), as an
+  `X-API-Key` header or an `?api_key=` query param (the param exists because
+  `<a href>` artifact downloads and `<img src>` page renders can't send headers).
+  The client side is already wired: set `VITE_PRO_API_KEY` in the frontend env
+  (Vercel / `.env.production`) and `proApi.ts` attaches it everywhere
   (a client-bundled key is not truly secret, but stops trivial abuse).
 - **Real auth (durable):** put it behind Clerk like the classic backend. Larger
   change; recommended before onboarding customers.
