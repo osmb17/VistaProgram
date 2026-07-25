@@ -319,6 +319,7 @@ def _vision_coverage_count(struct: Dict[str, Any]) -> int:
 def apply_parametric_solvers(
     extracted_data: Dict[str, Any],
     page_map: Optional[Dict[str, Any]] = None,
+    param_extractor: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Attempt to match each structure in extracted_data against a parametric
@@ -328,6 +329,13 @@ def apply_parametric_solvers(
         extracted_data: The merged Vision extraction dict (with "structures" list).
         page_map:       Optional page-level metadata dict (used for additional
                         label hints from cross-refs / page type).
+        param_extractor: Optional callable(struct, archetype) -> the
+                        param_extract.extract_parameters result dict (or None).
+                        When the label suggests a known plan but the general
+                        Vision pass produced no parseable dims, the dispatcher
+                        uses this to run the dedicated schema extraction and
+                        derive solver dims from its params. The dispatcher
+                        itself stays LLM-free — the caller owns the model call.
 
     Returns:
         A (possibly mutated) copy of extracted_data with updated rebar_callouts
@@ -436,6 +444,51 @@ def apply_parametric_solvers(
             raw_dims = struct.get("structure_dimensions") or struct.get("dimensions")
             solver_dims = _extract_solver_dims(raw_dims)
 
+        # ── Schema param-extraction fallback ─────────────────────────────
+        # The label suggests a known plan but Vision captured no usable dims:
+        # run the dedicated archetype extraction (one focused call with a
+        # validated schema) and derive solver dims from its params. This is
+        # the path that lets the deterministic engine fire on structures the
+        # general pass under-read — the core of the takeoff architecture.
+        schema_review_reason = ""
+        if not solver_dims and param_extractor is not None and direct_plan_code is None:
+            try:
+                from .parametric_plans import best_label_match
+                from .param_solver_bridge import archetype_for_plan, params_to_solver_dims
+                # 0.35 catches the "right structure type, dims missing" tier
+                # (0.4) that solvers deliberately score below MID_CONF — see
+                # best_label_match's docstring.
+                hint = best_label_match(structure_label, min_confidence=0.35)
+                archetype = archetype_for_plan(hint[0]) if hint else None
+                if hint and archetype:
+                    px = param_extractor(struct, archetype)
+                    if px and isinstance(px.get("params"), dict):
+                        solver_dims = params_to_solver_dims(hint[0], px["params"])
+                        struct["param_extraction"] = {
+                            "archetype": archetype,
+                            "plan_hint": hint[0],
+                            "problems": px.get("problems") or [],
+                            "conflicts": px.get("conflicts") or [],
+                            "needs_review": bool(px.get("needs_review")),
+                        }
+                        if solver_dims:
+                            logger.info(
+                                "parametric_dispatcher: schema params (%s) recovered dims "
+                                "%s for %r [plan hint=%s]",
+                                archetype, solver_dims, structure_label, hint[0],
+                            )
+                            if px.get("needs_review"):
+                                schema_review_reason = (
+                                    "dims from schema param extraction with "
+                                    f"{len(px.get('problems') or [])} problem(s)/"
+                                    f"{len(px.get('conflicts') or [])} conflict(s) — verify"
+                                )
+            except Exception as exc:
+                logger.warning(
+                    "parametric_dispatcher: schema param fallback failed for %r "
+                    "(non-fatal): %s", structure_label, exc,
+                )
+
         if not solver_dims:
             logger.debug(
                 "parametric_dispatcher: no parseable dims for %r — skipping",
@@ -484,6 +537,14 @@ def apply_parametric_solvers(
 
         conf = result.confidence
         parametric_rows = result.bar_rows
+        # Dims that came from the schema-extraction fallback with validation
+        # problems keep their review flag all the way into the barlist — a
+        # solver run on uncertain dims must be visibly uncertain.
+        if schema_review_reason:
+            parametric_rows = [
+                {**row, "needs_review": True, "review_reason": schema_review_reason}
+                for row in parametric_rows
+            ]
 
         if conf >= HIGH_CONF:
             # High confidence: replace Vision callouts entirely

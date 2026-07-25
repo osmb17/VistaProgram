@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,35 @@ def list_solvers() -> List[StandardPlanSolver]:
     """Return all registered solvers (read-only copy)."""
     _ensure_solvers_loaded()
     return list(_REGISTRY)
+
+
+def best_label_match(structure_label: str, min_confidence: float = 0.35) -> Optional[Tuple[str, float]]:
+    """
+    Label-only matching: which plan (if any) does this label suggest, before
+    any dimensions are known? Used by the dispatcher to decide whether a
+    dedicated schema param-extraction call is worth making for a structure
+    whose general Vision pass produced no parseable dims.
+
+    The default threshold is 0.35 on purpose: VistaTemplateSolver.matches()
+    scores a keyword hit with unresolvable dims as exactly 0.4 ("right
+    structure type, but can't run the template safely") — which is precisely
+    the situation this hint exists to detect. Solvers still gate the actual
+    match/solve on real dims afterwards; this only decides whether one
+    focused extraction call is worth making.
+
+    Returns (plan_code, confidence) or None. Never solves — no dims exist yet.
+    """
+    _ensure_solvers_loaded()
+    best: Optional[Tuple[str, float]] = None
+    for solver in _REGISTRY:
+        try:
+            conf = solver.matches(structure_label, {})
+        except Exception as exc:
+            logger.warning("Solver %s raised during label-only matches(): %s", solver, exc)
+            continue
+        if conf >= min_confidence and (best is None or conf > best[1]):
+            best = (solver.plan_code, conf)
+    return best
 
 
 # ---------------------------------------------------------------------------

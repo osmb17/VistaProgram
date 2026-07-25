@@ -2775,8 +2775,29 @@ def extract_bar_takeoff(
     # Only fires when: label hints match a registered solver AND parseable dims
     # exist AND Vision coverage is below the confidence threshold (see dispatcher).
     # Safe to run on every page — unmatched structures pass through untouched.
+    #
+    # When the label matches a plan but the general pass captured no usable
+    # dims, the dispatcher may call back into `_schema_param_extractor` to run
+    # the dedicated archetype schema extraction (param_extract) on this page's
+    # image — one focused, validated model call instead of giving up.
+    def _schema_param_extractor(_struct: Dict[str, Any], archetype: str):
+        if extractor is None:
+            return None
+        try:
+            from .param_extract import extract_parameters
+            page_image = Image.open(page_img_path).convert("RGB")
+            return extract_parameters(extractor, page_image, archetype)
+        except Exception as _px:
+            logger.warning(
+                "Page %d: schema param extraction (%s) failed (non-fatal): %s",
+                page_number, archetype, _px,
+            )
+            return None
+
     try:
-        extracted_data = apply_parametric_solvers(extracted_data, page_map)
+        extracted_data = apply_parametric_solvers(
+            extracted_data, page_map, param_extractor=_schema_param_extractor,
+        )
     except Exception as _pe:
         logger.warning(
             "Page %d: parametric_dispatcher failed (non-fatal): %s",

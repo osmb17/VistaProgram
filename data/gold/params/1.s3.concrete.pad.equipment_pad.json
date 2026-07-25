@@ -1,0 +1,33 @@
+{
+  "_comment": "equipment_pad parameter instance for data/gold/clean_examples/1.s3.concrete.pad.plans.pdf (AT&T walk-up cabinet pad). Read from the page-1 render by Claude-in-session under the exact build_extraction_prompt('equipment_pad') rules (2026-07-25); values cross-checked against the drawing's Plan View (8'-6\" x 4'-1\") and Detail 1/S3 (6\" slab, #4 @ 12\" O.C. each way, thickened edge). INPUT side of the gold pair; OUTPUT side is data/gold/barlistexpected/1.s3.concrete.pad.barlist.pdf (marks 400-403).",
+  "_schema": "equipment_pad",
+  "_schema_version": 1,
+  "structure_label": "NEW AT&T 102\" X 72\" X 60\" W.U.C. (WALK UP CABINET) ON NEW CONCRETE PAD",
+  "pad_length": "8'-6\"",
+  "pad_width": "4'-1\"",
+  "pad_thickness": "6\"",
+  "mats": [
+    {
+      "bar_size": "#4",
+      "spacing": "12\" O.C.",
+      "distribution": "each way",
+      "verbatim": "6\" THICK CONCRETE SLAB WITH #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+      "evidence_view": "SECTION VIEW (Detail 1/S3)"
+    }
+  ],
+  "edge_condition": "thickened_edge",
+  "footing_depth": "1'-0\"",
+  "dowels": [],
+  "cover_notes": [
+    "CONCRETE CAST AGAINST EARTH........3 IN.",
+    "CONCRETE EXPOSED TO EARTH OR WEATHER: #6 AND LARGER 2 IN., #5 AND SMALLER & WWF 1 1/2 IN.",
+    "SLAB AND WALL 3/4 IN., BEAMS AND COLUMNS 1 1/2 IN."
+  ],
+  "notes": [
+    "@12oc mk 400 and/or mk 401 (slab bars, hand annotation)",
+    "@12oc mk 402 and mk 403 (thickened edge bars, hand annotation)",
+    "10 MILS MOISTURE BARRIER AND 2 1/2\" SAND BED FOR SLAB ON GRADE",
+    "PER PLAN (section width refers to plan dims)",
+    "DIMENSIONS SHOWN ARE EXACT MINIMUM PAD SIZES REQUIRED FOR EQUIPMENT LAYOUTS"
+  ]
+}
