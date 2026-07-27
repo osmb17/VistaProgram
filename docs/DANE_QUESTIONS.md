@@ -87,6 +87,24 @@ upstream, so fixes land in RebarGenerator first, then re-vendor.*
 
 ---
 
+## Empirical evidence from Vista shop drawings (mined, verify with Dane)
+
+`tools/mine_shop_drawings.py` reads the barlist table out of Vista's own shop
+drawings (weight-sum validated against the sheet's stated total). First mined
+sheet — **SB3126 P1, Bella Vista Low Water Crossing** (detailer llw, 10,315
+lbs, slab 21-8 x 32-4, parse = 100.0% of stated weight):
+
+| Relates to | SB3126 shows | Implied rule candidate |
+|---|---|---|
+| A7 / B standees | TOP SUPPORT: 9 × #2 × 21-8; STANDEES: 9×5 = **45 #4 × 3-7, mk 422** | 9 runs across 32-4 → **~4'-0" o.c.**; 5 standees per run over 21-8 → **~5'-0" o.c.** (span/spacing+1 both ways) |
+| A10-adjacent | BURY BARS: 5 × #5 × 32-4 (slab) | ~1 per ~5' of slab width? |
+| B14 counting | #10@6 BOTT TRANSV = 66 over 32-4; #5@12 = 23 over 21-8; #5@12 = 34 over 32-4 | all exactly **span/spacing + 1** |
+| Pad/curb dowels | #6@18 CURB DWLS: 2×15 = 30 × 2-11, mk 623 | dowels @18 o.c. per curb |
+
+Ask Dane: "is this your standard?" — one job is a precedent, not a rule
+(standee height 3-7 presumably tracks slab thickness). Every additional Vista
+shop drawing pulled from Box refines these for free — run the miner on it.
+
 ## E. Operational needs (Oswaldo, not Dane)
 
 - **GLM bake-off:** get a Z.ai API key → `pip install openai`, set
