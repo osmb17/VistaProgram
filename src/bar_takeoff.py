@@ -2769,6 +2769,20 @@ def extract_bar_takeoff(
                     page_number, _e,
                 )
 
+    # ── Text-layer oracle ─────────────────────────────────────────────────────
+    # Vision callouts claiming a bar size / spacing that exists nowhere in the
+    # page's own text layer get review-flagged (vector pages only). Runs
+    # BEFORE the parametric dispatch so engine-computed rows are never judged
+    # by a check that only applies to claimed reads of the page.
+    try:
+        from .text_oracle import apply_text_oracle
+        _n_oracle = apply_text_oracle(extracted_data, words)
+        if _n_oracle:
+            logger.info("Page %d: text-layer oracle flagged %d callout(s)",
+                        page_number, _n_oracle)
+    except Exception as _to:
+        logger.warning("Page %d: text oracle failed (non-fatal): %s", page_number, _to)
+
     # ── Parametric solver dispatch ────────────────────────────────────────────
     # For structures that match a known Caltrans / agency standard plan, replace
     # or augment Vision callouts with deterministically computed bar rows.
