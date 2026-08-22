@@ -21,6 +21,37 @@ questions below are the conventions only you can confirm.
 
 ---
 
+## The 14 open decisions (checklist)
+
+Every question below distills to one of these. Answer these fourteen and the
+engine stops guessing. Fill-in blanks with the supporting engine-vs-gold
+numbers live in `DANE_SESSION_SHEET.md`; the detail behind each lives in the
+lettered sections of this document.
+
+**Counting rules**
+1. **Q1 — The "+1 each end" rule.** Yara and 1.s3 counts run above `span ÷ spacing + 1`; SB3126 lands exactly on it. What is the rule, and what makes it change? *(§A, §B)*
+2. **Q2 — Wall horizontals.** Yara #6@12 EF computes ~24 rows; barlist shows 33 + 33. Extra rows at footing/roof zones, or a per-wall rule? *(§A)*
+3. **Q3 — Vertical leg length.** Yara verts are 7'-6" (1'-6" foot + 6'-0" leg) on a 4'-9" wall. What sets the 6'-0" — roof lap, projection, or stock length? *(§A)*
+
+**Shop extras that appear on no drawing**
+4. **Q4 — Standees.** Yara 15 #5 × 6-0; SB3126 45 #4 × 3-7 on a ~4'-0" × ~5'-0" grid. Is that grid standard, and what sets height and bar size? *(§A, §B)*
+5. **Q5 — Wall spreaders.** Yara 40 #5 × 2-0. Rule per sf of wall, or per N verticals? Is 2-0 tied to the 18" wall? *(§A)*
+6. **Q6 — Drain support.** Yara 25 #8 × 8-6. What member is this, and what drives quantity and size? *(§A)*
+7. **Q7 — Opening trim.** Yara 40 #8 × 10-0 straight. Is 40 the Detail-2 tally across all penetrations, and why straight stock rather than hooked? *(§A)*
+8. **Q8 — Bury bars.** SB3126 5 #5 × 32-4 under the slab mat. When does a job get bury bars, and how many? *(§B)*
+
+**Hooks & bends**
+9. **Q9 — Pad mats into a thickened edge.** Do mats always hook when the section shows a thickened edge? What sets the return length, and what generates the 2 #4 footing pair each way? *(§B)*
+10. **Q10 — U-bar returns.** Yara mat legs 2-0, wall-horiz legs 3-6. Class-B lap of the mating bar, standard hook return, or fixed shop values by size? *(§A)*
+11. **Q11 — Section conflict on Yara.** Sec A-A says #6@12 horiz, Sec B-B says #8@12; you used #6. Different wall, drawing error, or superseded? *(§A)*
+
+**Cages**
+12. **Q12 — Vertical length.** Gold is 4-6 for a 5-0 hole (depth − 6"?); engine computes depth + embed. Which is the rule? *(§C)*
+13. **Q13 — Rings and rack braces.** Always follow the drawing's ring size (#5)? When does a cage get a rack brace (2 #4, 1-0/2-5/1-0), and is 2-5 the ring OD? *(§C)*
+
+**Scoring target**
+14. **Q14 — Verify the transcription.** Confirm or correct `data/gold/yara/dane_barlist_TRANSCRIBED_UNVERIFIED.csv` (9 lines, 3 marked low-confidence). Corrections here become the official scoring target. *(attachments above)*
+
 ## A. Catch basin / rectangular vault (Yara job — highest value)
 
 Geometry we read from the drawings: outside 13'-2" × 7'-0", walls 1'-6",
