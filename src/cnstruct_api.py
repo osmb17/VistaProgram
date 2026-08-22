@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import hashlib
+import hmac
 import io
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -45,6 +49,45 @@ _ALLOWED_MODELS = {
 }
 
 
+# ── Signed job URLs ───────────────────────────────────────────────────────────
+# The browser loads three things itself rather than through fetch(): the sheet
+# page image (<img src>), the xlsx export and artifact downloads (<a href>).
+# Neither tag can carry a header, which is why the shared key was also accepted
+# as ?api_key= — and why it had to be bundled into the client, where anyone
+# viewing source could read it.
+#
+# A signature replaces that. The main CNSTRUCT API is Clerk-authenticated, so it
+# mints a token for a signed-in user and the browser loads straight from here.
+#
+# Scoped to ONE job and a few minutes: the payload is the job id, so a token
+# works for every page, artifact and export of the job on screen but is useless
+# against any other, and expiry bounds a URL that leaks via a referrer header or
+# a shared link.
+#
+# The mirror of this lives in the CNSTRUCT API (api/pro_signing.py). The payload
+# format is shared contract — change one, change both.
+_SIGNED_JOB_RE = re.compile(r"^/api/v1/jobs/([^/]+)/")
+
+
+def _verify_job_signature(path: str, exp: str, sig: str, secret: str) -> bool:
+    """True when *sig* authorises the job in *path* and has not expired."""
+    if not secret or not sig or not exp:
+        return False
+    m = _SIGNED_JOB_RE.match(path)
+    if not m:
+        return False
+    job_id = unquote(m.group(1))
+    try:
+        exp_i = int(exp)
+    except (TypeError, ValueError):
+        return False
+    payload = f"{job_id}\n{exp_i}".encode()
+    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return False
+    return time.time() < exp_i
+
+
 # ── API key authentication middleware ─────────────────────────────────────────
 class _ApiKeyMiddleware(BaseHTTPMiddleware):
     """
@@ -66,9 +109,10 @@ class _ApiKeyMiddleware(BaseHTTPMiddleware):
 
     _EXEMPT_PATHS = {"/api/v1/health"}
 
-    def __init__(self, app, api_key: str):
+    def __init__(self, app, api_key: str, signing_secret: str = ""):
         super().__init__(app)
         self._key = api_key
+        self._signing_secret = signing_secret
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
@@ -77,6 +121,17 @@ class _ApiKeyMiddleware(BaseHTTPMiddleware):
                 request.headers.get("X-API-Key", "")
                 or request.query_params.get("api_key", "")
             )
+            # A signed job URL is the preferred path: it is per-user (minted only
+            # after Clerk auth upstream), scoped to one job, and expires. Checked
+            # first so a valid signature needs no key at all.
+            if self._signing_secret and _verify_job_signature(
+                path,
+                request.query_params.get("exp", ""),
+                request.query_params.get("sig", ""),
+                self._signing_secret,
+            ):
+                return await call_next(request)
+
             # Use constant-time comparison to avoid timing-based key enumeration.
             import hmac as _hmac
             if not provided or not _hmac.compare_digest(provided, self._key):
@@ -356,8 +411,13 @@ def create_app(
     # Leave unset (or empty) for local/dev use — all routes are open.
     _api_key = os.getenv("CNSTRUCT_API_KEY", "").strip()
     if _api_key:
-        app.add_middleware(_ApiKeyMiddleware, api_key=_api_key)
-        _api_logger.info("API key authentication enabled.")
+        _sign_secret = os.getenv("CNSTRUCT_PRO_SIGNING_SECRET", "").strip()
+        app.add_middleware(_ApiKeyMiddleware, api_key=_api_key,
+                           signing_secret=_sign_secret)
+        _api_logger.info(
+            "API key authentication enabled.%s",
+            "  Signed job URLs accepted." if _sign_secret else "",
+        )
 
     def _dashboard_html() -> str:
         return """<!doctype html>
