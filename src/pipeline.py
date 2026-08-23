@@ -345,11 +345,18 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         model: str = "claude-sonnet-4-5-20250929",
         ocr: bool = False,
         trial_tag: Optional[str] = None,
-        progress_cb=None) -> None:
+        progress_cb=None,
+        render_only: bool = False) -> None:
     """
     progress_cb(stage, message, pct, page_current=None, page_total=None)
     Called at key pipeline milestones so callers can stream progress to the UI.
     Pass None to disable (CLI/regression mode).
+
+    render_only stops after the pages are rasterised, before the extractor is
+    built. Rendering is pure PyMuPDF and costs nothing; everything after it
+    calls the model and bills Anthropic credits. Splitting there lets a user
+    upload a set, page through it and pick which sheets are worth extracting
+    before spending anything.
     """
 
     def _progress(stage: str, message: str, pct: int, page_current=None, page_total=None):
@@ -372,6 +379,12 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     _progress("rendering_pdf", "Rendering PDF pages…", 5)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
+
+    if render_only:
+        # Stop before make_extractor(): from here on every page costs credits.
+        _progress("rendered", f"Rendered {len(page_artifacts)} page(s)", 100,
+                  page_current=len(page_artifacts), page_total=len(page_artifacts))
+        return
 
     # Route all LLM diagnostics into out/<job>/debug for reproducible triage.
     # This keeps failure artifacts next to outputs, which makes regression

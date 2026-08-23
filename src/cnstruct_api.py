@@ -180,6 +180,9 @@ class JobOut(BaseModel):
     updated_at: Optional[str] = None
     model: Optional[str] = None
     ocr: Optional[bool] = None
+    # Pages rendered to PNG so far. The sheet viewer keys its tabs off this:
+    # before extraction there are no rows to infer page numbers from.
+    page_count: Optional[int] = None
 
 
 class AddendumIn(BaseModel):
@@ -318,6 +321,24 @@ def _parse_pages_arg(pages: str) -> Optional[List[int]]:
     return sorted(set(out)) if out else None
 
 
+def _rendered_page_count(out_dir: Any) -> Optional[int]:
+    """How many pages have been rasterised for this job, or None.
+
+    Counted off disk rather than stored: rendering happens in a worker, and the
+    viewer needs the number as soon as the PNGs land — including for a
+    render-only job, which never produces the rows the count used to come from.
+    """
+    if not out_dir:
+        return None
+    try:
+        pages_dir = Path(str(out_dir)) / "pages"
+        if not pages_dir.is_dir():
+            return None
+        return sum(1 for f in pages_dir.glob("page_*.png"))
+    except OSError:
+        return None
+
+
 def _job_to_out(job: Dict[str, Any]) -> JobOut:
     # Provide a human-readable failure reason from the error field (item 3)
     error_str = job.get("error")
@@ -334,6 +355,7 @@ def _job_to_out(job: Dict[str, Any]) -> JobOut:
         updated_at=job.get("updated_at"),
         model=job.get("model"),
         ocr=bool(job.get("ocr", False)),
+        page_count=_rendered_page_count(job.get("out_dir")),
     )
 
 
@@ -1549,6 +1571,7 @@ def create_app(
         model: str = Form("claude-sonnet-4-5-20250929"),
         ocr: bool = Form(False),
         pages: str = Form(""),
+        extract: bool = Form(True),
     ) -> JobOut:
         # ── Rate limiting ─────────────────────────────────────────────────────
         _max_uploads_per_hour = int(os.getenv("CNSTRUCT_MAX_UPLOADS_PER_HOUR", "20"))
@@ -1648,6 +1671,7 @@ def create_app(
                 model=model,
                 redis_url=execution_redis_url,
                 queue_name=queue_name,
+                render_only=not extract,
             )
             if preview_mode:
                 store.update_job_status(job_id, "processing", message=f"Running in local preview ({rq_id})")
@@ -1662,6 +1686,62 @@ def create_app(
         if not fresh:
             raise HTTPException(status_code=500, detail="Job created but metadata read failed")
         return _job_to_out(fresh)
+
+    @app.post("/api/v1/jobs/{job_id}/extract", response_model=JobOut)
+    def extract_job(job_id: str) -> JobOut:
+        """Run extraction on a job whose sheets are already rendered.
+
+        The second half of the split upload: rendering is free, everything from
+        here calls the model and bills credits, so it happens only when the user
+        asks for it — after they have looked at the sheets and, if they want,
+        narrowed the page range.
+
+        Idempotent enough to be safe from a button: a job already extracting is
+        left alone rather than queued twice, which would double the bill.
+        """
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        status = str(row.get("status") or "")
+        if status in ("queued", "processing"):
+            return _job_to_out(row)
+        if status not in ("rendered", "completed", "failed"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Job is '{status}' — wait for the sheets to finish rendering.",
+            )
+        if not _rendered_page_count(row.get("out_dir")):
+            raise HTTPException(
+                status_code=409,
+                detail="No rendered pages for this job yet.",
+            )
+
+        try:
+            rq_id = enqueue_pipeline_job(
+                job_id=job_id,
+                db_path=str(db_path),
+                out_root=str(out_root),
+                model=str(row.get("model") or "claude-sonnet-4-5-20250929"),
+                redis_url=execution_redis_url,
+                queue_name=queue_name,
+                render_only=False,
+            )
+        except Exception as exc:
+            _api_logger.exception("Queue enqueue failed for extract %s", job_id)
+            store.update_job_status(job_id, "failed",
+                                    message="Queue enqueue failed", error=str(exc))
+            raise HTTPException(status_code=500,
+                                detail="Failed to queue extraction. Please try again.")
+
+        if preview_mode:
+            store.update_job_status(job_id, "processing",
+                                    message=f"Extracting ({rq_id})")
+        else:
+            store.update_job_status(job_id, "queued",
+                                    message=f"Queued on {queue_name} ({rq_id})")
+        fresh = store.get_job(job_id)
+        return _job_to_out(fresh or row)
 
     @app.get("/api/v1/jobs/{job_id}", response_model=JobOut)
     def get_job(job_id: str) -> JobOut:

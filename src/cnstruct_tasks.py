@@ -73,7 +73,8 @@ def request_shutdown() -> None:
     logger.info("Worker: graceful shutdown requested — will stop after current job.")
 
 
-def process_job(job_id: str, db_path: str, out_root: str, model: str) -> None:
+def process_job(job_id: str, db_path: str, out_root: str, model: str,
+                render_only: bool = False) -> None:
     """
     RQ worker entrypoint for one Cnstruct extraction job.
 
@@ -110,7 +111,8 @@ def process_job(job_id: str, db_path: str, out_root: str, model: str) -> None:
         return
 
     try:
-        _run_job(store, job_id, pdf_path, out_dir, pages, ocr, model_name, worker_pid, pdf_name=pdf_path.name)
+        _run_job(store, job_id, pdf_path, out_dir, pages, ocr, model_name, worker_pid,
+                 pdf_name=pdf_path.name, render_only=render_only)
     finally:
         _job_semaphore.release()
 
@@ -125,6 +127,7 @@ def _run_job(
     model_name: str,
     worker_pid: int,
     pdf_name: str = "",
+    render_only: bool = False,
 ) -> None:
     """Inner job runner with heartbeat thread, progress callbacks, and metrics."""
 
@@ -217,6 +220,7 @@ def _run_job(
             model=model_name,
             ocr=ocr,
             progress_cb=_progress_cb,
+            render_only=render_only,
         )
         if _timed_out.is_set():
             # Timeout fired while pipeline was running — don't overwrite failed status
@@ -244,6 +248,16 @@ def _run_job(
             finished_at=datetime.now(timezone.utc).isoformat(),
             **_token_metrics,
         )
+        if render_only:
+            # Rendered but not extracted. A distinct state on purpose: the user
+            # can open the sheets now, and "completed" would wrongly imply a
+            # barlist exists.
+            store.update_job_status(
+                job_id, "rendered",
+                message="Sheets ready — review them, then generate the barlist")
+            logger.info("process_job: rendered %s in %.1fs (no extraction)",
+                        job_id, elapsed)
+            return
         store.update_job_status(job_id, "completed", message="Ready for review")
         logger.info(
             "process_job: completed %s in %.1fs  llm_calls=%d  tokens=%d",

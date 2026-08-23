@@ -20,6 +20,7 @@ def enqueue_pipeline_job(
     model: str,
     redis_url: str,
     queue_name: str = DEFAULT_QUEUE_NAME,
+    render_only: bool = False,
 ) -> str:
     """
     Enqueue a pipeline job on Redis/RQ or local thread.
@@ -33,7 +34,7 @@ def enqueue_pipeline_job(
         task_id = f"local-{uuid.uuid4().hex[:12]}"
         t = threading.Thread(
             target=_local_job_wrapper,
-            args=(task_id, job_id, db_path, out_root, model),
+            args=(task_id, job_id, db_path, out_root, model, render_only),
             name=f"cnstruct-{job_id}",
             daemon=True,
         )
@@ -58,6 +59,7 @@ def enqueue_pipeline_job(
         db_path,
         out_root,
         model,
+        render_only,
         job_timeout="6h",
         result_ttl=86400,
         failure_ttl=604800,
@@ -65,11 +67,12 @@ def enqueue_pipeline_job(
     return str(job.id)
 
 
-def _local_job_wrapper(task_id: str, job_id: str, db_path: str, out_root: str, model: str) -> None:
+def _local_job_wrapper(task_id: str, job_id: str, db_path: str, out_root: str,
+                       model: str, render_only: bool = False) -> None:
     """Wraps process_job so we can clean up the thread registry when done."""
     from .cnstruct_tasks import process_job
     try:
-        process_job(job_id, db_path, out_root, model)
+        process_job(job_id, db_path, out_root, model, render_only=render_only)
     finally:
         with _threads_lock:
             _active_threads.pop(task_id, None)
