@@ -31,6 +31,7 @@ Conservative by design:
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, Optional, Tuple
 
 from .param_extract import normalize_dim
@@ -44,9 +45,8 @@ logger = logging.getLogger(__name__)
 # always returns inches, so "ft" keys divide by 12. Param names refer to the
 # archetype schema's properties (verbatim dimension strings).
 #
-# Only plans whose governing dims are plain scalars in the schema are mapped.
-# CAGE_DRILLED_PIER needs nested reads (vertical_bars.count, ring spacing) —
-# wire it once the scalar path is proven on pads/vaults.
+# Plans whose governing inputs go beyond the flat scalars also register an
+# _EXTRA_BUILDERS entry for the nested reads (mat arrays, ring spacing, ...).
 # ---------------------------------------------------------------------------
 _PLAN_PARAM_MAP: Dict[str, Tuple[str, Dict[str, Tuple[str, str]]]] = {
     "VISTA_EQUIPMENT_PAD": (
@@ -79,6 +79,13 @@ _PLAN_PARAM_MAP: Dict[str, Tuple[str, Dict[str, Tuple[str, str]]]] = {
             "W_ft": ("outside_width", "ft"),
             "H_ft": ("overall_height", "ft"),
             "T_in": ("wall_thickness", "in"),
+        },
+    ),
+    "CAGE_DRILLED_PIER": (
+        "drilled_shaft_cage",
+        {
+            "cage_depth_ft": ("cage_depth", "ft"),
+            "hole_diameter_ft": ("hole_diameter", "ft"),
         },
     ),
 }
@@ -143,9 +150,69 @@ def _rect_vault_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+# A stated bar count immediately preceding a size token: "8 #5 VERT",
+# "(8) #5", "8-#5", "12 - #8 EQ SP". The count must come BEFORE the size, so
+# a spacing ("#5 @ 12") can never be misread as a count.
+_COUNT_BEFORE_SIZE_RE = re.compile(r"\(?\b(\d{1,3})\)?\s*[-–]?\s*#\s*\d")
+
+
+def _stated_count(entry: Dict[str, Any]) -> Optional[int]:
+    """Bar count explicitly written in a callout, or None.
+
+    Deliberately does NOT derive a count from circumference ÷ spacing: for a
+    circular cage that requires a bar-circle/cover convention which is still
+    an open question (DANE_QUESTIONS C). Missing stays missing — the solver
+    then refuses rather than running on an invented count.
+    """
+    for key in ("verbatim", "distribution"):
+        m = _COUNT_BEFORE_SIZE_RE.search(str(entry.get(key) or ""))
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 200:
+                return n
+    return None
+
+
+def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Nested reads for the drilled-shaft cage.
+
+    The schema captures vertical_bars/rings as verbatim callout arrays, while
+    solve_cage() wants a longitudinal COUNT, a bar size and a ring spacing.
+    Size and spacing map straight across; the count is parsed from the callout
+    text when the drawing states it (cage sections normally do: "8 #5 VERT").
+    """
+    out: Dict[str, Any] = {}
+    verts = _first_mat(params.get("vertical_bars"))
+    if verts:
+        size = str(verts.get("bar_size") or "").strip()
+        if size:
+            out["vert_bar_size"] = size
+        count = _stated_count(verts)
+        if count is not None:
+            out["vert_count"] = count
+        else:
+            logger.info(
+                "param_solver_bridge: cage vertical count not stated in %r — "
+                "omitted (solver will refuse rather than infer)",
+                verts.get("verbatim"),
+            )
+    rings = _first_mat(params.get("rings"))
+    if rings:
+        spacing = normalize_dim(rings.get("spacing"))
+        if spacing is not None and spacing > 0:
+            out["ring_spacing_in"] = round(spacing, 2)
+        # NOTE: the drawing's ring SIZE is read here but cannot be passed on —
+        # solve_cage() hardcodes #4 hoops and takes no ring-size argument.
+        # That mismatch is DANE_QUESTIONS C17 ("engine hardcodes #4; drawing
+        # and gold say #5"). When the solver gains the parameter, map it here.
+    return out
+
+
 # Per-plan builders for inputs beyond the flat alias map (nested schema reads).
 _EXTRA_BUILDERS = {
     "VISTA_RECT_VAULT": _rect_vault_extras,
+    "CAGE_DRILLED_PIER": _cage_extras,
 }
 
 

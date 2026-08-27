@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from src.param_solver_bridge import archetype_for_plan, params_to_solver_dims
-from src.parametric_plans import best_label_match
+from src.parametric_plans import best_label_match, solve_by_code
 from src.parametric_dispatcher import apply_parametric_solvers
 
 
@@ -175,3 +175,70 @@ def test_dispatcher_without_extractor_behaves_as_before():
     s = out["structures"][0]
     assert s.get("rebar_callouts") == []
     assert "param_extraction" not in s
+
+
+# ── 4. drilled-shaft cage (nested reads + stated count) ──────────────────────
+
+def _cage_params(**over):
+    p = {
+        "structure_label": "DRILLED PIER CAGE",
+        "cage_depth": "5ft",
+        "hole_diameter": "3ft",
+        "vertical_bars": [{"bar_size": "#5", "verbatim": "8 #5 VERT EQ SP",
+                           "evidence_view": "SECTION A"}],
+        "rings": [{"bar_size": "#4", "spacing": '16" O.C.',
+                   "verbatim": '#4 RINGS @ 16" O.C.', "evidence_view": "SECTION A"}],
+    }
+    p.update(over)
+    return p
+
+
+def test_cage_bridge_reads_nested_count_size_and_spacing():
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", _cage_params())
+    assert dims == {
+        "cage_depth_ft": 5.0,
+        "hole_diameter_ft": 3.0,
+        "vert_bar_size": "#5",
+        "vert_count": 8,
+        "ring_spacing_in": 16.0,
+    }
+    assert archetype_for_plan("CAGE_DRILLED_PIER") == "drilled_shaft_cage"
+
+
+@pytest.mark.parametrize("verbatim,expected", [
+    ("8 #5 VERT EQ SP", 8),
+    ("(12) #8 VERTICALS", 12),
+    ("6-#6 LONGITUDINAL", 6),
+    ("10 - #7 VERT BARS", 10),
+])
+def test_cage_count_parsed_from_stated_forms(verbatim, expected):
+    p = _cage_params(vertical_bars=[{"bar_size": "#5", "verbatim": verbatim,
+                                     "evidence_view": "SEC"}])
+    assert params_to_solver_dims("CAGE_DRILLED_PIER", p)["vert_count"] == expected
+
+
+def test_cage_spacing_is_never_mistaken_for_a_count():
+    # "#5 @ 12" states a spacing, not a count: the number follows the size.
+    p = _cage_params(vertical_bars=[{"bar_size": "#5", "verbatim": '#5 VERTICALS @ 12" O.C.',
+                                     "evidence_view": "SEC"}])
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
+    assert "vert_count" not in dims
+
+
+def test_cage_without_stated_count_refuses_rather_than_inferring():
+    p = _cage_params(vertical_bars=[{"bar_size": "#5", "verbatim": '#5 VERTICALS @ 12" O.C.',
+                                     "evidence_view": "SEC"}])
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
+    # Deriving a count from circumference/spacing needs a bar-circle convention
+    # that is still open (DANE_QUESTIONS C) — the solver must decline.
+    assert solve_by_code("CAGE_DRILLED_PIER", dims) is None
+
+
+def test_cage_solver_runs_from_bridged_dims():
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", _cage_params())
+    result = solve_by_code("CAGE_DRILLED_PIER", dims)
+    assert result is not None
+    rows = result.bar_rows
+    qty_size = {(int(r["quantity"]), r["bar_size"]) for r in rows}
+    assert (8, "#5") in qty_size                      # 8 stated verticals
+    assert (4, "#4") in qty_size                      # floor(60/16)+1 hoops
