@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Optional, Literal, Tuple, List
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 # ── Step 1 element types ─────────────────────────────────────────────────────
 # Expanded to cover all RC items an estimator/detailer would flag.
@@ -133,6 +133,43 @@ class FieldConflict(BaseModel):
     reason: Optional[str] = None
 
 
+# ── Bar shape routing key ────────────────────────────────────────────────────
+# The eight canonical shape_type values already documented on BarRecord and
+# emitted by the extraction prompt (see prompts_bar_takeoff_archetypes.py).
+# Seven of them route directly to a cut-length calculator branch via
+# rebar_calculator._SHAPE_TO_BEND_CHART; "unknown" is the explicit
+# I-could-not-tell value that falls through to legacy keyword inference.
+ShapeType = Literal[
+    "straight",
+    "l_bar",
+    "bent_type_2",
+    "bent_type_11",
+    "bent_type_27",
+    "circular_hoop",
+    "rectangular_hoop",
+    "unknown",
+]
+
+# Legacy in-repo aliases -> canonical value.
+#
+# These are NOT new values: they are the shape_type strings the parametric
+# standard-plan solvers and older prompt examples already emit today
+# (caltrans_headwall.py, caltrans_d89b_headwall.py, prompts_bar_takeoff_*).
+# They are folded onto their canonical equivalents so that tightening the
+# type does not reject rows the pipeline legitimately produces.
+#
+# Note this mapping runs at BarRecord construction, which is strictly
+# DOWNSTREAM of generate_full_barlist(); the calculator never sees it and its
+# routing is unaffected.
+_SHAPE_TYPE_ALIASES: dict[str, str] = {
+    "c_bar":     "bent_type_11",   # C-bar / J-bar, type 11
+    "j_bar":     "bent_type_11",
+    "u_bar":     "bent_type_2",    # U-bar / spreader, type 2
+    "s_standee": "bent_type_27",   # standee, type 27
+    "standee":   "bent_type_27",
+}
+
+
 # ── Milestone 3: Bar takeoff schema ──────────────────────────────────────────
 class BarRecord(BaseModel):
     """
@@ -194,7 +231,7 @@ class BarRecord(BaseModel):
     #   "circular_hoop"    → π × OD + lap_in
     #   "rectangular_hoop" → 2(A+B) + lap_in − 4× stirrup_per_90 deductions
     #   None / "unknown"   → legacy keyword inference (existing path)
-    shape_type: Optional[str] = None         # First-class shape routing key
+    shape_type: Optional[ShapeType] = None   # First-class shape routing key
 
     # ── Bend chart (Step 6) ──────────────────────────────────────────────────
     bar_shape: Optional[str] = None           # "straight", "u_bar", "right_angle"
@@ -250,3 +287,25 @@ class BarRecord(BaseModel):
     conflict_summary: Optional[str] = None
     source_evidence_json: Optional[str] = None
     field_conflicts_json: Optional[str] = None
+
+    @field_validator("shape_type", mode="before")
+    @classmethod
+    def _canonicalize_shape_type(cls, v: object) -> object:
+        """
+        Normalize shape_type before Literal validation.
+
+        Accepts the casing/whitespace variants and the legacy in-repo aliases
+        (see _SHAPE_TYPE_ALIASES) that the parametric solvers already emit,
+        and treats blank/whitespace-only as "not stated" (None) exactly as
+        before. Anything else — a typo like "circluar_hoop" — now raises a
+        ValidationError instead of silently falling through to legacy
+        keyword inference.
+        """
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            return v  # let pydantic report the type error
+        key = v.strip().lower()
+        if not key:
+            return None
+        return _SHAPE_TYPE_ALIASES.get(key, key)
