@@ -7,7 +7,7 @@ import logging
 import csv
 import os
 
-from .ingest import render_pdf_to_pages, ocr_words_for_page
+from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_space
 from .region_propose import propose_regions
 from .llm_claude import ClaudeExtractor, make_extractor
 from .validate import attach
@@ -501,7 +501,21 @@ def run(pdf: Path, out_dir: Path, job_id: str,
 
         # Propose candidate regions (bboxes) likely to contain rebar/structure info
         # using keyword hits on word boxes like rebar terms, structure terms, bar sizes, etc.
-        regions = propose_regions(p.words, p.width, p.height, page_number=p.page_number)
+        #
+        # propose_regions() measures against the rendered page in PIXELS (p.width /
+        # p.height) and its output is fed straight to crop() on the page IMAGE, so
+        # the word bboxes must be in pixel space too. PyMuPDF/pdfplumber words are
+        # in PDF POINTS; OCR words are already pixels. words_to_pixel_space()
+        # scales the former and passes the latter through.
+        #
+        # Deliberately NOT assigned back to p.words: every other consumer on this
+        # page (cross-page resolver, candidate-line collection, bar takeoff) reads
+        # p.words in its original space and is internally consistent there.
+        # Rewriting it here would change their behaviour, which is out of scope.
+        region_words = words_to_pixel_space(
+            p.words, p.page_width_pt, p.page_height_pt, p.width, p.height,
+        )
+        regions = propose_regions(region_words, p.width, p.height, page_number=p.page_number)
         logger.info(f"Page {p.page_number}: Proposed {len(regions)} regions")
 
         # Region extraction: crop each proposed region and ask Claude to return structured JSON.

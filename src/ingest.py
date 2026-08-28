@@ -164,6 +164,19 @@ class PageArtifact:
     height: int
     words: List[Dict[str, Any]]
     is_scanned: bool = False
+    # Source page size in PDF POINTS (1 pt = 1/72 in), captured at render time.
+    #
+    # Why this is stored rather than recomputed from a DPI constant: the render
+    # DPI is not fixed. render_pdf_to_pages() raises it per page for small
+    # sheets (min_longest_px / min_shortest_px), and _enhance_low_dpi_page()
+    # can replace the render entirely with an extracted embedded raster whose
+    # dimensions have no relation to any DPI setting. The only reliable scale
+    # factor is (rendered pixels / page points), measured from the actual
+    # artifacts, so both halves of that ratio are recorded here.
+    #
+    # 0.0 means "unknown" — callers must then leave coordinates untouched.
+    page_width_pt: float = 0.0
+    page_height_pt: float = 0.0
 
 def render_pdf_to_pages(
     pdf_path: Path,
@@ -237,9 +250,118 @@ def render_pdf_to_pages(
             width=final_w,
             height=final_h,
             words=words,
-            is_scanned=False
+            is_scanned=False,
+            page_width_pt=float(r.width),
+            page_height_pt=float(r.height),
         ))
     return artifacts
+
+# ---------------------------------------------------------------------------
+# Word coordinate spaces
+# ---------------------------------------------------------------------------
+# This module emits word bboxes in TWO different coordinate spaces, and mixing
+# them silently produces crops of the wrong part of the page:
+#
+#   POINT-space (PDF user units, 1 pt = 1/72 in) — bboxes come straight from
+#     the PDF text layer and are bounded by page.rect:
+#       render_pdf_to_pages()            source="pdf"
+#       extract_words_from_page_pdfplumber()  source="pdfplumber"
+#
+#   PIXEL-space (rendered page image) — bboxes are measured on the PNG that
+#     render_pdf_to_pages() wrote, so they are already bounded by the image:
+#       ocr_words_for_page()             source="ocr"
+#       ocr_words_for_page_surya()       source="surya"
+#
+# Anything that crops the rendered page image needs PIXEL-space boxes.
+# ---------------------------------------------------------------------------
+
+# Word sources whose bboxes are in PDF points and therefore need scaling.
+POINT_SPACE_WORD_SOURCES = frozenset({"pdf", "pdfplumber"})
+
+# Word sources already measured on the rendered image — never rescale these.
+PIXEL_SPACE_WORD_SOURCES = frozenset({"ocr", "surya"})
+
+
+def words_to_pixel_space(
+    words: List[Dict[str, Any]],
+    page_width_pt: float,
+    page_height_pt: float,
+    image_width_px: int,
+    image_height_px: int,
+) -> List[Dict[str, Any]]:
+    """
+    Return *words* with every POINT-space bbox scaled into the rendered page's
+    PIXEL space. Words already in pixel space are passed through unchanged.
+
+    The scale factors are derived from the measured artifacts:
+
+        scale_x = image_width_px  / page_width_pt
+        scale_y = image_height_px / page_height_pt
+
+    and NOT from a DPI constant. The render DPI varies per page (small sheets
+    are rendered higher so callouts stay legible) and _enhance_low_dpi_page()
+    may substitute an embedded raster of unrelated size, so a hard-coded
+    300/72 would be wrong on exactly the pages that matter most. x and y are
+    scaled independently because an enhanced raster need not preserve the
+    page's aspect ratio.
+
+    Pass-through (returns the input unchanged) when the transform cannot be
+    trusted: missing page dimensions, non-positive image dimensions, or a word
+    whose source is not a known point space. Unknown sources are left alone
+    deliberately — silently scaling coordinates that were already pixels is
+    the more damaging failure.
+
+    Idempotent: a word already converted by this function is left alone on a
+    second call. Input is never mutated; converted words are shallow copies.
+    """
+    if page_width_pt <= 0 or page_height_pt <= 0:
+        logger.debug(
+            "words_to_pixel_space: page size unknown (%.3f x %.3f pt) — "
+            "returning words unchanged.", page_width_pt, page_height_pt,
+        )
+        return words
+    if image_width_px <= 0 or image_height_px <= 0:
+        logger.debug(
+            "words_to_pixel_space: image size invalid (%s x %s px) — "
+            "returning words unchanged.", image_width_px, image_height_px,
+        )
+        return words
+
+    scale_x = float(image_width_px) / float(page_width_pt)
+    scale_y = float(image_height_px) / float(page_height_pt)
+
+    out: List[Dict[str, Any]] = []
+    converted = 0
+    for w in words:
+        source = str(w.get("source") or "")
+        bbox = w.get("bbox")
+        if source not in POINT_SPACE_WORD_SOURCES or not bbox or len(bbox) != 4:
+            out.append(w)
+            continue
+        # Idempotent: a word this function already converted carries
+        # bbox_space="pixel" while keeping its original source, so a second
+        # call must not scale it again.
+        if w.get("bbox_space") == "pixel":
+            out.append(w)
+            continue
+        x0, y0, x1, y1 = (float(v) for v in bbox)
+        scaled = dict(w)
+        scaled["bbox"] = [x0 * scale_x, y0 * scale_y, x1 * scale_x, y1 * scale_y]
+        # Record the space so a later consumer cannot double-convert.
+        scaled["bbox_space"] = "pixel"
+        scaled["bbox_source_space"] = source
+        out.append(scaled)
+        converted += 1
+
+    if converted:
+        logger.debug(
+            "words_to_pixel_space: scaled %d/%d word bbox(es) by "
+            "(%.4f, %.4f) [page %.1fx%.1f pt -> image %dx%d px]",
+            converted, len(words), scale_x, scale_y,
+            page_width_pt, page_height_pt, image_width_px, image_height_px,
+        )
+    return out
+
 
 def ocr_words_for_page(image_path: Path) -> List[Dict[str, Any]]:
     import pytesseract
