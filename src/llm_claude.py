@@ -365,6 +365,13 @@ class ClaudeExtractor:
         self.token_usage_log: list[Dict[str, Any]] = []  # per-call usage records
         self._exact_cache_enabled = str(os.getenv("VISTA_LLM_EXACT_CACHE", "1")).strip().lower() not in {"0", "false", "no"}
         self._exact_cache_dir = Path(os.getenv("VISTA_LLM_CACHE_DIR", "out/llm_exact_cache"))
+        # Persist the exact image bytes sent to the API alongside each call so a
+        # run can be replayed/evaluated offline. Content-addressed, so repeated
+        # sends of one page image cost a single file. VISTA_DEBUG_SAVE_IMAGES=0
+        # keeps every metadata field (digest included) but skips the payload.
+        self._debug_save_images = str(
+            os.getenv("VISTA_DEBUG_SAVE_IMAGES", "1")
+        ).strip().lower() not in {"0", "false", "no"}
 
     def _exact_cache_path(self, prompt: str, image_b64: str, media_type: str, max_tokens: int) -> tuple[Path, Dict[str, str]]:
         prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
@@ -497,6 +504,98 @@ class ClaudeExtractor:
         with open(p, "w", encoding="utf-8") as f:
             f.write(content)
 
+    def _write_debug_bytes(self, rel_path: str, payload: bytes) -> None:
+        if self.debug_dir is None:
+            return
+        p = self.debug_dir / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(payload)
+
+    # Media type -> file extension for the saved image payload.
+    _MEDIA_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+
+    def _save_call_image(self, image_b64: str, media_type: str) -> Optional[Dict[str, Any]]:
+        """
+        Persist the EXACT bytes handed to the API, content-addressed.
+
+        The same page image is sent by several calls on a page (page map, bar
+        takeoff, remediation, legend), so the payload is written once to
+        debug/images/<sha256>.<ext> and every call's request.json references it
+        by digest. That keeps a replay bit-exact without storing the same
+        250KB page ten times.
+
+        Set VISTA_DEBUG_SAVE_IMAGES=0 to skip writing the bytes; the digest and
+        every other field are still recorded, so calls stay identifiable.
+
+        Returns the reference dict, or None when there is no debug dir.
+        """
+        if self.debug_dir is None:
+            return None
+        try:
+            raw = base64.b64decode(image_b64)
+        except Exception as exc:
+            logger.warning("Could not decode image payload for debug capture: %s", exc)
+            return None
+
+        digest = hashlib.sha256(raw).hexdigest()
+        ext = self._MEDIA_EXT.get(media_type, "bin")
+        rel = f"images/{digest}.{ext}"
+        ref: Dict[str, Any] = {
+            "path": rel,
+            "sha256": digest,
+            "bytes": len(raw),
+            "media_type": media_type,
+            "saved": False,
+        }
+        if not self._debug_save_images:
+            return ref
+        target = self.debug_dir / rel
+        # Content-addressed: identical bytes produce an identical path, so an
+        # existing file is already the correct payload.
+        if not target.exists():
+            try:
+                self._write_debug_bytes(rel, raw)
+            except Exception as exc:
+                logger.warning("Could not write debug image %s: %s", rel, exc)
+                return ref
+        ref["saved"] = True
+        return ref
+
+    def _write_call_result(
+        self,
+        slug: str,
+        *,
+        context: str,
+        cache_hit: bool,
+        stop_reason: Optional[str],
+        usage: Optional[Dict[str, Any]] = None,
+        requested_at: Optional[str] = None,
+        outcome: str = "ok",
+    ) -> None:
+        """
+        Write calls/<slug>/result.json — the outcome half of the call record.
+
+        Kept separate from request.json so that a call which dies mid-flight
+        still leaves a complete, already-written request behind.
+        """
+        self._write_debug_file(
+            f"calls/{slug}/result.json",
+            json.dumps(
+                {
+                    "context": context,
+                    "slug": slug,
+                    "outcome": outcome,
+                    "cache_hit": cache_hit,
+                    "stop_reason": stop_reason,
+                    "usage": usage or {},
+                    "requested_at": requested_at,
+                    "completed_at": datetime.now().isoformat(),
+                },
+                indent=2,
+            ),
+        )
+
     def _append_error_csv(self, row: Dict[str, Any]) -> None:
         """
         Append one line to debug/errors.csv for quick triage across all calls.
@@ -525,19 +624,52 @@ class ClaudeExtractor:
         media_type, img, img_bytes = _encode_image_for_api(image)
         slug = self._call_slug(context)
         cache_path, cache_meta = self._exact_cache_path(prompt, img, media_type, max_tokens)
-        # Save request metadata (not base64 image bytes to keep files small).
+        requested_at = datetime.now().isoformat()
+
+        # ── Replayable call capture ────────────────────────────────────────
+        # Everything needed to reconstruct this exact request offline:
+        #   prompt.txt        the COMPLETE prompt (request.json keeps a preview
+        #                     only; the prompt is assembled at runtime from the
+        #                     archetype planner and can run tens of KB)
+        #   images/<sha>.<ext>  the EXACT bytes handed to the API
+        #   request.json      model / max_tokens / temperature / media type /
+        #                     image w,h,bytes / digests / timestamp
+        # No credential is written here — the client holds the API key and it
+        # never enters these artifacts.
+        self._write_debug_file(f"calls/{slug}/prompt.txt", prompt)
+        image_ref = self._save_call_image(img, media_type)
+
+        # image.size is the PIL image handed in; _encode_image_for_api may have
+        # downscaled it, so record BOTH — the encoded size is what the model saw.
+        encoded_w, encoded_h = image.size[0], image.size[1]
+        try:
+            with Image.open(BytesIO(base64.b64decode(img))) as _enc:
+                encoded_w, encoded_h = _enc.size
+        except Exception:
+            pass  # metadata only; never break a call over debug capture
+
         self._write_debug_file(
             f"calls/{slug}/request.json",
             json.dumps(
                 {
                     "context": context,
+                    "slug": slug,
+                    "requested_at": requested_at,
                     "model": self.model,
                     "max_tokens": max_tokens,
                     "temperature": 0.0,
-                    "image_size": {"w": image.size[0], "h": image.size[1]},
+                    # Size of the PIL image passed in by the caller.
+                    "source_image_size": {"w": image.size[0], "h": image.size[1]},
+                    # Size actually encoded and sent (post any downscale).
+                    "image_size": {"w": encoded_w, "h": encoded_h},
                     "image_media_type": media_type,
                     "image_bytes": img_bytes,
+                    "image_sha256": (image_ref or {}).get("sha256"),
+                    "image_path": (image_ref or {}).get("path"),
+                    "image_saved": (image_ref or {}).get("saved", False),
                     "prompt_chars": len(prompt),
+                    "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                    "prompt_path": "prompt.txt",
                     "prompt_preview": prompt[:2000],
                     "exact_cache_enabled": self._exact_cache_enabled,
                     "exact_cache_key": cache_meta["cache_key"],
@@ -572,6 +704,14 @@ class ClaudeExtractor:
                     indent=2,
                 ),
             )
+            self._write_call_result(
+                slug,
+                context=context,
+                cache_hit=True,
+                stop_reason=self._last_stop_reason,
+                usage={"input_tokens": 0, "output_tokens": 0, "total": 0, "cached": True},
+                requested_at=requested_at,
+            )
             logger.info("%s: exact cache hit (%s).", context, cache_meta["cache_key"][:12])
             return dict(cached_payload["data"])
         # Provider call seam.
@@ -601,6 +741,14 @@ class ClaudeExtractor:
                     "error_type": "NoResponse",
                     "error_message": "",
                 }
+            )
+            self._write_call_result(
+                slug,
+                context=context,
+                cache_hit=False,
+                stop_reason=None,
+                requested_at=requested_at,
+                outcome="no_response",
             )
             return {"structures": []}
 
@@ -632,6 +780,20 @@ class ClaudeExtractor:
         self._write_debug_file(
             f"calls/{slug}/usage.json",
             json.dumps(_usage_record, indent=2),
+        )
+        self._write_call_result(
+            slug,
+            context=context,
+            cache_hit=False,
+            stop_reason=self._last_stop_reason,
+            usage={
+                "input_tokens": _in_toks,
+                "output_tokens": _out_toks,
+                "total": _call_tokens,
+                "running_total": self._tokens_used,
+                "cached": False,
+            },
+            requested_at=requested_at,
         )
         logger.debug(
             "%s: tokens this call=%d (in=%d out=%d), running total=%d",
