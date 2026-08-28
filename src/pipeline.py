@@ -376,6 +376,24 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         except Exception as e:
             logger.warning("Could not reset page routing debug file %s: %s", page_routing_csv, e)
 
+    # Snapshot the exact configuration this run executed under, before any work
+    # happens. Purely observational — it reads env/git and changes no default.
+    try:
+        from .run_config import collect_run_config, write_run_config
+        _cfg_path = write_run_config(
+            out_dir,
+            collect_run_config(
+                model=model, pdf=pdf, out_dir=out_dir, job_id=job_id,
+                dpi=dpi, ocr=ocr,
+                extra={"pages_filter": list(pages) if pages else None,
+                       "render_only": render_only},
+            ),
+        )
+        if _cfg_path:
+            logger.info("Run configuration recorded: %s", _cfg_path)
+    except Exception as _cfg_err:
+        logger.warning("Run config capture failed (non-fatal): %s", _cfg_err)
+
     _progress("rendering_pdf", "Rendering PDF pages…", 5)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
