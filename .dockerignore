@@ -18,8 +18,17 @@ tests/
 docs/
 research/
 excel/
-gold/
 scripts/
+
+# Eval-only corpora. `gold/` alone does NOT match these: .dockerignore
+# patterns are relative to the build-context root, so it only ever matched a
+# top-level gold/ directory that does not exist. The result was 1.5 GB of gold
+# PDFs uploaded to the builder on EVERY deploy (context hit 1.14 GB and climbing
+# as the Box corpus grows). Nothing under data/gold or data/standards is read by
+# the serving API — only the eval harnesses (archetype_eval, vlm_eval,
+# regression), which run locally.
+data/gold/
+data/standards/
 notebooks/
 *.md
 .env
