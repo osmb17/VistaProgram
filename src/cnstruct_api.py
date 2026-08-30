@@ -116,6 +116,13 @@ class _ApiKeyMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
+        # CORS preflight must ALWAYS pass through. Browsers send OPTIONS with
+        # no credentials by design (never the X-API-Key header), so gating it
+        # 401s the preflight, the browser cancels the real request, and every
+        # call from the web app silently does nothing. Letting OPTIONS through
+        # grants nothing: the actual GET/POST that follows is still checked.
+        if request.method == "OPTIONS":
+            return await call_next(request)
         if path.startswith("/api/v1/") and path not in self._EXEMPT_PATHS:
             provided = (
                 request.headers.get("X-API-Key", "")

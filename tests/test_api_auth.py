@@ -120,3 +120,35 @@ def test_auth_accepts_query_param_key():
                 assert c.get("/api/v1/jobs", headers={"X-API-Key": "qp-secret"}).status_code == 200
         finally:
             os.environ.pop("CNSTRUCT_API_KEY", None)
+
+
+def test_cors_preflight_is_never_gated_by_the_api_key():
+    """OPTIONS must pass through even with no key.
+
+    Browsers send CORS preflight without credentials by design. Gating it
+    returns 401, the browser cancels the real request, and every call from
+    the web app silently does nothing (observed in production: the Extract
+    button did nothing and zero jobs reached the server).
+    """
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["CNSTRUCT_API_KEY"] = "preflight-key"
+        try:
+            from src.cnstruct_api import create_app
+            app = create_app(
+                out_root=Path(d) / "jobs",
+                db_path=Path(d) / "test.db",
+                redis_url="local://inproc",
+                queue_name="test",
+            )
+            with TestClient(app, raise_server_exceptions=False) as c:
+                for path in ("/api/v1/jobs/upload", "/api/v1/jobs", "/api/v1/bugs"):
+                    r = c.options(path, headers={
+                        "Origin": "https://app.cnstruct.io",
+                        "Access-Control-Request-Method": "POST",
+                        "Access-Control-Request-Headers": "x-api-key",
+                    })
+                    assert r.status_code != 401, f"preflight gated on {path}"
+                # The real request is still authenticated.
+                assert c.get("/api/v1/jobs").status_code == 401
+        finally:
+            os.environ.pop("CNSTRUCT_API_KEY", None)
