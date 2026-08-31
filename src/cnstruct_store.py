@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class JobStore:
@@ -172,7 +175,48 @@ class JobStore:
                 )
                 """
             )
+            # ── Plan workspace: markups + per-page scale ─────────────────────
+            # Detailer markup drawn over the rendered sheet. The original PDF is
+            # never modified. `geometry` is JSON in canonical PAGE SPACE (the
+            # sheet's own pixel grid), so markup stays aligned through zoom,
+            # pan, fit, resize and DPR changes.
+            #
+            # `source` and `type` are deliberately open text, not enums: the
+            # same table will later carry source='ai'/'system' overlays
+            # (ai_evidence, structure_region, bar_callout, discrepancy,
+            # correction) without a migration.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_markups (
+                    id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    page INTEGER NOT NULL,
+                    type TEXT NOT NULL,
+                    geometry TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'user',
+                    metadata TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+                """
+            )
+            # Two-point scale calibration, per job page. Stored as real inches
+            # per unit of PAGE-space distance, so it is immune to zoom/pan/DPR.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_page_calibration (
+                    job_id TEXT NOT NULL,
+                    page INTEGER NOT NULL,
+                    inches_per_page_px REAL NOT NULL,
+                    ref_page_px REAL NOT NULL,
+                    ref_inches REAL NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (job_id, page)
+                )
+                """
+            )
             # Indexes for common query patterns
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_markups_job_page ON job_markups(job_id, page)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_progress_job ON job_progress(job_id)")
@@ -673,3 +717,131 @@ class JobStore:
             "recent_failures_1h": recent_failures,
             "queue_depth": queue_depth,
         }
+
+    # ── Plan-workspace markups ───────────────────────────────────────────────
+    # Detailer markup over the rendered sheet. Geometry is canonical PAGE
+    # SPACE; the source PDF is never touched.
+
+    @staticmethod
+    def _markup_row(row: sqlite3.Row) -> Optional[Dict[str, Any]]:
+        """Row -> dict with geometry/metadata decoded, or None when the stored
+        JSON is malformed. A corrupt row must never break the whole page, so
+        callers skip Nones rather than raising."""
+        d = dict(row)
+        try:
+            d["geometry"] = json.loads(d["geometry"])
+        except (TypeError, ValueError):
+            logger.warning("job_markups: dropping %s — unparseable geometry", d.get("id"))
+            return None
+        if not isinstance(d["geometry"], dict):
+            logger.warning("job_markups: dropping %s — geometry is not an object", d.get("id"))
+            return None
+        try:
+            d["metadata"] = json.loads(d["metadata"]) if d.get("metadata") else {}
+        except (TypeError, ValueError):
+            d["metadata"] = {}          # metadata is advisory; never fatal
+        return d
+
+    def list_markups(self, job_id: str, page: Optional[int] = None) -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM job_markups WHERE job_id = ?"
+        args: List[Any] = [job_id]
+        if page is not None:
+            sql += " AND page = ?"
+            args.append(int(page))
+        sql += " ORDER BY created_at, id"
+        with self._connect() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        out = [self._markup_row(r) for r in rows]
+        return [m for m in out if m is not None]
+
+    def upsert_markup(
+        self,
+        job_id: str,
+        markup_id: str,
+        page: int,
+        type_: str,
+        geometry: Dict[str, Any],
+        source: str = "user",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Create or edit one markup. Same call serves both so the client can
+        drag-edit without tracking whether the row exists yet."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_markups (id, job_id, page, type, geometry, source, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    page = excluded.page,
+                    type = excluded.type,
+                    geometry = excluded.geometry,
+                    source = excluded.source,
+                    metadata = excluded.metadata,
+                    updated_at = datetime('now')
+                """,
+                (markup_id, job_id, int(page), type_, json.dumps(geometry),
+                 source, json.dumps(metadata or {})),
+            )
+            row = conn.execute("SELECT * FROM job_markups WHERE id = ?", (markup_id,)).fetchone()
+        return self._markup_row(row) or {}
+
+    def delete_markup(self, job_id: str, markup_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM job_markups WHERE job_id = ? AND id = ?", (job_id, markup_id)
+            )
+        return cur.rowcount > 0
+
+    def clear_markups(self, job_id: str, page: Optional[int] = None) -> int:
+        sql = "DELETE FROM job_markups WHERE job_id = ?"
+        args: List[Any] = [job_id]
+        if page is not None:
+            sql += " AND page = ?"
+            args.append(int(page))
+        with self._connect() as conn:
+            cur = conn.execute(sql, args)
+        return cur.rowcount
+
+    # ── Per-page scale calibration ───────────────────────────────────────────
+
+    def get_calibrations(self, job_id: str) -> Dict[int, Dict[str, float]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM job_page_calibration WHERE job_id = ?", (job_id,)
+            ).fetchall()
+        return {
+            int(r["page"]): {
+                "inches_per_page_px": float(r["inches_per_page_px"]),
+                "ref_page_px": float(r["ref_page_px"]),
+                "ref_inches": float(r["ref_inches"]),
+            }
+            for r in rows
+        }
+
+    def set_calibration(
+        self, job_id: str, page: int, inches_per_page_px: float,
+        ref_page_px: float, ref_inches: float,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_page_calibration
+                    (job_id, page, inches_per_page_px, ref_page_px, ref_inches)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, page) DO UPDATE SET
+                    inches_per_page_px = excluded.inches_per_page_px,
+                    ref_page_px = excluded.ref_page_px,
+                    ref_inches = excluded.ref_inches,
+                    updated_at = datetime('now')
+                """,
+                (job_id, int(page), float(inches_per_page_px),
+                 float(ref_page_px), float(ref_inches)),
+            )
+
+    def clear_calibration(self, job_id: str, page: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM job_page_calibration WHERE job_id = ? AND page = ?",
+                (job_id, int(page)),
+            )
+        return cur.rowcount > 0

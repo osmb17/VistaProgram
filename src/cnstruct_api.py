@@ -240,6 +240,28 @@ class JobFeedbackIn(BaseModel):
     comment: str = ""
 
 
+# ── Plan-workspace markup ────────────────────────────────────────────────────
+# Geometry is canonical PAGE SPACE (the rendered sheet's own pixel grid), never
+# screen pixels. `type` and `source` stay open strings so the same endpoint can
+# later carry source='ai'/'system' overlays (ai_evidence, structure_region,
+# bar_callout, discrepancy, correction) without a schema change.
+MARKUP_SOURCES = {"user", "ai", "system"}
+
+
+class MarkupIn(BaseModel):
+    page: int
+    type: str
+    geometry: Dict[str, Any]
+    source: str = "user"
+    metadata: Dict[str, Any] = {}
+
+
+class CalibrationIn(BaseModel):
+    inches_per_page_px: float
+    ref_page_px: float
+    ref_inches: float
+
+
 BUG_STATUSES = {"open", "resolved"}
 
 
@@ -431,7 +453,11 @@ def create_app(
         CORSMiddleware,
         allow_origins=_cors_origins,
         allow_credentials=_cors_credentials,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        # PUT included: job feedback, plan-workspace markups and per-page scale
+        # calibration are all idempotent upserts. Omitting it made those calls
+        # fail from the browser with an opaque "Failed to fetch" while the same
+        # request worked from curl.
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "Authorization"],
     )
 
@@ -2175,6 +2201,66 @@ def create_app(
                 item.job_id, item.row_idx, item.field, payload.status
             )
         return {"ok": True, "updated": updated, "status": payload.status}
+
+    # ── Plan workspace: markups (the PDF itself is never modified) ───────────
+    @app.get("/api/v1/jobs/{job_id}/markups")
+    def list_markups(job_id: str, page: Optional[int] = None) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"job_id": job_id, "markups": store.list_markups(job_id, page)}
+
+    @app.put("/api/v1/jobs/{job_id}/markups/{markup_id}")
+    def put_markup(job_id: str, markup_id: str, payload: MarkupIn) -> Dict[str, Any]:
+        """Create or edit one markup (same call for both, so the client can
+        drag-edit without tracking whether the row exists yet)."""
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        if payload.source not in MARKUP_SOURCES:
+            raise HTTPException(status_code=400, detail=f"Unknown source {payload.source!r}")
+        if payload.page < 1:
+            raise HTTPException(status_code=400, detail="page must be >= 1")
+        if not payload.type.strip():
+            raise HTTPException(status_code=400, detail="type is required")
+        return store.upsert_markup(
+            job_id, markup_id, payload.page, payload.type.strip(),
+            payload.geometry, payload.source, payload.metadata,
+        )
+
+    @app.delete("/api/v1/jobs/{job_id}/markups/{markup_id}")
+    def delete_markup(job_id: str, markup_id: str) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"ok": store.delete_markup(job_id, markup_id), "id": markup_id}
+
+    @app.delete("/api/v1/jobs/{job_id}/markups")
+    def clear_markups(job_id: str, page: Optional[int] = None) -> Dict[str, Any]:
+        """Clear a page's markups (or the whole job when page is omitted)."""
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"ok": True, "deleted": store.clear_markups(job_id, page)}
+
+    # ── Plan workspace: per-page scale calibration ───────────────────────────
+    @app.get("/api/v1/jobs/{job_id}/calibration")
+    def get_calibration(job_id: str) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"job_id": job_id, "pages": store.get_calibrations(job_id)}
+
+    @app.put("/api/v1/jobs/{job_id}/calibration/{page}")
+    def set_calibration(job_id: str, page: int, payload: CalibrationIn) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        if payload.inches_per_page_px <= 0 or payload.ref_page_px <= 0 or payload.ref_inches <= 0:
+            raise HTTPException(status_code=400, detail="calibration values must be positive")
+        store.set_calibration(job_id, page, payload.inches_per_page_px,
+                              payload.ref_page_px, payload.ref_inches)
+        return {"ok": True, "page": page}
+
+    @app.delete("/api/v1/jobs/{job_id}/calibration/{page}")
+    def clear_calibration(job_id: str, page: int) -> Dict[str, Any]:
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"ok": store.clear_calibration(job_id, page), "page": page}
 
     @app.put("/api/v1/jobs/{job_id}/feedback")
     def set_job_feedback(job_id: str, payload: JobFeedbackIn) -> Dict[str, Any]:
