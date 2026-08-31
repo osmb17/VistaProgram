@@ -234,16 +234,33 @@ class TestPromptStillAsksForABox:
     change the prompts; they stop the request from quietly disappearing.
     """
 
+    def _bbox_section(self) -> str:
+        from src.prompts_bar_takeoff_archetypes import BASE_BAR_TAKEOFF_PROMPT
+
+        assert "=== BOUNDING BOX (row_bbox) ===" in BASE_BAR_TAKEOFF_PROMPT
+        return BASE_BAR_TAKEOFF_PROMPT.split("=== BOUNDING BOX (row_bbox) ===")[1]
+
     def test_the_archetype_prompt_asks_for_a_row_bbox(self):
         from src.prompts_bar_takeoff_archetypes import BASE_BAR_TAKEOFF_PROMPT
 
         assert '"row_bbox"' in BASE_BAR_TAKEOFF_PROMPT
-        assert "row_bbox" in BASE_BAR_TAKEOFF_PROMPT.split("Core rules:")[1]
+        assert "row_bbox" in self._bbox_section()
+
+    def test_it_states_the_coordinate_contract_the_pipeline_consumes(self):
+        # Boxes are pixels of the image actually sent, which may be a region
+        # crop; region_splitter.translate_bar_bboxes shifts them to full-page
+        # afterwards. A prompt saying "the page" would corrupt every crop.
+        section = self._bbox_section()
+        assert "[x, y, w, h]" in section
+        assert "THIS image" in section
+        assert "top-left" in section
 
     def test_it_still_permits_null_rather_than_a_guessed_box(self):
-        from src.prompts_bar_takeoff_archetypes import BASE_BAR_TAKEOFF_PROMPT
-
         # A model that cannot see the callout must say so. Forcing a box would
         # trade missing highlights for wrong ones, which is worse.
-        section = BASE_BAR_TAKEOFF_PROMPT.split("row_bbox should")[1][:120]
-        assert "null" in section
+        assert "null" in self._bbox_section()
+
+    def test_it_forbids_falling_back_to_the_whole_detail(self):
+        # The failure mode that would make coverage look good and be useless.
+        section = self._bbox_section().lower()
+        assert "whole detail" in section or "whole structure" in section

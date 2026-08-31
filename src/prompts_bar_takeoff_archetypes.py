@@ -81,9 +81,27 @@ Core rules:
   length/dimension, not the spacing.
 - For T&B with no explicit count, emit separate top and bottom callouts. For
   explicit counted T&B rows, keep one fixed_qty row with location="double mat".
-- row_bbox should cover the full text group for the callout when visible. If not
-  visible, use null.
 - Use null instead of guessing for fields that are genuinely unavailable.
+
+=== BOUNDING BOX (row_bbox) ===
+For each rebar_callout, set "row_bbox" to where the evidence for THAT row
+appears: [x, y, w, h] in PIXEL coordinates of THIS image.
+- x, y = top-left corner of the region, measured in pixels from the top-left of
+  this image. w, h = its width and height in pixels.
+- Box the whole callout group that belongs together: the bar mark bubble, the
+  leader line, and the annotation text (size, spacing, location label). For a
+  schedule or legend row, box the full row including its cells.
+- Do not return a tiny box around a single character or a bar size token alone.
+  Include the text that makes the callout readable.
+- Do not fall back to the whole detail, view, or structure outline because the
+  exact callout is uncertain. A box that covers most of the drawing is not
+  evidence for one row.
+- Each row gets the box for its OWN evidence. Two rows read from the same
+  callout may share a box; rows read from different places must not.
+- If this row's evidence cannot be located defensibly — it was inferred, it came
+  from text you cannot point at, or the callout is not legible — use null. A
+  null box is correct and expected for such rows; a guessed box is not.
+Example: "row_bbox": [110, 325, 700, 45]
 
 Quality rules:
 - Prefer explicit counted rows, marks, and schedule rows over spacing-only
