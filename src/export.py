@@ -283,7 +283,12 @@ BAR_COLUMNS = [
     "CutLength", "CutLengthRaw", "CutLengthFinal",
     # ── QC ────────────────────────────────────────────────────────────────────
     "EvidenceText", "BBox", "Confidence", "NeedsReview", "NeedsReviewReason",
-    "ResolvedFromSource", "SourceEvidenceCount", "ConflictCount", "ConflictSummary"
+    "ResolvedFromSource", "SourceEvidenceCount", "ConflictCount", "ConflictSummary",
+    # Appended (never reordered): the per-source evidence entries, each with its
+    # own bbox_xywh. A bar read from two places on the sheet keeps both regions
+    # here; the top-level BBox is only the primary one. The plan workspace reads
+    # this to show every recorded region instead of discarding the extras.
+    "SourceEvidenceJson",
 ]
 
 def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
@@ -344,6 +349,7 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
             "NeedsReviewReason": bar.needs_review_reason,
             "ResolvedFromSource": bar.resolved_from_source,
             "SourceEvidenceCount": bar.source_evidence_count,
+            "SourceEvidenceJson": bar.source_evidence_json,
             "ConflictCount": bar.conflict_count,
             "ConflictSummary": bar.conflict_summary,
         })
