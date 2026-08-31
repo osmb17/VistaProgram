@@ -210,6 +210,12 @@ class JobStore:
                     inches_per_page_px REAL NOT NULL,
                     ref_page_px REAL NOT NULL,
                     ref_inches REAL NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'manual_calibration',
+                    status TEXT NOT NULL DEFAULT 'confirmed',
+                    label TEXT,
+                    scale_factor REAL,
+                    confidence REAL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
                     PRIMARY KEY (job_id, page)
                 )
@@ -223,6 +229,16 @@ class JobStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_overrides_job ON barlist_overrides(job_id)")
             # ── Schema migrations (idempotent ALTER TABLE for existing DBs) ──────
             for _col_sql in (
+                # Track B4: page scale becomes a first-class concept — where a
+                # scale came from matters as much as the number, so the row
+                # carries its source, trust status, display label and (for
+                # machine-proposed scales) a confidence.
+                "ALTER TABLE job_page_calibration ADD COLUMN source TEXT NOT NULL DEFAULT 'manual_calibration'",
+                "ALTER TABLE job_page_calibration ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'",
+                "ALTER TABLE job_page_calibration ADD COLUMN label TEXT",
+                "ALTER TABLE job_page_calibration ADD COLUMN scale_factor REAL",
+                "ALTER TABLE job_page_calibration ADD COLUMN confidence REAL",
+                "ALTER TABLE job_page_calibration ADD COLUMN created_at TEXT",
                 "ALTER TABLE job_metrics ADD COLUMN llm_tokens INTEGER DEFAULT 0",
                 "ALTER TABLE barlist_overrides ADD COLUMN note TEXT",
                 "ALTER TABLE barlist_overrides ADD COLUMN curation_status TEXT",
@@ -804,39 +820,84 @@ class JobStore:
 
     # ── Per-page scale calibration ───────────────────────────────────────────
 
-    def get_calibrations(self, job_id: str) -> Dict[int, Dict[str, float]]:
+    # Sources whose scale a human established. A machine-proposed scale must
+    # never silently overwrite one of these — enforced here in the store, not
+    # only in the UI, so no client can bypass it.
+    CONFIRMED_SOURCES = ("manual_calibration", "manual_scale_entry")
+
+    @staticmethod
+    def _status_for_source(source: str) -> str:
+        return "confirmed" if source in JobStore.CONFIRMED_SOURCES else "suggested"
+
+    def get_calibrations(self, job_id: str) -> Dict[int, Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM job_page_calibration WHERE job_id = ?", (job_id,)
             ).fetchall()
-        return {
-            int(r["page"]): {
+        out: Dict[int, Dict[str, Any]] = {}
+        for r in rows:
+            d = dict(r)
+            out[int(r["page"])] = {
                 "inches_per_page_px": float(r["inches_per_page_px"]),
                 "ref_page_px": float(r["ref_page_px"]),
                 "ref_inches": float(r["ref_inches"]),
+                "source": d.get("source") or "manual_calibration",
+                "status": d.get("status") or "confirmed",
+                "label": d.get("label") or "",
+                "scale_factor": d.get("scale_factor"),
+                "confidence": d.get("confidence"),
+                "created_at": d.get("created_at"),
+                "updated_at": d.get("updated_at"),
             }
-            for r in rows
-        }
+        return out
 
     def set_calibration(
         self, job_id: str, page: int, inches_per_page_px: float,
         ref_page_px: float, ref_inches: float,
-    ) -> None:
+        source: str = "manual_calibration",
+        label: str = "",
+        scale_factor: Optional[float] = None,
+        confidence: Optional[float] = None,
+    ) -> bool:
+        """Set a page's scale. Returns False (and changes nothing) when a
+        machine-proposed scale would have overwritten a human-confirmed one."""
+        status = self._status_for_source(source)
         with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT status FROM job_page_calibration WHERE job_id = ? AND page = ?",
+                (job_id, int(page)),
+            ).fetchone()
+            if existing and status != "confirmed" and (existing["status"] or "") == "confirmed":
+                logger.info(
+                    "job_page_calibration: refusing %s scale for %s p%s — "
+                    "a confirmed scale is already set",
+                    source, job_id, page,
+                )
+                return False
             conn.execute(
                 """
                 INSERT INTO job_page_calibration
-                    (job_id, page, inches_per_page_px, ref_page_px, ref_inches)
-                VALUES (?, ?, ?, ?, ?)
+                    (job_id, page, inches_per_page_px, ref_page_px, ref_inches,
+                     source, status, label, scale_factor, confidence, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT(job_id, page) DO UPDATE SET
                     inches_per_page_px = excluded.inches_per_page_px,
                     ref_page_px = excluded.ref_page_px,
                     ref_inches = excluded.ref_inches,
+                    source = excluded.source,
+                    status = excluded.status,
+                    label = excluded.label,
+                    scale_factor = excluded.scale_factor,
+                    confidence = excluded.confidence,
                     updated_at = datetime('now')
                 """,
                 (job_id, int(page), float(inches_per_page_px),
-                 float(ref_page_px), float(ref_inches)),
+                 float(ref_page_px), float(ref_inches),
+                 source, status, label or None,
+                 float(scale_factor) if scale_factor else None,
+                 float(confidence) if confidence is not None else None),
             )
+        return True
 
     def clear_calibration(self, job_id: str, page: int) -> bool:
         with self._connect() as conn:

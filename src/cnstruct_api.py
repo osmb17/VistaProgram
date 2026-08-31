@@ -256,10 +256,21 @@ class MarkupIn(BaseModel):
     metadata: Dict[str, Any] = {}
 
 
+# Where a page's scale came from. Trust status is derived from this server
+# side (see JobStore.CONFIRMED_SOURCES) so no client can mark a guess as
+# confirmed. 'ai_detected' is accepted now so detection can be added later
+# without touching this contract; nothing produces it yet.
+SCALE_SOURCES = {"manual_calibration", "manual_scale_entry", "pdf_metadata", "ai_detected"}
+
+
 class CalibrationIn(BaseModel):
     inches_per_page_px: float
     ref_page_px: float
     ref_inches: float
+    source: str = "manual_calibration"
+    label: str = ""
+    scale_factor: Optional[float] = None
+    confidence: Optional[float] = None
 
 
 BUG_STATUSES = {"open", "resolved"}
@@ -1849,6 +1860,55 @@ def create_app(
             raise HTTPException(status_code=404, detail="Page render not found")
         return FileResponse(str(p), media_type="image/png")
 
+    @app.get("/api/v1/jobs/{job_id}/pages/{page}/info")
+    def get_page_info(job_id: str, page: int) -> Dict[str, Any]:
+        """Rendered pixel size AND paper size for one page.
+
+        A stated architectural scale ("1/4\" = 1'-0\"") is defined against
+        PAPER inches, while canonical page space is the rendered PNG's pixels.
+        Converting between them needs this page's real pixels-per-paper-inch,
+        which is NOT a constant: render_pdf_to_pages raises DPI for small
+        pages and _enhance_low_dpi_page can replace a page with an upscaled
+        image. So it is measured per page here, never assumed.
+        """
+        if page < 1 or page > 999:
+            raise HTTPException(status_code=400, detail="page out of range")
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        png = Path(row["out_dir"]) / "pages" / f"page_{page:03d}.png"
+        if not png.exists():
+            raise HTTPException(status_code=404, detail="Page render not found")
+        try:
+            from PIL import Image as _Image
+            with _Image.open(png) as im:
+                width_px, height_px = im.size
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Could not read page render: {exc}")
+
+        width_pt = height_pt = None
+        try:
+            import fitz
+            with fitz.open(row["pdf_path"]) as doc:
+                if 1 <= page <= doc.page_count:
+                    r = doc[page - 1].rect
+                    width_pt, height_pt = float(r.width), float(r.height)
+        except Exception as exc:
+            # Paper size is optional: without it, two-point calibration still
+            # works, only stated-scale entry is unavailable.
+            _api_logger.info("page info: paper size unavailable for %s p%s: %s", job_id, page, exc)
+
+        px_per_paper_inch = (
+            width_px / (width_pt / 72.0) if width_pt and width_px else None
+        )
+        return {
+            "job_id": job_id, "page": page,
+            "width_px": width_px, "height_px": height_px,
+            "width_pt": width_pt, "height_pt": height_pt,
+            "px_per_paper_inch": px_per_paper_inch,
+        }
+
     @app.post("/api/v1/addendum/diff")
     def addendum_diff(payload: AddendumIn) -> Dict[str, Any]:
         old_job = store.get_job(payload.old_job_id)
@@ -2252,9 +2312,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found")
         if payload.inches_per_page_px <= 0 or payload.ref_page_px <= 0 or payload.ref_inches <= 0:
             raise HTTPException(status_code=400, detail="calibration values must be positive")
-        store.set_calibration(job_id, page, payload.inches_per_page_px,
-                              payload.ref_page_px, payload.ref_inches)
-        return {"ok": True, "page": page}
+        if payload.source not in SCALE_SOURCES:
+            raise HTTPException(status_code=400, detail=f"Unknown scale source {payload.source!r}")
+        if payload.scale_factor is not None and payload.scale_factor <= 0:
+            raise HTTPException(status_code=400, detail="scale_factor must be positive")
+        applied = store.set_calibration(
+            job_id, page, payload.inches_per_page_px,
+            payload.ref_page_px, payload.ref_inches,
+            source=payload.source, label=payload.label,
+            scale_factor=payload.scale_factor, confidence=payload.confidence,
+        )
+        # Not an error: a suggested scale politely declines to overwrite a
+        # scale a human already confirmed. The caller is told so it can say so.
+        return {
+            "ok": applied, "page": page,
+            "skipped_reason": None if applied else "a confirmed scale is already set",
+            "scale": store.get_calibrations(job_id).get(page),
+        }
 
     @app.delete("/api/v1/jobs/{job_id}/calibration/{page}")
     def clear_calibration(job_id: str, page: int) -> Dict[str, Any]:

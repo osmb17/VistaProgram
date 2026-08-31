@@ -177,3 +177,105 @@ def test_cors_allows_put_for_upserts(client_and_db):
     })
     assert r.status_code == 200
     assert "PUT" in r.headers.get("access-control-allow-methods", "")
+
+
+# ── Track B4: scale source + trust ───────────────────────────────────────────
+
+def test_scale_records_source_status_and_label(client_and_db):
+    c, _ = client_and_db
+    r = c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 48 / 300, "ref_page_px": 600, "ref_inches": 96,
+        "source": "manual_scale_entry", "label": "1/4\" = 1'-0\"", "scale_factor": 48,
+    })
+    assert r.json()["ok"] is True
+    got = c.get("/api/v1/jobs/J1/calibration").json()["pages"]["1"]
+    assert got["source"] == "manual_scale_entry"
+    assert got["status"] == "confirmed"        # derived server-side
+    assert got["scale_factor"] == 48
+    assert got["label"].startswith("1/4")
+
+
+def test_machine_scale_is_marked_suggested_not_confirmed(client_and_db):
+    """A client cannot pass itself off as confirmed: status is derived."""
+    c, _ = client_and_db
+    c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 0.16, "ref_page_px": 600, "ref_inches": 96,
+        "source": "ai_detected", "confidence": 0.83,
+    })
+    got = c.get("/api/v1/jobs/J1/calibration").json()["pages"]["1"]
+    assert got["source"] == "ai_detected"
+    assert got["status"] == "suggested"
+    assert got["confidence"] == 0.83
+
+
+def test_suggested_scale_never_overwrites_a_confirmed_one(client_and_db):
+    c, _ = client_and_db
+    c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 0.16, "ref_page_px": 600, "ref_inches": 96,
+        "source": "manual_calibration",
+    })
+    r = c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 999.0, "ref_page_px": 1, "ref_inches": 999,
+        "source": "ai_detected", "confidence": 0.99,
+    })
+    # Politely declined, not an error — and the human's number is untouched.
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
+    assert "confirmed" in r.json()["skipped_reason"]
+    got = c.get("/api/v1/jobs/J1/calibration").json()["pages"]["1"]
+    assert got["source"] == "manual_calibration"
+    assert got["inches_per_page_px"] == 0.16
+
+
+def test_human_may_override_a_machine_scale(client_and_db):
+    c, _ = client_and_db
+    c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 0.5, "ref_page_px": 600, "ref_inches": 300,
+        "source": "pdf_metadata",
+    })
+    r = c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 0.16, "ref_page_px": 600, "ref_inches": 96,
+        "source": "manual_scale_entry", "label": "1/4\" = 1'-0\"", "scale_factor": 48,
+    })
+    assert r.json()["ok"] is True
+    got = c.get("/api/v1/jobs/J1/calibration").json()["pages"]["1"]
+    assert got["status"] == "confirmed"
+    assert got["inches_per_page_px"] == 0.16
+
+
+def test_scale_source_is_validated(client_and_db):
+    c, _ = client_and_db
+    bad = {"inches_per_page_px": 0.16, "ref_page_px": 600, "ref_inches": 96,
+           "source": "vibes"}
+    assert c.put("/api/v1/jobs/J1/calibration/1", json=bad).status_code == 400
+    neg = {"inches_per_page_px": 0.16, "ref_page_px": 600, "ref_inches": 96,
+           "scale_factor": -48}
+    assert c.put("/api/v1/jobs/J1/calibration/1", json=neg).status_code == 400
+
+
+def test_pages_keep_independent_scales_and_sources(client_and_db):
+    c, _ = client_and_db
+    c.put("/api/v1/jobs/J1/calibration/1", json={
+        "inches_per_page_px": 48 / 300, "ref_page_px": 600, "ref_inches": 96,
+        "source": "manual_scale_entry", "scale_factor": 48, "label": "1/4\" = 1'-0\""})
+    c.put("/api/v1/jobs/J1/calibration/2", json={
+        "inches_per_page_px": 240 / 300, "ref_page_px": 600, "ref_inches": 480,
+        "source": "ai_detected", "scale_factor": 240, "confidence": 0.6})
+    pages = c.get("/api/v1/jobs/J1/calibration").json()["pages"]
+    assert pages["1"]["status"] == "confirmed" and pages["1"]["scale_factor"] == 48
+    assert pages["2"]["status"] == "suggested" and pages["2"]["scale_factor"] == 240
+    # Clearing one page leaves the other alone.
+    c.delete("/api/v1/jobs/J1/calibration/1")
+    assert set(c.get("/api/v1/jobs/J1/calibration").json()["pages"]) == {"2"}
+
+
+def test_legacy_rows_default_to_manual_confirmed(client_and_db):
+    """Scales written before B4 must keep working and read as human-set."""
+    c, db = client_and_db
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO job_page_calibration (job_id,page,inches_per_page_px,"
+            "ref_page_px,ref_inches) VALUES ('J1',5,0.16,600,96)")
+    got = c.get("/api/v1/jobs/J1/calibration").json()["pages"]["5"]
+    assert got["source"] == "manual_calibration"
+    assert got["status"] == "confirmed"
