@@ -202,6 +202,39 @@ class ChatIn(BaseModel):
     question: str  # validated to max 2000 chars in endpoint
 
 
+
+# ── Track B7: human review of a barlist row ──────────────────────────────────
+#
+# Field ownership. Only "source interpretation" fields — what the drawing
+# says — are correctable here. Everything the calculator derives from them
+# (cut lengths, bend dims, shape) stays owned by the deterministic engine, so
+# a reviewer can never hand-edit a derived value into disagreeing with the
+# inputs it was computed from.
+REVIEWABLE_FIELDS = (
+    "BarMark", "BarSize", "Quantity", "Spacing", "Location", "Description",
+)
+# Derived by src/rebar_calculator.py. Listed so the API can reject an attempt
+# explicitly rather than silently ignoring it.
+DERIVED_FIELDS = (
+    "Length", "CutLength", "CutLengthRaw", "CutLengthFinal",
+    "EstimatedCutLength", "FabricatorCutLength", "JipDeduction",
+    "DimA", "DimB", "DimC", "DimG", "BarShape", "BendType", "BendChartType",
+)
+
+
+class RowReviewIn(BaseModel):
+    """Confirm a row as-is, or correct one or more source fields.
+
+    A confirmation carries no field changes and is never stored as a
+    correction where old == new — they are different signals.
+    """
+    action: str                                   # 'confirm' | 'correct'
+    fields: Dict[str, str] = {}                   # correct: {field: new_value}
+    note: str = ""
+    corrector: str = ""
+    feed_to_gold: bool = False
+
+
 class RowOverrideIn(BaseModel):
     field: str
     new_value: str
@@ -2150,6 +2183,7 @@ def create_app(
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Barlist not yet generated")
         overrides = store.get_overrides(job_id)
+        reviews = store.get_row_reviews(job_id)
         # Build override lookup: {row_idx: {field: new_value}}
         ov_map: Dict[int, Dict[str, str]] = {}
         for ov in overrides:
@@ -2162,6 +2196,11 @@ def create_app(
             else:
                 r["_overridden"] = False
             r["_row_idx"] = i
+            # Human review state. Absent means unreviewed — an AI row is never
+            # presented as confirmed unless a person confirmed it.
+            rv = reviews.get(i)
+            r["_review_status"] = (rv or {}).get("status") or "unreviewed"
+            r["_reviewed_at"] = (rv or {}).get("reviewed_at")
             rows_out.append(r)
         return {"job_id": job_id, "total": len(rows_out), "rows": rows_out}
 
@@ -2197,6 +2236,106 @@ def create_app(
             "new_value": payload.new_value,
             "note": payload.note.strip(),
         }
+
+    # ── Track B7: review one row (confirm or correct) ────────────────────────
+    @app.post("/api/v1/jobs/{job_id}/rows/{row_idx}/review")
+    def review_row(job_id: str, row_idx: int, payload: RowReviewIn) -> Dict[str, Any]:
+        """
+        Record a human review of one barlist row.
+
+        Confirm  -> review state only; the values are unchanged.
+        Correct  -> one coherent action: every changed field is applied as an
+                    override AND banked as a SINGLE correction event carrying
+                    all of them, so a reviewer who fixes qty and size together
+                    produces one reviewed decision, not two anonymous edits.
+
+        The original prediction is never destroyed: barlist_overrides keeps the
+        first old_value it saw, and the correction bank is append-only.
+        """
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        action = (payload.action or "").strip().lower()
+        if action not in ("confirm", "correct"):
+            raise HTTPException(status_code=400, detail="action must be 'confirm' or 'correct'")
+        try:
+            df = _load_barlist(job)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+        if row_idx < 0 or row_idx >= len(df):
+            raise HTTPException(status_code=400, detail=f"row_idx {row_idx} out of range")
+
+        # The row as the reviewer saw it: CSV plus any existing overrides.
+        base = {k: ("" if v is None else v) for k, v in df.iloc[row_idx].fillna("").to_dict().items()}
+        for ov in store.get_overrides(job_id):
+            if int(ov["row_idx"]) == row_idx:
+                base[ov["field"]] = ov["new_value"]
+
+        applied: Dict[str, Dict[str, str]] = {}
+        if action == "correct":
+            if not payload.fields:
+                raise HTTPException(status_code=400, detail="a correction must change at least one field")
+            for field, new_value in payload.fields.items():
+                if field in DERIVED_FIELDS:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(f"{field} is derived by the calculator and cannot be "
+                                f"edited directly; correct the source fields instead"),
+                    )
+                if field not in REVIEWABLE_FIELDS:
+                    raise HTTPException(status_code=400, detail=f"{field} is not a reviewable field")
+                old_value = str(base.get(field, ""))
+                if str(new_value) == old_value:
+                    continue                      # not a change; do not bank it
+                store.upsert_override(
+                    job_id=job_id, row_idx=row_idx, field=field,
+                    old_value=old_value, new_value=str(new_value),
+                    feed_to_gold=payload.feed_to_gold, note=payload.note,
+                )
+                applied[field] = {"old_value": old_value, "new_value": str(new_value)}
+            if not applied:
+                raise HTTPException(status_code=400, detail="no field actually changed")
+
+        # Bank the signal against the same row identity the pipeline used when
+        # it recorded its prediction. Capture failures must not lose the
+        # reviewer's work, so the review state is written either way and the
+        # outcome is reported honestly.
+        banked, bank_error, key = False, None, None
+        try:
+            from .correction_capture import TakeoffCaptureStore, row_key as _row_key
+            cap = TakeoffCaptureStore()
+            key = _row_key({**base, "JobID": job_id})
+            if action == "confirm":
+                cap.record_confirmation(job_id, key, corrector=payload.corrector)
+            else:
+                cap.record_correction(
+                    job_id, key,
+                    {f: v["new_value"] for f, v in applied.items()},
+                    reason=payload.note, corrector=payload.corrector,
+                )
+            banked = True
+        except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
+            bank_error = str(exc)
+            logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
+
+        review = store.set_row_review(
+            job_id, row_idx,
+            "confirmed" if action == "confirm" else "corrected",
+            corrector=payload.corrector, note=payload.note, row_key=key,
+        )
+        return {
+            "ok": True, "job_id": job_id, "row_idx": row_idx,
+            "status": review.get("status"), "reviewed_at": review.get("reviewed_at"),
+            "changed": applied, "row_key": key,
+            "banked": banked, "bank_error": bank_error,
+        }
+
+    @app.delete("/api/v1/jobs/{job_id}/rows/{row_idx}/review")
+    def clear_review(job_id: str, row_idx: int) -> Dict[str, Any]:
+        """Return a row to unreviewed. Values and banked history are untouched."""
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"ok": store.clear_row_review(job_id, row_idx), "row_idx": row_idx}
 
     # ── 12. Accept all / accept reviewed ─────────────────────────────────────
     @app.post("/api/v1/jobs/{job_id}/accept")

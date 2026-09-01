@@ -221,12 +221,33 @@ class JobStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job_row_review (
+                    job_id TEXT NOT NULL,
+                    row_idx INTEGER NOT NULL,
+                    -- 'confirmed' = a human inspected the row and accepted it.
+                    -- 'corrected' = a human changed at least one value.
+                    -- Absent = unreviewed. An AI row is NEVER written here by
+                    -- the pipeline; only an explicit human action creates a row.
+                    status TEXT NOT NULL,
+                    corrector TEXT,
+                    note TEXT,
+                    -- Identity hash the correction bank uses, stored so a
+                    -- review stays attached to its banked event.
+                    row_key TEXT,
+                    reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (job_id, row_idx)
+                )
+                """
+            )
             # Indexes for common query patterns
             conn.execute("CREATE INDEX IF NOT EXISTS idx_markups_job_page ON job_markups(job_id, page)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_progress_job ON job_progress(job_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_overrides_job ON barlist_overrides(job_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_row_review_job ON job_row_review(job_id)")
             # ── Schema migrations (idempotent ALTER TABLE for existing DBs) ──────
             for _col_sql in (
                 # Track B4: page scale becomes a first-class concept — where a
@@ -475,6 +496,64 @@ class JobStore:
                 (job_id,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # ── Human review state (Track B7) ─────────────────────────────────────────
+    # Separate from barlist_overrides on purpose: an override says a VALUE
+    # changed, a review says a PERSON looked. Confirming a row changes no value
+    # and must never be stored as a correction where old == new.
+
+    REVIEW_STATUSES = ("confirmed", "corrected")
+
+    def set_row_review(
+        self,
+        job_id: str,
+        row_idx: int,
+        status: str,
+        *,
+        corrector: str = "",
+        note: str = "",
+        row_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Record that a human reviewed one row. Re-reviewing updates in place;
+        the audit trail of what changed lives in barlist_overrides and the
+        correction bank, both of which are append-only."""
+        if status not in self.REVIEW_STATUSES:
+            raise ValueError(f"unknown review status {status!r}")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO job_row_review (job_id, row_idx, status, corrector, note, row_key)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, row_idx) DO UPDATE SET
+                    status = excluded.status,
+                    corrector = excluded.corrector,
+                    note = COALESCE(excluded.note, note),
+                    row_key = COALESCE(excluded.row_key, row_key),
+                    reviewed_at = datetime('now')
+                """,
+                (job_id, row_idx, status, corrector.strip() or None,
+                 note.strip() or None, row_key),
+            )
+            row = conn.execute(
+                "SELECT * FROM job_row_review WHERE job_id = ? AND row_idx = ?",
+                (job_id, row_idx),
+            ).fetchone()
+        return dict(row) if row else {}
+
+    def get_row_reviews(self, job_id: str) -> Dict[int, Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM job_row_review WHERE job_id = ?", (job_id,),
+            ).fetchall()
+        return {int(r["row_idx"]): dict(r) for r in rows}
+
+    def clear_row_review(self, job_id: str, row_idx: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM job_row_review WHERE job_id = ? AND row_idx = ?",
+                (job_id, row_idx),
+            )
+        return cur.rowcount > 0
 
     # ── Customer-feedback triage ──────────────────────────────────────────────
     # Every substantive row edit a customer makes is feedback we review weekly.
