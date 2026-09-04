@@ -565,7 +565,16 @@ class JobStore:
 
     # The accept-all path writes NeedsReview=false overrides; those are bulk
     # acceptances, not feedback, so the weekly bank excludes them.
-    _FEEDBACK_EXCLUDED_FIELDS = ("NeedsReview",)
+    # Also excluded: values the deterministic engine recalculated as a
+    # consequence of a human correction (see src/derived_recalc.py). The
+    # customer edited the bar SIZE; the engine moved the deduction and cut
+    # length. Surfacing those as customer edits would put words in the
+    # reviewer's mouth and — since triage can promote an edit to gold — teach
+    # the retrieval memory from the engine's own arithmetic.
+    _FEEDBACK_EXCLUDED_FIELDS = (
+        "NeedsReview",
+        "JipDeduction", "FabricatorCutLength", "CutLengthFinal",
+    )
 
     def list_feedback_corrections(self, only_gold: bool = False) -> List[Dict[str, Any]]:
         """Every customer row edit across jobs, newest first, joined to the
