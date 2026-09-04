@@ -5,6 +5,7 @@ from PIL import Image
 from tqdm import tqdm
 import logging
 import csv
+import json
 import os
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_space
@@ -397,6 +398,20 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     _progress("rendering_pdf", "Rendering PDF pages…", 5)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
+
+    # Sheet identity from the text layer already extracted above. Written here,
+    # before the render_only stop, so a set is identifiable the moment it
+    # renders — navigation must never wait on extraction. Costs no API call.
+    try:
+        from .sheet_identity import identify_sheets
+        _sheets = identify_sheets(page_artifacts)
+        (out_dir / "sheets.json").write_text(
+            json.dumps({"version": "sheet_identity_v1", "sheets": _sheets}, indent=1))
+        _named = sum(1 for s in _sheets if s.get("sheet_number"))
+        logger.info("sheet identity: %d/%d pages named from the PDF text layer",
+                    _named, len(_sheets))
+    except Exception as exc:  # noqa: BLE001 - identity is optional, never fatal
+        logger.warning("sheet identity skipped: %s", exc)
 
     if render_only:
         # Stop before make_extractor(): from here on every page costs credits.

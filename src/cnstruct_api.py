@@ -1893,6 +1893,33 @@ def create_app(
             raise HTTPException(status_code=404, detail="Page render not found")
         return FileResponse(str(p), media_type="image/png")
 
+    @app.get("/api/v1/jobs/{job_id}/sheets")
+    def get_sheets(job_id: str) -> Dict[str, Any]:
+        """
+        Deterministic sheet identity per page, read from the PDF text layer at
+        render time (src/sheet_identity.py). Available as soon as a job is
+        rendered — no extraction required, no model involved.
+
+        Pages with no readable identity are simply absent from `sheets`; the
+        client falls back to "Page N" rather than being handed a guess.
+        """
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        path = Path(job["out_dir"]) / "sheets.json"
+        if not path.exists():
+            # Older jobs rendered before this existed: not an error.
+            return {"job_id": job_id, "version": None, "sheets": []}
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return {"job_id": job_id, "version": None, "sheets": []}
+        return {
+            "job_id": job_id,
+            "version": data.get("version"),
+            "sheets": [s for s in (data.get("sheets") or []) if s.get("sheet_number")],
+        }
+
     @app.get("/api/v1/jobs/{job_id}/pages/{page}/info")
     def get_page_info(job_id: str, page: int) -> Dict[str, Any]:
         """Rendered pixel size AND paper size for one page.
