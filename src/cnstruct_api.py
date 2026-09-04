@@ -2296,6 +2296,23 @@ def create_app(
             if not applied:
                 raise HTTPException(status_code=400, detail="no field actually changed")
 
+        # Refresh only the derived values the correction can legitimately move.
+        # Correcting a bar's SIZE changes the bend-deduction inputs; leaving the
+        # deduction stale would export a cut length that disagrees with its own
+        # bar. Nothing else recomputes, and these are stored as system-owned
+        # overrides so they are never mistaken for a human's edit.
+        recalculated: Dict[str, str] = {}
+        if applied:
+            from .derived_recalc import recalculate_after_correction
+            merged_row = {**base, **{f: v["new_value"] for f, v in applied.items()}}
+            recalculated = recalculate_after_correction(merged_row, applied)
+            for field, value in recalculated.items():
+                store.upsert_override(
+                    job_id=job_id, row_idx=row_idx, field=field,
+                    old_value=str(base.get(field, "")), new_value=value,
+                    feed_to_gold=False, note="recalculated from corrected bar size",
+                )
+
         # Bank the signal against the same row identity the pipeline used when
         # it recorded its prediction. Capture failures must not lose the
         # reviewer's work, so the review state is written either way and the
@@ -2326,7 +2343,7 @@ def create_app(
         return {
             "ok": True, "job_id": job_id, "row_idx": row_idx,
             "status": review.get("status"), "reviewed_at": review.get("reviewed_at"),
-            "changed": applied, "row_key": key,
+            "changed": applied, "recalculated": recalculated, "row_key": key,
             "banked": banked, "bank_error": bank_error,
         }
 

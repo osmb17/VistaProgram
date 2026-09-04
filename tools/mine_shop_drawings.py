@@ -61,6 +61,11 @@ class BarlistRow:
     total_lbs: str = ""
     remarks: str = ""
     section: str = ""
+    # Union of the word rects that formed this row, in PAGE coordinates
+    # (PDF points, as returned by page.get_text("words")). Present for rows
+    # reconstructed from the table body; None for rows built any other way.
+    # Kept out of the CSV writers so existing row CSVs stay byte-compatible.
+    bbox: Optional[Tuple[float, float, float, float]] = None
 
     def is_line_item(self) -> bool:
         return bool(self.total_qty and self.size)
@@ -145,7 +150,7 @@ def _cell_span(page: fitz.Page, anchor: Tuple[float, float],
     return best_span
 
 
-def _extract_table(page: fitz.Page) -> List[BarlistRow]:
+def _extract_table(page: fitz.Page) -> Tuple[List[BarlistRow], Dict[str, List[str]]]:
     words = page.get_text("words")
     headers = _find_headers(words)
     if not headers:
@@ -238,11 +243,11 @@ def _extract_table(page: fitz.Page) -> List[BarlistRow]:
     for x0, y0, x1, y1, w, *_ in words:
         r, c = row_of(x0, y0), col_of(x0, y0)
         if r > hdr_row + 4 and col_lo <= c <= col_hi:
-            body.append((r, c, w))
+            body.append((r, c, w, (x0, y0, x1, y1)))
     body.sort(key=lambda t: (t[0], t[1]))
 
     ROW_TOL = 7.0
-    clusters: List[List[Tuple[float, float, str]]] = []
+    clusters: List[List[Tuple[float, float, str, Tuple[float, float, float, float]]]] = []
     for entry in body:
         if clusters and abs(entry[0] - clusters[-1][0][0]) <= ROW_TOL:
             clusters[-1].append(entry)
@@ -254,8 +259,11 @@ def _extract_table(page: fitz.Page) -> List[BarlistRow]:
     section_dims: Dict[str, List[str]] = {}
     for cluster in clusters:
         cells: Dict[str, List[str]] = {}
-        for r, c, w in sorted(cluster, key=lambda t: t[1]):
+        for r, c, w, _rect in sorted(cluster, key=lambda t: t[1]):
             cells.setdefault(column_for(c), []).append(w)
+        rects = [t[3] for t in cluster]
+        row_bbox = (min(q[0] for q in rects), min(q[1] for q in rects),
+                    max(q[2] for q in rects), max(q[3] for q in rects))
         row = BarlistRow(
             item=" ".join(cells.get("Item#", [])),
             mult=" ".join(cells.get("Mult", [])),
@@ -266,6 +274,7 @@ def _extract_table(page: fitz.Page) -> List[BarlistRow]:
             mark=" ".join(cells.get("Mark", [])),
             total_lbs=" ".join(cells.get("TotalLbs", [])),
             remarks=" ".join(cells.get("Remarks", [])),
+            bbox=row_bbox,
         )
         if not row.total_qty and row.qty:
             # Sheet without a distinct Total Qty anchor: derive it.

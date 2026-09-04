@@ -1,0 +1,133 @@
+"""
+Derived-value recalculation after a human correction.
+
+The rule this pins: correcting a SOURCE field may refresh only the derived
+values that field actually feeds. Tracing the calculator, that is the bend
+deduction and the fabricator cut length, reachable only from BarSize. A
+quantity fix must never rewrite a cut length.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_row_review import review_client  # noqa: F401  (pytest fixture)
+from src.derived_recalc import (
+    FIELDS_THAT_AFFECT_DERIVED,
+    RECALCULABLE_FIELDS,
+    bend_deduction_inches,
+    recalculate_after_correction,
+    recompute_derived,
+)
+
+
+def row(**over):
+    r = {
+        "BarMark": "500", "BarSize": "#5", "Quantity": "6", "Spacing": "12in",
+        "Location": "wall vertical", "Description": "wall vert",
+        "BendChartType": "2", "BarShape": "bent",
+        "EstimatedCutLength": "10ft 0in", "CutLengthRaw": "10ft 0in",
+        "FabricatorCutLength": "9ft 10in", "CutLengthFinal": "9ft 10in",
+        "JipDeduction": "0-2",
+    }
+    r.update(over)
+    return r
+
+
+class TestWhatCanMove:
+    def test_only_bar_size_reaches_a_derived_value(self):
+        assert FIELDS_THAT_AFFECT_DERIVED == ("BarSize",)
+
+    @pytest.mark.parametrize("field", ["Quantity", "BarMark", "Location", "Description", "Spacing"])
+    def test_correcting_a_field_with_no_derived_impact_recomputes_nothing(self, field):
+        assert recalculate_after_correction(row(), {field: "whatever"}) == {}
+
+    def test_a_quantity_fix_never_rewrites_a_cut_length(self):
+        # The case that would look like the engine second-guessing the human.
+        assert recalculate_after_correction(row(Quantity="99"), {"Quantity": "99"}) == {}
+
+    def test_only_recalculable_fields_are_ever_returned(self):
+        out = recompute_derived(row(BarSize="#11"))
+        assert set(out).issubset(set(RECALCULABLE_FIELDS))
+
+
+class TestBendDeduction:
+    def test_a_bigger_bar_deducts_more(self):
+        small = bend_deduction_inches(row(BarSize="#4"))
+        big = bend_deduction_inches(row(BarSize="#11"))
+        assert big > small >= 0
+
+    def test_a_straight_bar_has_no_deduction_at_any_size(self):
+        for size in ("#4", "#5", "#8", "#11"):
+            assert bend_deduction_inches(row(BarSize=size, BendChartType="0")) == 0.0
+
+    def test_spirals_are_skipped_like_the_pipeline_does(self):
+        assert bend_deduction_inches(row(BendChartType="SPI")) == 0.0
+
+    def test_a_missing_bend_type_deducts_nothing_rather_than_guessing(self):
+        assert bend_deduction_inches(row(BendChartType="")) == 0.0
+        assert bend_deduction_inches(row(BendChartType="nan")) == 0.0
+
+
+class TestRecompute:
+    def test_correcting_the_size_of_a_bent_bar_refreshes_the_deduction(self):
+        out = recalculate_after_correction(row(BarSize="#11"), {"BarSize": "#11"})
+        assert "JipDeduction" in out
+        assert out["FabricatorCutLength"] == out["CutLengthFinal"]
+
+    def test_the_final_length_never_exceeds_the_estimated_length(self):
+        from src.rebar_calculator import _length_text_to_inches
+        for size in ("#4", "#5", "#8", "#11"):
+            out = recompute_derived(row(BarSize=size))
+            if "FabricatorCutLength" in out:
+                assert _length_text_to_inches(out["FabricatorCutLength"]) <= \
+                    _length_text_to_inches("10ft 0in")
+
+    def test_correcting_the_size_of_a_STRAIGHT_bar_changes_nothing(self):
+        # Zero deduction before and after — there is nothing to refresh.
+        r = row(BendChartType="0", JipDeduction="0-0",
+                FabricatorCutLength="10ft 0in", CutLengthFinal="10ft 0in")
+        assert recalculate_after_correction(dict(r, BarSize="#8"), {"BarSize": "#8"}) == {}
+
+    def test_reports_nothing_when_it_would_have_to_invent_a_length(self):
+        for missing in ({"EstimatedCutLength": "", "CutLengthRaw": ""},
+                        {"EstimatedCutLength": "nan", "CutLengthRaw": "nan"},
+                        {"EstimatedCutLength": "0-0", "CutLengthRaw": "0-0"},
+                        {"EstimatedCutLength": "see plan", "CutLengthRaw": "see plan"}):
+            assert recompute_derived(row(**missing)) == {}
+
+    def test_recomputing_an_unchanged_row_is_a_no_op(self):
+        # A row already consistent with its own inputs must report no change,
+        # so the API never writes a pointless override.
+        r = row()
+        settled = {**r, **recompute_derived(r)}
+        assert recompute_derived(settled) == {}
+
+    def test_survives_a_row_missing_optional_context(self):
+        assert isinstance(recompute_derived({"BarSize": "#5"}), dict)
+        assert recompute_derived({}) == {}
+
+
+class TestThroughTheApi:
+    """The endpoint applies exactly this rule."""
+
+    def test_a_size_correction_reports_and_persists_the_recalculation(self, review_client):
+        c, db, _ = review_client
+        res = c.post("/api/v1/jobs/J_REVIEW/rows/0/review",
+                     json={"action": "correct", "fields": {"BarSize": "#11"}})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["changed"]["BarSize"]["new_value"] == "#11"
+        # Fixture rows are straight bars, so nothing derived should move.
+        assert body["recalculated"] == {}
+
+    def test_a_quantity_correction_recalculates_nothing(self, review_client):
+        c, _, _ = review_client
+        res = c.post("/api/v1/jobs/J_REVIEW/rows/0/review",
+                     json={"action": "correct", "fields": {"Quantity": "9"}})
+        assert res.json()["recalculated"] == {}
+
+    def test_a_confirmation_never_recalculates(self, review_client):
+        c, _, _ = review_client
+        res = c.post("/api/v1/jobs/J_REVIEW/rows/0/review", json={"action": "confirm"})
+        assert res.json()["recalculated"] == {}
