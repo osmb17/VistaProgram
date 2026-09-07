@@ -1893,6 +1893,27 @@ def create_app(
             raise HTTPException(status_code=404, detail="Page render not found")
         return FileResponse(str(p), media_type="image/png")
 
+    @app.get("/api/v1/jobs/{job_id}/render-integrity")
+    def get_render_integrity(job_id: str) -> Dict[str, Any]:
+        """
+        Which advertised sheets actually have an openable raster.
+
+        Recorded at render time (src/render_integrity.py). Jobs rendered before
+        this existed report `checked: false` rather than a false all-clear —
+        absence of the record is not evidence that every sheet is fine.
+        """
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        path = Path(job["out_dir"]) / "render_integrity.json"
+        if not path.exists():
+            return {"job_id": job_id, "checked": False}
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return {"job_id": job_id, "checked": False}
+        return {"job_id": job_id, "checked": True, **data}
+
     @app.get("/api/v1/jobs/{job_id}/sheets")
     def get_sheets(job_id: str) -> Dict[str, Any]:
         """

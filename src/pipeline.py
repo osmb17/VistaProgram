@@ -413,10 +413,28 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     except Exception as exc:  # noqa: BLE001 - identity is optional, never fatal
         logger.warning("sheet identity skipped: %s", exc)
 
+    # A job must not advertise sheets it cannot open. Checked against what the
+    # render actually wrote, so "78 sheets ready" is a claim about files rather
+    # than about a page count.
+    from .render_integrity import verify_rendered_pages
+    integrity = verify_rendered_pages(
+        out_dir, len(page_artifacts),
+        [a.page_number for a in page_artifacts],
+    )
+    try:
+        (out_dir / "render_integrity.json").write_text(
+            json.dumps(integrity.to_dict(), indent=1))
+    except OSError as exc:
+        logger.warning("could not record render integrity: %s", exc)
+    if not integrity.complete:
+        # The other sheets are still usable, so this is reported, not raised.
+        logger.error("render integrity: %s", integrity.summary())
+
     if render_only:
         # Stop before make_extractor(): from here on every page costs credits.
-        _progress("rendered", f"Rendered {len(page_artifacts)} page(s)", 100,
-                  page_current=len(page_artifacts), page_total=len(page_artifacts))
+        _progress("rendered", integrity.summary(), 100,
+                  page_current=len(integrity.ok_pages),
+                  page_total=integrity.expected_pages)
         return
 
     # Route all LLM diagnostics into out/<job>/debug for reproducible triage.
