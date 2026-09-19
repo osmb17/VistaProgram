@@ -1,0 +1,179 @@
+--- a/src/bar_takeoff.py
++++ b/src/bar_takeoff.py
+@@ -2560,6 +2560,7 @@
+     extractor: Optional[ClaudeExtractor] = None,
+     use_llm_fallback: bool = False,
+     pdf_path: Optional[Path] = None,
++    schedule_review: Optional[List[Dict[str, Any]]] = None,
+ ) -> tuple[List[BarRecord], Optional[Dict[str, Any]]]:
+     """
+      AI Rebar Estimator - Generate bar list from structural drawings.
+@@ -2726,6 +2727,13 @@
+         extractor, _extract_schedule_via_vision_crop,
+     )
+ 
++    # Independent audit channel: preserve observations even if no bars can be calculated.
++    from .schedule_review import capture_schedule_review
++    capture_schedule_review(
++        extracted_data, schedule_review, job_id=job_id, page_number=page_number,
++        page_image=page_img, image_path=page_img_path,
++    )
++
+     # ── Text-layer oracle ─────────────────────────────────────────────────────
+     # Vision callouts claiming a bar size / spacing that exists nowhere in the
+     # page's own text layer get review-flagged (vector pages only). Runs
+--- a/src/pipeline.py
++++ b/src/pipeline.py
+@@ -457,6 +457,7 @@
+     all_records = []
+     all_links = []   # Milestone 2: detail/callout links
+     all_bars = []    # Milestone 3: bar takeoff
++    schedule_review = []  # evidence-only audit channel, never ranked or deduplicated as bars
+     all_page_words: dict = {}  # Step 3: {page_number: words} for cross-page resolver
+     all_page_maps: dict = {}   # Step 3: {page_number: page_map} from two-pass Pass 1
+     processed_pages: set = set()  # Step 3b: tracks pages that completed first-pass bar takeoff
+@@ -717,6 +718,7 @@
+                     job_id=job_id,
+                     extractor=extractor,
+                     use_llm_fallback=False,
++                    schedule_review=schedule_review,
+                     pdf_path=pdf,
+                 )
+                 if _pm:
+@@ -743,6 +745,7 @@
+                         job_id=job_id,
+                         extractor=extractor,
+                         use_llm_fallback=False,
++                        schedule_review=schedule_review,
+                     )
+                     if _pm_r and p.page_number not in all_page_maps:
+                         all_page_maps[p.page_number] = transform_payload(
+@@ -791,6 +794,7 @@
+                         job_id=job_id,
+                         extractor=extractor,
+                         use_llm_fallback=False,
++                        schedule_review=schedule_review,
+                         pdf_path=pdf,
+                     )
+                     if _pm_w and p.page_number not in all_page_maps:
+@@ -903,6 +907,7 @@
+                     job_id=job_id,
+                     extractor=extractor,
+                     use_llm_fallback=False,
++                    schedule_review=schedule_review,
+                     pdf_path=pdf,
+                 )
+                 if _pm_d and pa.page_number not in all_page_maps:
+@@ -935,7 +940,8 @@
+     # Export final results once at the end (not per-page).
+     _progress("calculating", "Running rebar calculations and exporting…", 90)
+     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
+-    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
++    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
++               bar_records=all_bars, schedule_review=schedule_review)
+ 
+     # ── Correction-capture flywheel (additive, never fatal) ─────────────────
+     # Log every predicted bar row to the central bank so estimator review
+--- a/src/export.py
++++ b/src/export.py
+@@ -18,6 +18,7 @@
+     trial_tag: Optional[str] = None,
+     detail_links: Optional[List[DetailLink]] = None,
+     bar_records: Optional[List[BarRecord]] = None,
++    schedule_review: Optional[List[dict]] = None,
+ ) -> None:
+     out_dir.mkdir(parents=True, exist_ok=True)
+ 
+@@ -65,6 +66,10 @@
+         "total_records": len(records),
+         "records": [r.model_dump() for r in records]
+     }
++    if schedule_review is not None:
++        from .schedule_review import export_schedule_review
++        audit_data['schedule_review_evidence'] = schedule_review
++        export_schedule_review(schedule_review, out_dir)
+     with open(out_dir/"audit.json","w") as f:
+         json.dump(audit_data, f, indent=2)
+ 
+--- /dev/null
++++ b/src/schedule_review.py
+@@ -0,0 +1,79 @@
++"""Review-only schedule evidence transport; never creates fabrication bar rows."""
++import copy
++import csv
++import json
++from pathlib import Path
++
++from .coordinate_frames import image_frame
++from .rebar_calculator import parse_dimension
++
++_SOURCES = {'pdfplumber_schedule', 'vision_crop_schedule'}
++
++
++def _missing_structure_dimensions(dimensions):
++    try:
++        return all(parse_dimension(dimensions.get(k) or '0-0') <= 0 for k in ('length', 'width'))
++    except (TypeError, ValueError):
++        return True  # preserve unknown evidence for review; never infer dimensions
++
++
++def capture_schedule_review(data, sink, *, job_id, page_number, page_image, image_path):
++    """Snapshot unresolved evidence before engineering/conversion can omit it.
++
++    IDs identify observations within this run, not physical structures. No
++    deduplication, association, trust promotion or calculator-policy changes.
++    """
++    if sink is None:
++        return
++    status = data.get('_schedule_status') or {}
++    entries = []
++    for row in status.get('rows', []):
++        if not row.get('complete'):
++            entries.append({'kind': 'unresolved_table_row', 'row': row})
++    for structure in data.get('structures', []):
++        dimensions = structure.get('dimensions') or {}
++        for callout in structure.get('rebar_callouts', []):
++            schedule_source = callout.get('source_kind') in _SOURCES or any(
++                e.get('source_kind') in _SOURCES for e in callout.get('source_evidence', [])
++            )
++            if not schedule_source:
++                continue
++            missing_dims = _missing_structure_dimensions(dimensions)
++            if structure.get('_schedule_evidence_container') or callout.get('needs_review') or missing_dims:
++                entries.append({
++                    'kind': 'schedule_observation',
++                    'structure_ref': structure.get('structure_ref'),
++                    'structure_label': structure.get('structure_label'),
++                    'structure_dimensions': dimensions,
++                    'missing_structure_dimensions': missing_dims,
++                    'callout': callout,
++                })
++    if not entries and status.get('evidence') and not status.get('complete'):
++        entries.append({'kind': 'unresolved_schedule_scope'})
++    if not entries:
++        return
++    sink.append(copy.deepcopy({
++        'review_id': f'schedule-review-{len(sink)+1:06d}',
++        'record_type': 'schedule_review_evidence',
++        'job_id': job_id, 'page_number': page_number,
++        'source_image': str(image_path), 'frame': image_frame(page_image).to_dict(),
++        'eligible_for_fabrication': False,
++        'reason': 'Review evidence only; no fabrication row or physical association is implied.',
++        'schedule_status': status, 'entries': entries,
++    }))
++
++
++def export_schedule_review(records, out_dir):
++    """Separate evidence CSV, without barlist quantities, totals or trust scores."""
++    columns = ['ReviewID', 'JobID', 'PageNumber', 'SourceImage', 'FrameID',
++               'EligibleForFabrication', 'Kind', 'EvidenceJSON']
++    path = Path(out_dir) / 'schedule_review_evidence.csv'
++    with path.open('w', newline='', encoding='utf-8') as stream:
++        writer = csv.DictWriter(stream, fieldnames=columns)
++        writer.writeheader()
++        for record in records:
++            for i, entry in enumerate(record['entries']):
++                writer.writerow(dict(ReviewID=f"{record['review_id']}:{i}", JobID=record['job_id'],
++                    PageNumber=record['page_number'], SourceImage=record['source_image'],
++                    FrameID=record['frame']['frame_id'], EligibleForFabrication=False,
++                    Kind=entry['kind'], EvidenceJSON=json.dumps(entry, ensure_ascii=False)))

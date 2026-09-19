@@ -621,6 +621,8 @@ class ClaudeExtractor:
                 f.write(line)
 
     def _call(self, prompt: str, image: Image.Image, max_tokens: int, context: str = "") -> Dict[str, Any]:
+        from .coordinate_frames import Frame, image_frame, transform_payload
+        caller_frame = image_frame(image)
         media_type, img, img_bytes = _encode_image_for_api(image)
         slug = self._call_slug(context)
         cache_path, cache_meta = self._exact_cache_path(prompt, img, media_type, max_tokens)
@@ -645,8 +647,25 @@ class ClaudeExtractor:
         try:
             with Image.open(BytesIO(base64.b64decode(img))) as _enc:
                 encoded_w, encoded_h = _enc.size
-        except Exception:
-            pass  # metadata only; never break a call over debug capture
+        except Exception as exc:
+            raise ValueError("Cannot establish encoded image coordinate frame") from exc
+
+        encoded_frame = Frame(
+            f"{slug}:encoded", encoded_w, encoded_h, "API_ENCODED_PIXELS", caller_frame,
+            image.width / encoded_w, image.height / encoded_h, source=slug,
+        )
+
+        def normalize_boxes(payload):
+            events = []
+            normalized = transform_payload(payload, encoded_frame, caller_frame,
+                                           strict=True, diagnostics=events)
+            self._write_debug_file(f"calls/{slug}/coordinate_boxes.json", json.dumps({
+                "assumption": "model pixel boxes refer to the exact encoded image",
+                "encoded_frame": encoded_frame.to_dict(), "boxes": events,
+            }, indent=2))
+            self._write_debug_file(f"calls/{slug}/response_normalized.json",
+                                   json.dumps(normalized, indent=2))
+            return normalized
 
         self._write_debug_file(
             f"calls/{slug}/request.json",
@@ -660,6 +679,7 @@ class ClaudeExtractor:
                     "temperature": 0.0,
                     # Size of the PIL image passed in by the caller.
                     "source_image_size": {"w": image.size[0], "h": image.size[1]},
+                    "coordinate_frame": encoded_frame.to_dict(),
                     # Size actually encoded and sent (post any downscale).
                     "image_size": {"w": encoded_w, "h": encoded_h},
                     "image_media_type": media_type,
@@ -713,7 +733,7 @@ class ClaudeExtractor:
                 requested_at=requested_at,
             )
             logger.info("%s: exact cache hit (%s).", context, cache_meta["cache_key"][:12])
-            return dict(cached_payload["data"])
+            return normalize_boxes(cached_payload["data"])
         # Provider call seam.
         # The model invocation + retry/backoff + response-field extraction live
         # in _invoke_model so a subclass (e.g. GLMExtractor) can swap the model
@@ -845,7 +865,7 @@ class ClaudeExtractor:
                 f"calls/{slug}/response_parsed.json",
                 json.dumps(data, indent=2),
             )
-            return data
+            return normalize_boxes(data)
         except json.JSONDecodeError as e:
             recovered = _try_extract_first_json_object(txt)
             if recovered is not None:
@@ -877,7 +897,7 @@ class ClaudeExtractor:
                     "%s: JSON parse had trailing text; recovered first JSON object.",
                     context,
                 )
-                return recovered
+                return normalize_boxes(recovered)
 
             # Save the bad output for debugging with timestamp and context.
             # Write to the job's debug dir so bad-JSON files are co-located with
@@ -953,7 +973,7 @@ class ClaudeExtractor:
                     }
                 )
                 logger.warning("%s: JSON parse failed but instructor repair succeeded.", context)
-                return repaired
+                return normalize_boxes(repaired)
 
             logger.warning(f"{context}: All JSON recovery attempts failed. Returning empty structures.")
             return {"structures": []}

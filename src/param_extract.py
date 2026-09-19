@@ -170,9 +170,26 @@ def detect_conflicts(archetype: str, instance: Dict[str, Any]) -> List[str]:
 
 # ── prompt + extraction call ────────────────────────────────────────────────
 
-def build_extraction_prompt(archetype: str) -> str:
+def build_extraction_prompt(archetype: str, *, schema_version: int = 2) -> str:
     """Schema-constrained parameter-extraction prompt for one archetype."""
+    if schema_version not in (1, 2):
+        raise ValueError(f"unsupported extraction schema version: {schema_version}")
     schema = get_schema(archetype)
+    if archetype == "rect_vault" and schema_version == 2:
+        from .vault_handoff import observation_schema
+        return f"""Read one rectangular vault from the supplied drawing.
+Extract VERBATIM observations only. Do not compute dimensions or infer absence.
+Include every conflicting observation separately. Do not pick one.
+Use [] for missing dimensions or reinforcement; use state 'unknown' for
+conditions that cannot be established from the supplied views. An omitted
+detail does not establish absence. Every observation needs sheet, view and
+verbatim evidence text. Never invent sheet identifiers or evidence.
+Use basis 'unknown' when dimension endpoints are unclear. Overall height
+must explicitly measure structure top to floor bottom; rim-to-invert or clear
+height is not overall height. Record unsupported placements as 'unknown'.
+Output only JSON for archetype rect_vault conforming to this schema:
+{json.dumps(observation_schema(), indent=2)}
+"""
     return f"""You are a rebar detailer reading a structural construction drawing of one structure.
 The structure's archetype is: {archetype} — {schema['description']}
 
@@ -206,6 +223,7 @@ def extract_parameters(
     archetype: str,
     *,
     max_tokens: int = 2500,
+    schema_version: int = 2,
 ) -> Dict[str, Any]:
     """
     Run schema-constrained parameter extraction for one structure.
@@ -224,9 +242,17 @@ def extract_parameters(
     """
     if archetype not in ARCHETYPE_PARAM_SCHEMAS:
         raise KeyError(f"unknown archetype '{archetype}'")
-    prompt = build_extraction_prompt(archetype)
+    prompt = build_extraction_prompt(archetype, schema_version=schema_version)
     params = extractor._call(prompt, image, max_tokens=max_tokens,
                              context=f"params:{archetype}")
+    if archetype == "rect_vault" and schema_version == 2:
+        from .vault_handoff import resolve_vault
+        resolved = resolve_vault(params)
+        return {"archetype": archetype, "params": params,
+                "resolved_params": resolved,
+                "problems": resolved["problems"],
+                "conflicts": resolved["conflicts"],
+                "needs_review": resolved["needs_review"]}
     problems = validate_params_instance(archetype, params)
     conflicts = detect_conflicts(archetype, params)
     if problems:

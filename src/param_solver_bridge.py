@@ -229,6 +229,9 @@ def params_to_solver_dims(plan_code: str, params: Dict[str, Any]) -> Dict[str, A
     entry = _PLAN_PARAM_MAP.get(plan_code)
     if not entry or not isinstance(params, dict):
         return {}
+    if plan_code == "VISTA_RECT_VAULT" and "schema_version" in params:
+        from .vault_handoff import resolve_vault
+        return resolve_vault(params)["solver_inputs"] or {}
     _, mapping = entry
     dims: Dict[str, Any] = {}
     for solver_key, (param_name, unit) in mapping.items():

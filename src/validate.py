@@ -93,6 +93,11 @@ def attach(job_id: str, sheet_number: Optional[str], page_number: int,
 
     raw = clean_raw(raw)
     bbox_xywh = llm_bbox_to_page_xywh(raw.get("bbox"), region_xywh)
+    if any(e.get("unresolved") for e in raw.get("_coordinate_provenance", [])):
+        bbox_xywh = None  # do not replace a rejected model box with a region box
+        raw["needs_review"] = True
+        raw["needs_review_reason"] = (str(raw.get("needs_review_reason") or "") +
+                                      " coordinate_frame_unresolved").strip()
 
     return StructureRecord(
         job_id=job_id,

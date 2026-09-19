@@ -16,11 +16,10 @@ Usage
     )
     logger.info("pdfplumber enriched %d callout marks", n_enriched)
 
-The enrichment is additive and conservative:
-- Only fills in marks that Vision left blank/AUTO.
-- Only overwrites if the pdfplumber match is high-confidence (bar_size + qty exact).
-- Adds synthetic callout rows for schedule rows that Vision missed entirely.
-- Never removes Vision callouts.
+The enrichment preserves unassigned schedule evidence for review. Physical
+association requires a defensible explicit instance reference plus bar mark;
+size and quantity similarity are diagnostic only. Schedule completeness is
+tracked independently from the count returned by the legacy enrichment API.
 """
 
 from __future__ import annotations
@@ -303,7 +302,7 @@ def extract_schedule_callouts(
 # ---------------------------------------------------------------------------
 
 def _make_mark_key(bar_size: Optional[str], qty: Optional[int]) -> Optional[Tuple]:
-    """Deduplication key used for matching Vision callouts to pdfplumber rows."""
+    """Similarity key for ambiguity diagnostics; never establishes row identity."""
     if not bar_size:
         return None
     # Normalise size: "#5" → "5"
@@ -318,108 +317,16 @@ def enrich_extracted_data_with_pdfplumber(
     pdf_path: Path,
     page_number: int,
 ) -> int:
+    """Vector-first schedule reconciliation with completeness diagnostics.
+
+    Return the number of matched/preserved observations for legacy callers;
+    orchestration uses _schedule_status rather than this count as completeness.
+    Marks plus defensible instance/table scope are required for reconciliation.
+    Size/quantity similarity never establishes identity.
     """
-    Enrich Vision-extracted callouts with marks from pdfplumber schedule tables.
-
-    Strategy (conservative):
-    1. Run pdfplumber on the page.
-    2. For each pdfplumber row that has a mark, try to find a matching Vision
-       callout with the same bar_size + quantity but an empty bar_marks.
-    3. If matched: inject the pdfplumber mark into the Vision callout.
-    4. If no Vision match exists: add the pdfplumber row as a new synthetic
-       callout in the first schedule-like structure on the page (or a new one).
-
-    Returns the number of callouts whose marks were enriched or added.
-    """
-    plumber_rows = extract_schedule_callouts(pdf_path, page_number)
-    if not plumber_rows:
-        return 0
-
-    structures = extracted_data.get("structures") or []
-
-    # Build index of Vision callouts keyed by (size_num, qty)
-    # for O(1) lookup during matching.
-    vision_by_key: Dict[Tuple, List[Dict[str, Any]]] = {}
-    for struct in structures:
-        for callout in (struct.get("rebar_callouts") or []):
-            marks = list(callout.get("bar_marks") or [])
-            mark_sing = str(callout.get("bar_mark") or "").strip().upper()
-            has_mark = bool(marks) or bool(mark_sing and mark_sing not in {"", "AUTO"})
-            if has_mark:
-                continue  # already has a mark, skip
-            key = _make_mark_key(callout.get("bar_size"), callout.get("quantity"))
-            if key:
-                vision_by_key.setdefault(key, []).append(callout)
-
-    enriched = 0
-    unmatched: List[Dict[str, Any]] = []
-
-    for row in plumber_rows:
-        mark = str(row.get("bar_mark") or "").strip().upper()
-        if not mark:
-            continue  # pdfplumber row also has no mark — nothing to inject
-
-        key = _make_mark_key(row.get("bar_size"), row.get("quantity"))
-        candidates = vision_by_key.get(key) if key else []
-
-        if candidates:
-            # Take the first unmatched Vision callout for this key
-            target = candidates.pop(0)
-            if not candidates:
-                del vision_by_key[key]
-            target["bar_marks"] = [mark]
-            target["bar_mark"] = mark
-            target.setdefault("notes", "")
-            target["notes"] = (
-                (target["notes"] + " " if target["notes"] else "")
-                + f"[mark enriched from pdfplumber: {mark}]"
-            ).strip()
-            logger.debug(
-                "schedule_table_extractor: enriched callout mark → %r "
-                "(size=%s qty=%s)",
-                mark, row.get("bar_size"), row.get("quantity"),
-            )
-            enriched += 1
-        else:
-            unmatched.append(row)
-
-    # For unmatched pdfplumber rows: add as synthetic callouts to a schedule
-    # structure (or create one if none exists).
-    if unmatched:
-        # Find an existing schedule-like structure, or create a placeholder
-        schedule_struct: Optional[Dict[str, Any]] = None
-        for struct in structures:
-            label = str(struct.get("structure_label") or "").lower()
-            ref   = str(struct.get("structure_ref") or "").lower()
-            if any(kw in label or kw in ref for kw in ("schedule", "barlist", "bar list", "pdfplumber")):
-                schedule_struct = struct
-                break
-
-        if schedule_struct is None:
-            schedule_struct = {
-                "structure_ref":   f"SCHEDULE_P{page_number}",
-                "structure_label": "Bar Schedule (pdfplumber)",
-                "dimensions":      {},
-                "rebar_callouts":  [],
-                "evidence_text":   f"pdfplumber schedule rows, page {page_number}",
-                "source":          "pdfplumber_schedule",
-            }
-            structures.append(schedule_struct)
-            extracted_data["structures"] = structures
-
-        existing_callouts: List[Dict[str, Any]] = schedule_struct.setdefault("rebar_callouts", [])
-        existing_callouts.extend(unmatched)
-        enriched += len(unmatched)
-        logger.info(
-            "schedule_table_extractor: page %d — added %d unmatched pdfplumber row(s) "
-            "as synthetic callouts",
-            page_number, len(unmatched),
-        )
-
-    logger.info(
-        "schedule_table_extractor: page %d — enriched/added %d callout(s) total",
-        page_number, enriched,
-    )
+    from .schedule_recovery import enrich_with_status
+    _status, enriched = enrich_with_status(
+        extracted_data, extract_tables_from_page_pdfplumber(pdf_path, page_number), page_number)
     return enriched
 
 
@@ -555,7 +462,9 @@ def crop_and_upscale(
     if _PILImage is None:
         raise ImportError("Pillow is required for crop_and_upscale()")
 
-    crop = page_img.crop(bbox)
+    from .coordinate_frames import crop_image, image_frame, resize_image
+    parent = image_frame(page_img)
+    crop = crop_image(page_img, bbox, f"{parent.frame_id}:schedule", "SCHEDULE_CROP_PIXELS")
     new_w = int(crop.width * scale)
     new_h = int(crop.height * scale)
-    return crop.resize((new_w, new_h), resample=_PILImage.LANCZOS)
+    return resize_image(crop, (new_w, new_h), f"{parent.frame_id}:schedule:upscaled", "SCHEDULE_CROP_PIXELS")

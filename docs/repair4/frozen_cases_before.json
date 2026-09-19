@@ -1,0 +1,367 @@
+{
+  "config": {
+    "pdfplumber_settings": "existing defaults",
+    "page": 1,
+    "live_calls": 0
+  },
+  "cases": [
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/ACI.Jet.Center.SLO Airport.epoxycages.barlist.souza.pdf",
+      "sha256": "3b4c9dbffc34de0deac3c60894d946624bce577c40a8d1b98b5b806847b2ee54",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 108,
+      "tables": [
+        [
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        ],
+        [
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        ],
+        [
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        ]
+      ],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/Cambria.WWTP.cushman.aeration.blower.barlist.pdf",
+      "sha256": "f5274c51df34aec031e0349e53c98cfd0d4957c961ce0a4ce3894eaedac5278a",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 35,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.barlist.6ft.tall.3ft.wide.pdf",
+      "sha256": "b3cbebd874f86f0a722fd79743d6052dfff35a8208b259c7f8327ae352c5d278",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 35,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.barlist.hole.7ft.tall.3ft.wide.pdf",
+      "sha256": "fab39227e699d1c7140c3f946138647fad18cd80251be2e0f2a3cf5f2509c8b5",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 35,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.barlist.hole.8ft.tall.3ft.wide.pdf",
+      "sha256": "e9888e205c2986cdfb22556e481c06ec1578bc0b6c79cf66a0091966d1442ba3",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 35,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.example.barlist.5ft.tall.3ft.wide.rings16oc.pdf",
+      "sha256": "f8e5e37a003d9e4badd0b9ef9f5bba739ff40e32699c298421ab267807307126",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 51,
+      "tables": [
+        [
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ]
+        ]
+      ],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.gmz.lapc.parkinglot07.barlist.pdf",
+      "sha256": "827573fa936dcfa96d4c97e9612b2c34b131a29c0d32f05eeb20e865fc188d25",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 35,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/cage.pretraining.square.w.ears.barlist.pdf",
+      "sha256": "3cd39f910d650bd7d4633de21c4ea319891c512194e5319258ed0f9d2102c9e8",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 33,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/concrete.collar.piru.canyon.rd.drainage.barlist.shopdrawing.biditem.21....pdf",
+      "sha256": "ce8c25147ba27fcaa2a9ebe0ffd5fb18ff5b8a899a3b233878de4c5d9cb692f5",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        612.0,
+        792.0
+      ],
+      "word_count": 58,
+      "tables": [
+        [
+          [
+            null,
+            "",
+            null
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            null,
+            "",
+            null
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ]
+        ]
+      ],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/northhollywood.central.remediation.wellcollector.line.project.barlist.blois.detail.pdf",
+      "sha256": "63d828fb53e19c3c05395a451997dd12c133e3e7152a22b02115e68a595b67cc",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        576.0,
+        792.0
+      ],
+      "word_count": 65,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/pacifictide.const.Kunst.jh.cagedetail.barlist.pdf",
+      "sha256": "b18c985ad343e2522c267a87b7e408e73715c99abd69d2b1e6436a53d1dca4c1",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 47,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/extended_examples.left/pacifictide.const.Libbon.es.cagedetail.barlist.pdf",
+      "sha256": "ee913e7b2296ca18589b282909ecaf83063bb4c9675d4e359325cb5a1808838e",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        595.2760009765625,
+        841.8900146484375
+      ],
+      "word_count": 47,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    }
+  ]
+}

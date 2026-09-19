@@ -1,0 +1,19 @@
+{
+  "changed_existing": [
+    "src/schedule_table_extractor.py",
+    "src/bar_takeoff.py"
+  ],
+  "new_production": [
+    "src/schedule_recovery.py"
+  ],
+  "repairs_1_2_3_byte_unchanged": true,
+  "function_checks": {
+    "bar_takeoff.py": [
+      "_extract_schedule_via_vision_crop",
+      "extract_bar_takeoff"
+    ],
+    "schedule_table_extractor.py": [
+      "enrich_extracted_data_with_pdfplumber"
+    ]
+  }
+}

@@ -18,6 +18,7 @@ def export_all(
     trial_tag: Optional[str] = None,
     detail_links: Optional[List[DetailLink]] = None,
     bar_records: Optional[List[BarRecord]] = None,
+    schedule_review: Optional[List[dict]] = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -65,6 +66,10 @@ def export_all(
         "total_records": len(records),
         "records": [r.model_dump() for r in records]
     }
+    if schedule_review is not None:
+        from .schedule_review import export_schedule_review
+        audit_data['schedule_review_evidence'] = schedule_review
+        export_schedule_review(schedule_review, out_dir)
     with open(out_dir/"audit.json","w") as f:
         json.dump(audit_data, f, indent=2)
 

@@ -137,7 +137,7 @@ class _StubExtractor:
 
 def test_extract_parameters_flags_yara_conflict():
     stub = _StubExtractor(json.loads(json.dumps(YARA)))
-    result = extract_parameters(stub, image=None, archetype="rect_vault")
+    result = extract_parameters(stub, image=None, archetype="rect_vault", schema_version=1)
     assert result["problems"] == []
     assert result["conflicts"], "the #6-vs-#8 conflict must surface"
     assert result["needs_review"] is True
@@ -153,7 +153,7 @@ def test_extract_parameters_clean_instance_no_review():
     inst = json.loads(json.dumps(YARA))
     inst["wall_horizontal"] = [inst["wall_horizontal"][0]]  # remove conflict
     stub = _StubExtractor(inst)
-    result = extract_parameters(stub, image=None, archetype="rect_vault")
+    result = extract_parameters(stub, image=None, archetype="rect_vault", schema_version=1)
     assert result["problems"] == []
     assert result["conflicts"] == []
     assert result["needs_review"] is False

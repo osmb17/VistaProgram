@@ -462,7 +462,7 @@ def apply_parametric_solvers(
                 archetype = archetype_for_plan(hint[0]) if hint else None
                 if hint and archetype:
                     px = param_extractor(struct, archetype)
-                    if px and isinstance(px.get("params"), dict):
+                    if px and (isinstance(px.get("params"), dict) or "resolved_params" in px):
                         solver_dims = params_to_solver_dims(hint[0], px["params"])
                         struct["param_extraction"] = {
                             "archetype": archetype,
@@ -471,6 +471,28 @@ def apply_parametric_solvers(
                             "conflicts": px.get("conflicts") or [],
                             "needs_review": bool(px.get("needs_review")),
                         }
+                        if archetype == "rect_vault" and (
+                            "resolved_params" in px or "schema_version" in px["params"]
+                        ):
+                            from .vault_handoff import resolve_vault
+                            resolved = resolve_vault(px["params"])
+                            struct["param_extraction"].update({
+                                "resolved_params": resolved,
+                                "problems": resolved["problems"],
+                                "conflicts": resolved["conflicts"],
+                                "needs_review": resolved["needs_review"],
+                            })
+                            if resolved["needs_review"] or px.get("needs_review"):
+                                struct["needs_review"] = True
+                                out_structures.append(struct)
+                                continue
+                            solver_dims = resolved["solver_inputs"]
+                            direct_plan_code = hint[0]
+                            struct["needs_review"] = True
+                            schema_review_reason = (
+                                "Rectangular vault draft template: conventions and "
+                                "shop extras require detailer review"
+                            )
                         if solver_dims:
                             logger.info(
                                 "parametric_dispatcher: schema params (%s) recovered dims "

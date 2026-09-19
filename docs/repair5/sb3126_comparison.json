@@ -1,0 +1,22 @@
+{
+  "source_pdf": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+  "sha256": "6a7f7af63f8bab111b6d2a88819ee820bb1d90de84ace9af1e3a4fc297b13e8e",
+  "all_19_pdf_hashes_match": true,
+  "comparison_scope": "frozen vector table outputs through actual review capture and export; no extraction or model replay",
+  "before": {
+    "unresolved_vector_row_units": 1,
+    "fabrication_rows": 0,
+    "exported_schedule_review_records": 0
+  },
+  "after": {
+    "unresolved_vector_row_units": 1,
+    "fabrication_rows": 0,
+    "exported_schedule_review_records": 1,
+    "exported_review_entries": 1,
+    "eligible_for_fabrication": false
+  },
+  "model_calls": 0,
+  "model_tokens": 0,
+  "verified_fabrication_accuracy_gain": false,
+  "review_evidence_preservation_verified": true
+}

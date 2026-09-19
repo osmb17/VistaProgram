@@ -1,0 +1,8 @@
+{
+  "method": "Remove only the explicit Repair #5 audit plumbing; compare remaining module AST against frozen Repair #4 baseline.",
+  "unchanged_remaining_ast": {
+    "bar_takeoff.py": true,
+    "pipeline.py": true,
+    "export.py": true
+  }
+}

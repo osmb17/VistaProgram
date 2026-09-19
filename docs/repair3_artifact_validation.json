@@ -1,0 +1,55 @@
+{
+  "status": "Partial offline reconstruction; exact API encoded bytes/dimensions were not captured in this historical run. Conversion assumes response boxes use the recorded caller crop pixels.",
+  "page_image": "/Users/osmb/VistaSteel/VistaProgram/out/regress_mar21_extended/pacifictide.const.battles.es.cagedetail.layout/pages/page_001.png",
+  "page_dimensions": [
+    2481,
+    3508
+  ],
+  "page_map_artifact": "/Users/osmb/VistaSteel/VistaProgram/out/regress_mar21_extended/pacifictide.const.battles.es.cagedetail.layout/debug/calls/20260321_101836_0006_page_map_page_1/response_parsed.json",
+  "response_artifact": "/Users/osmb/VistaSteel/VistaProgram/out/regress_mar21_extended/pacifictide.const.battles.es.cagedetail.layout/debug/calls/20260321_101857_0007_bar_takeoff_crop_p1_s0/response_parsed.json",
+  "page_map_bbox_xywh": [
+    220,
+    205,
+    580,
+    595
+  ],
+  "crop_origin": [
+    180,
+    165
+  ],
+  "crop_dimensions": [
+    660,
+    675
+  ],
+  "recorded_request_image_size": {
+    "w": 660,
+    "h": 675
+  },
+  "encoded_dimensions": "unknown (historical image_size records caller size)",
+  "model_row_bbox_xywh": [
+    420,
+    280,
+    180,
+    120
+  ],
+  "old_interpreted_page_bbox_xywh": [
+    420,
+    280,
+    180,
+    120
+  ],
+  "conditional_normalized_page_bbox_xywh": [
+    600.0,
+    445.0,
+    180.0,
+    120.0
+  ],
+  "conditional_delta_xywh": [
+    180.0,
+    165.0,
+    0.0,
+    0.0
+  ],
+  "gold_accuracy": "not measured",
+  "live_model_calls": 0
+}

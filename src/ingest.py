@@ -177,6 +177,7 @@ class PageArtifact:
     # 0.0 means "unknown" — callers must then leave coordinates untouched.
     page_width_pt: float = 0.0
     page_height_pt: float = 0.0
+    pdf_frame_aligned: bool = True  # false for unproven embedded-image/rotated placement
 
 def render_pdf_to_pages(
     pdf_path: Path,
@@ -253,6 +254,7 @@ def render_pdf_to_pages(
             is_scanned=False,
             page_width_pt=float(r.width),
             page_height_pt=float(r.height),
+            pdf_frame_aligned=not enhanced and page.rotation == 0,
         ))
     return artifacts
 

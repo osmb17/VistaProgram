@@ -23,6 +23,8 @@ import re
 from PIL import Image
 
 from .schema import BarRecord
+from .coordinate_frames import (image_frame, bind_image, crop_image, load_frame,
+                                page_frame, transform_payload, words_in_frame)
 from .llm_claude import ClaudeExtractor
 from .ingest import ocr_words_for_page
 from .prompts_bar_takeoff import LEGEND_ROW_PROMPT, PAGE_MAP_PROMPT
@@ -1418,7 +1420,8 @@ def _extract_legend_rows_from_focus_crops(
 
     for idx, (label, box) in enumerate(focus_boxes[:3]):
         x1, y1, x2, y2 = box
-        crop = page_img.crop(box)
+        crop = crop_image(page_img, box, f"{image_frame(page_img).frame_id}:legend:{idx}",
+                          "LEGEND_FOCUS_CROP_PIXELS")
         crop_words = _ocr_words_for_crop(crop)
         crop_lines = _collect_candidate_word_lines(crop_words, limit=8)
         prompt = LEGEND_ROW_PROMPT + "\n\n=== KNOWN CONTEXT ===\n" + _build_legend_prompt_context(
@@ -1446,6 +1449,7 @@ def _extract_legend_rows_from_focus_crops(
 
         if not isinstance(result, dict):
             continue
+        result = transform_payload(result, image_frame(crop), image_frame(page_img), strict=True)
         crop_rows = result.get("legend_rows")
         if not isinstance(crop_rows, list):
             continue
@@ -1454,10 +1458,6 @@ def _extract_legend_rows_from_focus_crops(
                 continue
             row = dict(row)
             row.setdefault("source_kind", "legend_crop_vision")
-            bbox_raw = _parse_row_bbox(row.get("row_bbox"))
-            if bbox_raw:
-                bx, by, bw, bh = bbox_raw
-                row["row_bbox"] = [x1 + bx, y1 + by, bw, bh]
             rows.append(row)
     return rows
 
@@ -2315,12 +2315,13 @@ def _extract_per_structure_crops(
         y1 = max(0, by - _PER_STRUCT_CROP_PAD)
         x2 = min(W, bx + bw + _PER_STRUCT_CROP_PAD)
         y2 = min(H, by + bh + _PER_STRUCT_CROP_PAD)
-        crop = page_img.crop((x1, y1, x2, y2))
+        crop = crop_image(page_img, (x1, y1, x2, y2),
+                          f"{image_frame(page_img).frame_id}:structure:{idx}", "INNER_STRUCTURE_CROP_PIXELS")
 
         # Build a focused single-structure page map for this crop.
         single_map: Dict[str, Any] = {
             "page_type": "detail",
-            "structures": [s],
+            "structures": [transform_payload(s, image_frame(page_img), image_frame(crop))],
             # Pass through detail_refs and special_notations (global to the page).
             "detail_refs": page_map.get("detail_refs") or [],
             "cross_refs": [
@@ -2333,7 +2334,7 @@ def _extract_per_structure_crops(
         plan, prompt = _build_takeoff_prompt(
             page_map=single_map,
             ocr_lines=ocr_lines,
-            structure_focus=s,
+            structure_focus=single_map["structures"][0],
         )
 
         logger.info(
@@ -2351,6 +2352,7 @@ def _extract_per_structure_crops(
                 max_tokens=_PER_STRUCT_MAX_TOKENS,
                 context=f"bar_takeoff_crop_p{page_number}_s{idx}",
             )
+            crop_result = transform_payload(crop_result, image_frame(crop), image_frame(page_img), strict=True)
             new_structs = crop_result.get("structures") or []
             logger.info(
                 "Page %s, structure '%s': crop returned %d structure(s)",
@@ -2430,11 +2432,21 @@ def _extract_schedule_via_vision_crop(
     Returns extracted_data (possibly augmented with new schedule callouts).
     Failures are non-fatal — original extracted_data is returned unchanged.
     """
+    def recovery_state(state, error=None):
+        diag = extracted_data.get('_schedule_status')
+        if diag is not None:
+            diag['recovery_state'] = state
+            if error is not None:
+                diag['failed'].append(str(error))
+
     page_w, page_h = page_img.size
 
     # ── 1. Find table bounding box ────────────────────────────────────────
-    bbox = find_schedule_table_bbox(page_words, page_w, page_h)
+    crop_words = words_in_frame(page_words, image_frame(page_img))
+    bbox = find_schedule_table_bbox(crop_words, page_w, page_h)
     if bbox is None:
+        if '_schedule_status' in extracted_data:
+            extracted_data['_schedule_status']['recovery_state']='no_local_crop'
         logger.info(
             "Page %d: vision_crop fallback — no schedule table region detected in words",
             page_number,
@@ -2445,6 +2457,7 @@ def _extract_schedule_via_vision_crop(
     try:
         crop_img = crop_and_upscale(page_img, bbox, scale=2.0)
     except Exception as exc:
+        recovery_state("crop_failed", exc)
         logger.warning("Page %d: vision_crop — crop/scale failed: %s", page_number, exc)
         return extracted_data
 
@@ -2452,6 +2465,10 @@ def _extract_schedule_via_vision_crop(
         "Page %d: vision_crop fallback — sending %.0fx%.0f crop to Vision",
         page_number, crop_img.width, crop_img.height,
     )
+
+    if '_schedule_status' in extracted_data:
+        extracted_data['_schedule_status']['recovery_attempts'] += 1
+        extracted_data['_schedule_status']['recovery_state'] = 'attempted'
 
     # ── 3. Call Vision ────────────────────────────────────────────────────
     try:
@@ -2462,19 +2479,25 @@ def _extract_schedule_via_vision_crop(
             context=f"schedule_crop_page_{page_number}",
         )
     except Exception as exc:
+        recovery_state("call_failed", exc)
         logger.warning("Page %d: vision_crop — Vision call failed: %s", page_number, exc)
         return extracted_data
 
-    schedule_rows = []
-    if isinstance(result, dict):
-        schedule_rows = result.get("schedule_rows") or []
+    if not isinstance(result, dict) or not isinstance(result.get('schedule_rows'), list):
+        recovery_state('malformed_response', 'schedule_rows must be a list')
+        return extracted_data
+    schedule_rows = result['schedule_rows']
     if not schedule_rows:
+        recovery_state('returned_zero_rows')
         logger.info("Page %d: vision_crop — Vision returned no schedule rows", page_number)
         return extracted_data
 
     # ── 4. Convert to callout dicts ───────────────────────────────────────
     new_callouts: List[Dict[str, Any]] = []
     for row in schedule_rows:
+        if not isinstance(row, dict):
+            recovery_state('malformed_response', 'schedule row must be an object')
+            continue
         bar_size = str(row.get("bar_size") or "").strip()
         if not bar_size:
             continue
@@ -2504,42 +2527,26 @@ def _extract_schedule_via_vision_crop(
         new_callouts.append(callout)
 
     if not new_callouts:
+        recovery_state('returned_unusable_rows')
         return extracted_data
 
-    # ── 5. Inject into extracted_data ─────────────────────────────────────
-    structures = extracted_data.get("structures") or []
-
-    # Find or create a schedule structure to hold the vision-crop callouts
-    sched_struct: Optional[Dict[str, Any]] = None
-    for s in structures:
-        label = str(s.get("structure_label") or "").lower()
-        ref   = str(s.get("structure_ref") or "").lower()
-        if any(kw in label or kw in ref for kw in ("schedule", "barlist", "bar list")):
-            sched_struct = s
-            break
-
-    if sched_struct is None:
-        sched_struct = {
-            "structure_ref":   f"SCHEDULE_P{page_number}_CROP",
-            "structure_label": "Bar Schedule (vision crop)",
-            "dimensions":      {},
-            "rebar_callouts":  [],
-            "evidence_text":   f"vision crop schedule extraction, page {page_number}",
-            "source":          "vision_crop_schedule",
-        }
-        structures.append(sched_struct)
-
-    existing = sched_struct.setdefault("rebar_callouts", [])
-    existing.extend(new_callouts)
-
-    out = dict(extracted_data)
-    out["structures"] = structures
-
-    logger.info(
-        "Page %d: vision_crop fallback — injected %d callout(s) from Vision crop",
-        page_number, len(new_callouts),
-    )
-    return out
+    # Reconcile the bounded table crop against stronger vector evidence.
+    from .schedule_recovery import reconcile_rows, ScheduleStatus, protect_partial_fields
+    protect_partial_fields(extracted_data, new_callouts)
+    status = ScheduleStatus()
+    reconcile_rows(extracted_data, new_callouts, page_number, status)
+    diag = extracted_data.get('_schedule_status')
+    if diag is not None:
+        diag['recovery_state'] = 'returned_rows'
+        diag['recovered_rows'] = len(new_callouts)
+        diag['conflicts'] += status.conflicts
+        diag['ambiguous'] += status.ambiguous
+        diag['unresolved_associations'] += status.unresolved_associations
+        diag['matched'] += status.matched
+        diag['preserved'] += status.preserved
+        diag['recovery_reconciled'] = status.matched
+        diag['recovery_added'] = status.preserved
+    return extracted_data
 
 
 def extract_bar_takeoff(
@@ -2553,6 +2560,7 @@ def extract_bar_takeoff(
     extractor: Optional[ClaudeExtractor] = None,
     use_llm_fallback: bool = False,
     pdf_path: Optional[Path] = None,
+    schedule_review: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[List[BarRecord], Optional[Dict[str, Any]]]:
     """
      AI Rebar Estimator - Generate bar list from structural drawings.
@@ -2587,6 +2595,8 @@ def extract_bar_takeoff(
     # Step 1: Load page image
     try:
         page_img = Image.open(page_img_path)
+        frame = load_frame(page_img_path) or page_frame(page_number, *page_img.size, source=str(page_img_path))
+        bind_image(page_img, frame)
     except Exception as e:
         logger.error(f"Page {page_number}: Could not load image: {e}")
         return [], None
@@ -2710,64 +2720,19 @@ def extract_bar_takeoff(
         page_number=page_number,
     )
 
-    # ── pdfplumber schedule enrichment + Vision-crop fallback ─────────────────
-    # Two-lane strategy for schedule / barlist pages:
-    #
-    # Lane 1 — pdfplumber (digital PDFs):
-    #   Extract marks directly from the PDF vector text layer.  Zero rendering,
-    #   zero Vision calls, perfectly accurate.  Preferred whenever it works.
-    #
-    # Lane 2 — Vision crop (scanned / flattened PDFs):
-    #   If pdfplumber finds nothing (no vector text layer), fall back to:
-    #     - detect the schedule table region from OCR word positions
-    #     - crop that region from the page image
-    #     - upscale 2× (~600 DPI effective) so characters are legible
-    #     - send the crop to Vision with a focused table-extraction prompt
-    #   Characters that were 8 px at 300 DPI become 16 px — well above the
-    #   readability threshold that caused F1=0.19 on full-page extractions.
-    #
-    # Only fires when page_map identifies this page as a schedule/barlist page.
-    _page_type = str((page_map or {}).get("page_type") or "").lower()
-    _is_schedule_page = _page_type in {
-        "barlist", "bar_schedule", "bar schedule", "schedule", "bending_schedule"
-    } or "schedule" in _page_type or "barlist" in _page_type
+    # Vector-first schedule completeness, independent of general page routing.
+    from .schedule_recovery import recover_schedule
+    extracted_data = recover_schedule(
+        extracted_data, page_map, page_img, words, pdf_path, page_number,
+        extractor, _extract_schedule_via_vision_crop,
+    )
 
-    if _is_schedule_page:
-        _n_enriched = 0
-
-        # Lane 1: pdfplumber (free, exact, no API cost)
-        if pdf_path:
-            try:
-                _n_enriched = enrich_extracted_data_with_pdfplumber(
-                    extracted_data, pdf_path, page_number
-                )
-                if _n_enriched:
-                    logger.info(
-                        "Page %d: pdfplumber schedule enrichment added/filled %d mark(s)",
-                        page_number, _n_enriched,
-                    )
-            except Exception as _e:
-                logger.warning(
-                    "Page %d: pdfplumber enrichment failed (non-fatal): %s",
-                    page_number, _e,
-                )
-
-        # Lane 2: Vision crop — only if pdfplumber found nothing
-        # (i.e. this is a scanned/flattened PDF with no vector text layer)
-        if _n_enriched == 0 and extractor:
-            try:
-                extracted_data = _extract_schedule_via_vision_crop(
-                    extracted_data,
-                    page_img,
-                    words,
-                    extractor,
-                    page_number,
-                )
-            except Exception as _e:
-                logger.warning(
-                    "Page %d: vision_crop schedule fallback failed (non-fatal): %s",
-                    page_number, _e,
-                )
+    # Independent audit channel: preserve observations even if no bars can be calculated.
+    from .schedule_review import capture_schedule_review
+    capture_schedule_review(
+        extracted_data, schedule_review, job_id=job_id, page_number=page_number,
+        page_image=page_img, image_path=page_img_path,
+    )
 
     # ── Text-layer oracle ─────────────────────────────────────────────────────
     # Vision callouts claiming a bar size / spacing that exists nowhere in the
@@ -2800,6 +2765,7 @@ def extract_bar_takeoff(
         try:
             from .param_extract import extract_parameters
             page_image = Image.open(page_img_path).convert("RGB")
+            bind_image(page_image, image_frame(page_img))
             return extract_parameters(extractor, page_image, archetype)
         except Exception as _px:
             logger.warning(

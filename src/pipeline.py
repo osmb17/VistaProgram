@@ -9,6 +9,8 @@ import json
 import os
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_space
+from .coordinate_frames import (page_frame, bind_image, crop_image, save_frame,
+                                words_in_frame, structure_context_in_frame, transform_payload)
 from .region_propose import propose_regions
 from .llm_claude import ClaudeExtractor, make_extractor
 from .validate import attach
@@ -102,73 +104,70 @@ def _deduplicate_bars(bar_records: list) -> list:
 
 
 def _dedup_table_family_rows(bar_records: list) -> list:
+    """Prefer section observations over table rows only within one structure.
+
+    Require an explicit instance-style structure_ref (e.g. HEADWALL A,
+    VAULT 2, AHU-3, SWBD2A), matching label, job/page, size and family.
+    Generic types, view/detail references and standard-plan titles do not
+    establish physical identity. Unrecognized or missing identity is preserved;
+    labels alone and the current page-wide structure_key are not fallbacks.
+
+    Normalization remains case/outer-whitespace only: no aliases, spatial
+    inference or broader bar-size equivalence. Different labels (including one
+    missing label) remain separate. Region/crop/source identity is irrelevant.
+    As before, reconciliation keeps the section object without merging evidence.
     """
-    Drop table-family-derived rows when a confirmed section-callout row already
-    covers the same bar family + size on the same page.
+    import re
 
-    Why this exists
-    ---------------
-    Headwall and parametric drawings contain two overlapping sources of rebar:
-
-    1. A **bar family table** (Table C, D, …) that lists SIZE + SPACING for each
-       family letter but carries no concrete quantity — the LLM tags these rows
-       ``family_source="table_family"``.
-
-    2. **Section callouts** that confirm QUANTITY for those same bars while also
-       referencing the family letter — the LLM tags these rows
-       ``family_source="section_callout"`` and sets ``table_family`` to the same
-       letter so the dedup key matches.
-
-    When both sources are emitted (which happens even when the prompt says to
-    emit only one), the estimator sees 2× the correct quantity.  The existing
-    ``_deduplicate_bars`` function cannot catch this because the two rows differ
-    in quantity and location text — they look distinct to a key-equality check.
-
-    This function is the deterministic safety net: for each
-    ``(bar_size_norm, table_family_letter)`` pair that has at least one
-    ``section_callout`` row, every ``table_family`` row with the same key is
-    silently dropped.  Rows without a ``table_family`` value are never touched.
-
-    Dedup key
-    ---------
-    ``(bar_size.strip().lower(), table_family.strip().lower())``
-
-    A ``section_callout`` row wins over any ``table_family`` row that shares
-    both fields.  Size comparison is case-insensitive and whitespace-stripped
-    (#5 == #5 == # 5).
-    """
     if not bar_records:
         return bar_records
 
-    # Build the set of (size, family) keys that are already covered by at least
-    # one section_callout row.  We must scan ALL rows first before deciding what
-    # to drop, because the section_callout row may appear after the table_family
-    # row in list order.
-    covered_keys: set = set()
-    for bar in bar_records:
-        tf = str(getattr(bar, "table_family", "") or "").strip().lower()
-        fs = str(getattr(bar, "family_source", "") or "").strip().lower()
-        if tf and fs == "section_callout":
-            bs = str(getattr(bar, "bar_size", "") or "").strip().lower()
-            covered_keys.add((bs, tf))
+    def norm(value):
+        return str(value or "").strip().lower()
 
+    def scoped_key(bar):
+        ref = norm(getattr(bar, "structure_ref", None))
+        # Only explicit instance forms qualify. This deliberately leaves
+        # descriptive prose and unfamiliar IDs alone rather than guessing.
+        if not re.fullmatch(
+            r"(?:[a-z][a-z _-]*[ _-](?:[a-z]|\d+[a-z]?)|[a-z]{2,}-?\d+[a-z]?)",
+            ref,
+        ):
+            return None
+        if re.search(r"\b(?:detail|section|view|plan|standard|typical|typ|type|case)\b", ref):
+            return None
+        if re.fullmatch(r"[bd]-?\d+[a-z]?", ref):
+            return None  # Caltrans plan code, not an instance identifier
+        job = norm(getattr(bar, "job_id", None))
+        page = getattr(bar, "page_number", None)
+        size = norm(getattr(bar, "bar_size", None))
+        family = norm(getattr(bar, "table_family", None))
+        if not job or page is None or not size or not family:
+            return None
+        label = norm(getattr(bar, "structure_label", None))
+        return job, page, ref, label, size, family
+
+    # Scan first so precedence is independent of observation order.
+    covered_keys = {
+        key for bar in bar_records
+        if norm(getattr(bar, "family_source", None)) == "section_callout"
+        and (key := scoped_key(bar)) is not None
+    }
     if not covered_keys:
-        # No section_callout rows with a table_family tag — nothing to dedup.
         return bar_records
 
-    result: list = []
+    result = []
     dropped = 0
     for bar in bar_records:
-        tf = str(getattr(bar, "table_family", "") or "").strip().lower()
-        fs = str(getattr(bar, "family_source", "") or "").strip().lower()
-        if tf and fs == "table_family":
-            bs = str(getattr(bar, "bar_size", "") or "").strip().lower()
-            if (bs, tf) in covered_keys:
+        if norm(getattr(bar, "family_source", None)) == "table_family":
+            key = scoped_key(bar)
+            if key is not None and key in covered_keys:
                 dropped += 1
                 logger.info(
                     "family_source dedup: dropped table_family row "
-                    "(size=%s family=%s mark=%s loc=%s) — covered by section_callout",
-                    bs, tf,
+                    "(structure=%s label=%s size=%s family=%s mark=%s loc=%s) "
+                    "— covered by section_callout in the same structure",
+                    key[2], key[3], key[4], key[5],
                     str(getattr(bar, "bar_mark", "") or ""),
                     str(getattr(bar, "location", "") or ""),
                 )
@@ -178,10 +177,8 @@ def _dedup_table_family_rows(bar_records: list) -> list:
     if dropped:
         logger.info(
             "family_source dedup: removed %d table-derived row(s) "
-            "superseded by section_callout rows",
-            dropped,
+            "superseded by section_callout rows", dropped,
         )
-
     return result
 
 
@@ -215,7 +212,7 @@ def _bar_records_quality_score(bar_records) -> tuple:
 def crop(img: Image.Image, bbox_xywh):
     #bbox_xywh is in page pixel coordinates: (x, y, width, height)
     x,y,w,h = bbox_xywh
-    return img.crop((x, y, x+w, y+h))
+    return crop_image(img, (x, y, x+w, y+h), f"region:{x},{y},{w},{h}", "REGION_CROP_PIXELS")
 
 
 def _norm_text(*parts: str) -> str:
@@ -398,6 +395,15 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     _progress("rendering_pdf", "Rendering PDF pages…", 5)
     #Render PDF pages to images and (for vector PDFs) extract word-level bboxes from selectable text.
     page_artifacts = render_pdf_to_pages(pdf, out_dir, dpi=dpi)
+    page_frames = {}
+    for artifact in page_artifacts:
+        frame = page_frame(artifact.page_number, artifact.width, artifact.height,
+                           artifact.page_width_pt, artifact.page_height_pt,
+                           source=str(artifact.image_path),
+                           aligned=getattr(artifact, "pdf_frame_aligned", True))
+        page_frames[artifact.page_number] = frame
+        save_frame(artifact.image_path, frame)
+
 
     # Sheet identity from the text layer already extracted above. Written here,
     # before the render_only stop, so a set is identifiable the moment it
@@ -451,6 +457,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     all_records = []
     all_links = []   # Milestone 2: detail/callout links
     all_bars = []    # Milestone 3: bar takeoff
+    schedule_review = []  # evidence-only audit channel, never ranked or deduplicated as bars
     all_page_words: dict = {}  # Step 3: {page_number: words} for cross-page resolver
     all_page_maps: dict = {}   # Step 3: {page_number: page_map} from two-pass Pass 1
     processed_pages: set = set()  # Step 3b: tracks pages that completed first-pass bar takeoff
@@ -481,6 +488,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         )
         logger.info(f"=== Processing Page {p.page_number} ===")
         page_img = Image.open(p.image_path).convert("RGB")
+        frame = page_frames[p.page_number]
+        bind_image(page_img, frame)
 
         # If OCR is enabled, override word boxes using Tesseract on the rendered page image.
         # This is necessary for scanned PDFs where selectable PDF text does not exist.
@@ -559,13 +568,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
         # in PDF POINTS; OCR words are already pixels. words_to_pixel_space()
         # scales the former and passes the latter through.
         #
-        # Deliberately NOT assigned back to p.words: every other consumer on this
-        # page (cross-page resolver, candidate-line collection, bar takeoff) reads
-        # p.words in its original space and is internally consistent there.
-        # Rewriting it here would change their behaviour, which is out of scope.
-        region_words = words_to_pixel_space(
-            p.words, p.page_width_pt, p.page_height_pt, p.width, p.height,
-        )
+        # Preserve original words for text-only consumers; geometric consumers
+        # receive explicitly framed pixels. Unknown PDF placement is not guessed.
+        region_words = words_in_frame(p.words, frame)
         regions = propose_regions(region_words, p.width, p.height, page_number=p.page_number)
         logger.info(f"Page {p.page_number}: Proposed {len(regions)} regions")
 
@@ -641,7 +646,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
             page_links = extract_detail_links(
                 structures=filtered_merged,
                 page_number=p.page_number,
-                words=p.words,
+                words=region_words,
                 page_width=p.width,
                 page_height=p.height,
                 page_img_path=p.image_path,
@@ -713,6 +718,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     job_id=job_id,
                     extractor=extractor,
                     use_llm_fallback=False,
+                    schedule_review=schedule_review,
                     pdf_path=pdf,
                 )
                 if _pm:
@@ -730,19 +736,20 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         p.image_path, drawing_region, out_dir, p.page_number, r_idx
                     )
                     region_bars, _pm_r = extract_bar_takeoff(
-                        structures=merged,
+                        structures=structure_context_in_frame(merged, frame, drawing_region.frame),
                         page_number=p.page_number,
-                        words=p.words,
-                        # Use the crop dimensions so bar coords make sense
-                        page_width=drawing_region.bbox[2],
-                        page_height=drawing_region.bbox[3],
+                        words=words_in_frame(region_words, drawing_region.frame),
+                        page_width=int(drawing_region.frame.width),
+                        page_height=int(drawing_region.frame.height),
                         page_img_path=crop_path,
                         job_id=job_id,
                         extractor=extractor,
                         use_llm_fallback=False,
+                        schedule_review=schedule_review,
                     )
                     if _pm_r and p.page_number not in all_page_maps:
-                        all_page_maps[p.page_number] = _pm_r
+                        all_page_maps[p.page_number] = transform_payload(
+                            _pm_r, drawing_region.frame, frame, strict=True)
                     # Shift bar bboxes from crop coords → full-page coords
                     translate_bar_bboxes(region_bars, drawing_region)
                     page_bars.extend(region_bars)
@@ -769,10 +776,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                 # low-trust bars. Run one full-page pass and keep whichever result
                 # has better deterministic quality score.
                 region_score = _bar_records_quality_score(page_bars)
-                needs_whole_page_check = (
-                    region_score[0] == 0 or
-                    (region_score[2] > 0 and region_score[1] < max(1, region_score[2] // 2))
-                )
+                clean, total, _marked = region_score
+                needs_whole_page_check = total == 0 or 2 * clean < total
                 if needs_whole_page_check:
                     logger.info(
                         "Page %d: per-region bars look weak (score=%s). Running whole-page recovery pass.",
@@ -789,6 +794,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         job_id=job_id,
                         extractor=extractor,
                         use_llm_fallback=False,
+                        schedule_review=schedule_review,
                         pdf_path=pdf,
                     )
                     if _pm_w and p.page_number not in all_page_maps:
@@ -901,6 +907,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     job_id=job_id,
                     extractor=extractor,
                     use_llm_fallback=False,
+                    schedule_review=schedule_review,
                     pdf_path=pdf,
                 )
                 if _pm_d and pa.page_number not in all_page_maps:
@@ -933,7 +940,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Export final results once at the end (not per-page).
     _progress("calculating", "Running rebar calculations and exporting…", 90)
     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
-    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links, bar_records=all_bars)
+    export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
+               bar_records=all_bars, schedule_review=schedule_review)
 
     # ── Correction-capture flywheel (additive, never fatal) ─────────────────
     # Log every predicted bar row to the central bank so estimator review

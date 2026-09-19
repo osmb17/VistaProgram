@@ -3,7 +3,16 @@ __pycache__/
 *.pyc
 .env
 out/
-data/
+data/*
+!data/vision/
+data/vision/*
+!data/vision/baseline20/
+data/vision/baseline20/*
+!data/vision/baseline20/manifest.json
+!data/vision/baseline20/annotations.json
+!data/vision/baseline20/run_contract.json
+!data/vision/baseline20/review.csv
+!data/vision/baseline20/historical_readiness.json
 .DS_Store
 **/.DS_Store
 standards/

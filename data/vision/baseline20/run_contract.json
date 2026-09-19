@@ -1,0 +1,1146 @@
+{
+  "version": 1,
+  "benchmark_sha256": "096a966c1841f58d4d15899c502ab8879d25012ad3a13a1815f24530bd4af1fc",
+  "cases": {
+    "SB3126 - SLAB & HEADWALL DETAILS": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "SB3153 - P1 - REBAR DETAILS": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "SB3153 - P2 - REBAR DETAILS": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "d89a.layout.headwall": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "d89a.layout.headwall.10ft.48in.pipe": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "1.s3.concrete.pad.plans": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "2slab.at.and.t": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "detail.school.canyon.swbd2a": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "detail.school.canyon.swbd6a": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "detail.seatwall.portola.es.playground.pg1": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "detail.concrete.header.portola.es.playground.p1": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "collar.example": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "concrete.collar.layout": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "cage.layout.6ft.tall.3ft.wide": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "AGHS.pig.barn.pedastool.cage.layout": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "saturn.es.ap.construction.rfq.12.9.24": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "seamair.friant.dam;shopdrawing2": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "example.equipementfloor.detail": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "flatslab.10.2x4.4..@10oc": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    },
+    "slabongrade.gmz.lapc.parkinglot07.layout": {
+      "inventory_status": "unresolved",
+      "inventory_review": {
+        "reviewed_by": "",
+        "reviewed_at": "",
+        "basis": "pinned_configuration",
+        "evidence": ""
+      },
+      "run_config_sha256": null,
+      "retrieval": {
+        "mode": "unresolved",
+        "corpus_sha256": null
+      },
+      "lane_plan": {
+        "legend": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "legend_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "remediation": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "schedule": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "structure_crop": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "whole_page": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "parameters": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        },
+        "routing": {
+          "disposition": "unresolved",
+          "reason": "",
+          "slots": []
+        }
+      },
+      "evaluation_sets": []
+    }
+  }
+}

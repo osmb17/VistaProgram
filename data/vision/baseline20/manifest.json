@@ -1,0 +1,3032 @@
+{
+  "version": 1,
+  "benchmark_id": "baseline20",
+  "selection": {
+    "path": "/Users/osmb/VistaSteel/VistaProgram/tools/goldlabel/baseline20.csv",
+    "sha256": "b6333a54fc06f05d4d974eb37c2060f47d3ce8fb33cd4ed56b5566fed70f97a9"
+  },
+  "corpus": {
+    "path": "/Users/osmb/VistaSteel/VistaProgram/out/retrieval/structure_archetype_corpus.jsonl",
+    "sha256": "4d4212b855f844e3fbc0965b3e2802be613019182108efe7354980ce89bdca53",
+    "entry_count": 59,
+    "index_complete": true
+  },
+  "cases": [
+    {
+      "case_id": "SB3126 - SLAB & HEADWALL DETAILS",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+        "sha256": "6a7f7af63f8bab111b6d2a88819ee820bb1d90de84ace9af1e3a4fc297b13e8e"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/SB3126.gold.csv",
+        "sha256": "96695e118fdb9b7915cc3936d0988c0098747d39dfe398c19f70b1407d59100b"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+        "sha256": "1eb8f5e976f1095812c433ad74300b5ecf7820be879210e8ff50d01230b1f72e"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 2592.0,
+          "height_pt": 1728.0
+        },
+        {
+          "page": 2,
+          "width_pt": 2592.0,
+          "height_pt": 1728.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Only 36x24 large-format sheet in the corpus and the only 2-page input. Headwall elevation + slab plan on one sheet with an aSa table. Worst case for the ~1568px API downscale (44 effective DPI).",
+      "coverage_axes": "dense|headwall|schedule|multi_structure|large_format|sections",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "14",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "30-6",
+            "Description": "item=0004 mult=2 qty=7",
+            "SourceLine": "0004 2 7 14 5 30-6 445 7#5 LONGL DETAILING",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "44",
+            "BarSize": "#5",
+            "BarMark": "510",
+            "Length": "8-0\u00bd",
+            "Description": "item=0005 mult=2 qty=22",
+            "SourceLine": "0005 2 22 44 5 8-0\u00bd 510 369 #5@18 STIRRUPS ATLAS",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#6",
+            "BarMark": "611",
+            "Length": "11-6",
+            "Description": "item=0011 mult=2 qty=2",
+            "SourceLine": "0011 2 2 4 6 11-6 611 69 #6@12 VERT",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "612",
+            "Length": "8-10\u00bd",
+            "Description": "item=0012 mult=2 qty=1",
+            "SourceLine": "0012 2 1 2 6 8-10\u00bd 612 27",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "613",
+            "Length": "7-7\u00bc",
+            "Description": "item=0013 mult=2 qty=1",
+            "SourceLine": "0013 2 1 2 6 7-7\u00bc 613 23 C: 0-4\u00bd E: 0-4\u00bd",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "614",
+            "Length": "6-7\u00bd",
+            "Description": "item=0014 mult=2 qty=1",
+            "SourceLine": "0014 2 1 2 6 6-7\u00bd 614 20",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 6,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "615",
+            "Length": "5-10\u00bd",
+            "Description": "item=0015 mult=2 qty=1",
+            "SourceLine": "0015 2 1 2 6 5-10\u00bd 615 18",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 7,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "616",
+            "Length": "5-4",
+            "Description": "item=0016 mult=2 qty=1",
+            "SourceLine": "0016 2 1 2 6 5-4 616 16 B: 1-2",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 8,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "617",
+            "Length": "4-10\u00bd",
+            "Description": "item=0017 mult=2 qty=1",
+            "SourceLine": "0017 2 1 2 6 4-10\u00bd 617 15 F: 1-2 C: 8-6",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 9,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "618",
+            "Length": "4-7",
+            "Description": "item=0018 mult=2 qty=1",
+            "SourceLine": "0018 2 1 2 6 4-7 618 14",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 10,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "619",
+            "Length": "4-4\u00bd",
+            "Description": "item=0019 mult=2 qty=1",
+            "SourceLine": "0019 2 1 2 6 4-4\u00bd 619 13 422 422 422 422 612 612 612 612 613 613 613 613",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 11,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "620",
+            "Length": "4-3\u00bd",
+            "Description": "item=0020 mult=2 qty=1",
+            "SourceLine": "0020 2 1 2 6 4-3\u00bd 620 13",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 12,
+          "transcription": {
+            "Quantity": "3",
+            "BarSize": "#8",
+            "BarMark": "821",
+            "Length": "22-4",
+            "Description": "item=0022 mult=1 qty=3",
+            "SourceLine": "0022 1 3 3 8 22-4 821 179 3#8 OVER CULVERT",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 13,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "1-11",
+            "Description": "item=0024 mult=2 qty=1",
+            "SourceLine": "0024 2 1 2 6 1-11 6 #6@12 HORIZ",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 14,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "2-6",
+            "Description": "item=0025 mult=2 qty=1",
+            "SourceLine": "0025 2 1 2 6 2-6 8",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 15,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "3-4",
+            "Description": "item=0026 mult=2 qty=1",
+            "SourceLine": "0026 2 1 2 6 3-4 10",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 16,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "4-5",
+            "Description": "item=0027 mult=2 qty=1",
+            "SourceLine": "0027 2 1 2 6 4-5 13",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 17,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "5-11",
+            "Description": "item=0028 mult=2 qty=1",
+            "SourceLine": "0028 2 1 2 6 5-11 18 LLW",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 18,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "8-7",
+            "Description": "item=0029 mult=2 qty=1",
+            "SourceLine": "0029 2 1 2 6 8-7 26 C: 3-7\u00bd",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 19,
+          "transcription": {
+            "Quantity": "1",
+            "BarSize": "#8",
+            "BarMark": "",
+            "Length": "21-6",
+            "Description": "item=0031 mult=1 qty=1",
+            "SourceLine": "0031 1 1 1 8 21-6 57 #8 AT TOW 617 617 617 617 618 618 618 618",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 20,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "32-4",
+            "Description": "item=0034 mult=1 qty=5",
+            "SourceLine": "0034 1 5 5 5 32-4 169 BURY BARS DATE",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 21,
+          "transcription": {
+            "Quantity": "66",
+            "BarSize": "#10",
+            "BarMark": "",
+            "Length": "21-8",
+            "Description": "item=0036 mult=1 qty=66",
+            "SourceLine": "0036 1 66 66 10 21-8 6153 #10@6 BOTT TRANSV B: 1-6 D: 1-6 B: 1-6",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 22,
+          "transcription": {
+            "Quantity": "23",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "32-4",
+            "Description": "item=0037 mult=1 qty=23",
+            "SourceLine": "0037 1 23 23 5 32-4 776 #5@12 BOTT LONGL",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 23,
+          "transcription": {
+            "Quantity": "45",
+            "BarSize": "#4",
+            "BarMark": "422",
+            "Length": "3-7",
+            "Description": "item=0040 mult=9 qty=5",
+            "SourceLine": "0040 9 5 45 4 3-7 422 108 STANDEES",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 24,
+          "transcription": {
+            "Quantity": "23",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "32-4",
+            "Description": "item=0042 mult=1 qty=23",
+            "SourceLine": "0042 1 23 23 5 32-4 776 #5@12 TOP LONGL",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 25,
+          "transcription": {
+            "Quantity": "34",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "21-8",
+            "Description": "item=0043 mult=1 qty=34",
+            "SourceLine": "0043 1 34 34 5 21-8 768 #5@12 TOP TRANSV 821 821 JOB NUMBER",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 26,
+          "transcription": {
+            "Quantity": "30",
+            "BarSize": "#6",
+            "BarMark": "623",
+            "Length": "2-11",
+            "Description": "item=0045 mult=2 qty=15",
+            "SourceLine": "0045 2 15 30 6 2-11 623 131 #6@18 CURB DWLS 620 620 620 620 623 623 623 623",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 27,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "3-5",
+            "Description": "item=0046 mult=2 qty=2",
+            "SourceLine": "0046 2 2 4 6 3-5 21 2#6 CURB HORIZ",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 28,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "2-4",
+            "Description": "item=0047 mult=3 qty=2",
+            "SourceLine": "0047 3 2 6 6 2-4 21",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": false,
+        "matching_entries": [],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "SB3153 - P1 - REBAR DETAILS",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3153 - P1 - REBAR DETAILS.pdf",
+        "sha256": "589b2d357d91ddb664bb307c8b49631c0e7310fb70f05dd48587f7fc9120e871"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/SB3153_P1.gold.csv",
+        "sha256": "4403a8ff0d4f843baf882320f90189266e9646ba8124cde35f1abc47922efe3c"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/SB3153 - P1 - REBAR DETAILS.pdf",
+        "sha256": "6aba35113c5f7d583d22995b08cd466dacfd8c4220797f44f737fb8e3190b5e7"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 248.63999938964844,
+          "height_pt": 272.1600036621094
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Structured aSa table, 6 distinct marks, no input text layer. Tests mark extraction off a pure scan.",
+      "coverage_axes": "schedule|details|difficult_callouts|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "32-11",
+            "Description": "item=0004 mult=1 qty=5",
+            "SourceLine": "0004 1 5 5 5 32-11 172 BURY BARS",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "34",
+            "BarSize": "#8",
+            "BarMark": "810",
+            "Length": "21-2",
+            "Description": "item=0006 mult=1 qty=34",
+            "SourceLine": "TYP. 8 SPOTS 0006 1 34 34 8 21-2 810 1922 #8@12 BOTT TRANSV",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "16",
+            "BarSize": "#8",
+            "BarMark": "811",
+            "Length": "38-11",
+            "Description": "item=0007 mult=1 qty=16",
+            "SourceLine": "PLAN VIEW 0007 1 16 16 8 38-11 811 1663 #8@12 BOTT LONGL",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "9",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "15-4",
+            "Description": "item=0009 mult=1 qty=9",
+            "SourceLine": "0009 1 9 9 5 15-4 144 TOP SUPPORT REINF",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "36",
+            "BarSize": "#5",
+            "BarMark": "512",
+            "Length": "9-0\u00bd",
+            "Description": "item=0010 mult=9 qty=4",
+            "SourceLine": "0010 9 4 36 5 9-0\u00bd 512 339 STANDEES BY:",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#8",
+            "BarMark": "813",
+            "Length": "17-9",
+            "Description": "item=0012 mult=2 qty=3",
+            "SourceLine": "0012 2 3 6 8 17-9 813 284 2#8 SIDE HORIZ",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 6,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#8",
+            "BarMark": "814",
+            "Length": "35-6",
+            "Description": "item=0013 mult=2 qty=3",
+            "SourceLine": "0013 2 3 6 8 35-6 814 569",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 7,
+          "transcription": {
+            "Quantity": "16",
+            "BarSize": "#8",
+            "BarMark": "811",
+            "Length": "38-11",
+            "Description": "item=0015 mult=1 qty=16",
+            "SourceLine": "0015 1 16 16 8 38-11 811 1663 #8@12 TOP LONGL",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 8,
+          "transcription": {
+            "Quantity": "34",
+            "BarSize": "#8",
+            "BarMark": "810",
+            "Length": "21-2",
+            "Description": "item=0016 mult=1 qty=34",
+            "SourceLine": "0016 1 34 34 8 21-2 810 1922 #8@12 TOP TRANSV",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 9,
+          "transcription": {
+            "Quantity": "32",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "8-0",
+            "Description": "item=0019 mult=8 qty=4",
+            "SourceLine": "MK 512 0019 8 4 32 6 8-0 385 #6 HOLD BARS",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "no Mark printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 10,
+          "transcription": {
+            "Quantity": "96",
+            "BarSize": "#6",
+            "BarMark": "615",
+            "Length": "7-7",
+            "Description": "item=0020 mult=8 qty=12",
+            "SourceLine": "0020 8 12 96 6 7-7 615 1093 #6 STIRRUPS, 6 PER AB DATE:",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 11,
+          "transcription": {
+            "Quantity": "96",
+            "BarSize": "#6",
+            "BarMark": "616",
+            "Length": "2-8",
+            "Description": "item=0021 mult=8 qty=12",
+            "SourceLine": "0021 8 12 96 6 2-8 616 385",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 54,
+            "source_id": "SB3153 - P1 - REBAR DETAILS.pdf",
+            "entry_sha256": "89f2269f89f82a6a174f8be2cfc9f3ead429631bde9a98421246c6a3378c93cf"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "SB3153 - P2 - REBAR DETAILS",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3153 - P2 - REBAR DETAILS.pdf",
+        "sha256": "24082ee4a3e503509f677339d374af2c4e46116b02b514130bcc8b832b4f6fd9"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/SB3153_P2.gold.csv",
+        "sha256": "81f6cf1f544980eb089f56c815916971f7eab39b5d000b9037b1a424c3f9ae09"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/SB3153 - P2 - REBAR DETAILS.pdf",
+        "sha256": "569111b246f18cbdc50e191617a72729cb1687c04c610ce443f2218b0bc8a482"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 247.67999267578125,
+          "height_pt": 273.6000061035156
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Sibling of P1 whose expected yields ZERO qty/size regex hits today. Diagnostic for false positives when gold is sparse.",
+      "coverage_axes": "schedule|details|scan|low_yield",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "417",
+            "Length": "7-0",
+            "Description": "item=0003 mult=1 qty=4",
+            "SourceLine": "0003 1 4 4 4 7-0 417 19 #4@12 EW",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "418",
+            "Length": "5-0",
+            "Description": "item=0004 mult=1 qty=6",
+            "SourceLine": "0004 1 6 6 4 5-0 418 20",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#4",
+            "BarMark": "419",
+            "Length": "4-4\u00bd",
+            "Description": "item=0006 mult=2 qty=1",
+            "SourceLine": "0006 2 1 2 4 4-4\u00bd 419 6 TITLE:",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#4",
+            "BarMark": "420",
+            "Length": "6-4\u00bd",
+            "Description": "item=0007 mult=2 qty=1",
+            "SourceLine": "2'-11\" 3'-6\" 0007 2 1 2 4 6-4\u00bd 420 9",
+            "Page": "1",
+            "Layout": "asa_table_rotated",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 55,
+            "source_id": "SB3153 - P2 - REBAR DETAILS.pdf",
+            "entry_sha256": "7b06b9e25ec92a9e7f93ff39148120fd74ba28a8365e7b9d15cbb0d0ad751b20"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "d89a.layout.headwall",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/d89a.layout.headwall.pdf",
+        "sha256": "1b8a32c17d34d8cca9f286002ea7ac5592711ef5274e4b057e7e4e69d207e157"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/d89a_headwall.gold.csv",
+        "sha256": "a847390090907789a38531b269dd5313d4e2055b9a00d9f0e29cb7555e680f2f"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/sb.county.schoolhouse.road.headwall.8ft.long.barlist.pdf",
+        "sha256": "994855437cfc34801bb2e096806a0996de0dad9ba943997c85c32a534dd5fff4"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Canonical D89A headwall, 11 rows / 4 marks. Exercises the headwall archetype prompt and the D89A solver.",
+      "coverage_axes": "headwall|dense|marks",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "9",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "bottom mat bars @12oc",
+            "SourceLine": "9 #4 bottom mat bars @12oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "",
+            "Description": "D-bars top invert @8oc D89a",
+            "SourceLine": "12 #6 D-bars top invert @8oc D89a",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "14",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "5-11",
+            "Description": "Foundation Horz H= 5-11",
+            "SourceLine": "14 #4 Foundation Horz H= 5-11",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "600",
+            "Length": "",
+            "Description": "Hoops mk 600",
+            "SourceLine": "2 #6 Hoops mk 600",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Pipe Opening Bars",
+            "SourceLine": "8 #4 Pipe Opening Bars",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Vert @12oc",
+            "SourceLine": "12 #4 Vert @12oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 6,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#5",
+            "BarMark": "500",
+            "Length": "1-2",
+            "Description": "c = 1-2 C-bars Vert @9oc mk 500",
+            "SourceLine": "12 #5 c = 1-2 C-bars Vert @9oc mk 500",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 7,
+          "transcription": {
+            "Quantity": "22",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Wall horz",
+            "SourceLine": "22 #4 Wall horz",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 8,
+          "transcription": {
+            "Quantity": "3",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Top of wall",
+            "SourceLine": "3 #5 Top of wall",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 9,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "401",
+            "Length": "0-8.5",
+            "Description": "0-8.5 Wall spreaders mk 401",
+            "SourceLine": "8 #4 0-8.5 Wall spreaders mk 401",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 10,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "400",
+            "Length": "",
+            "Description": "Standees mk 400",
+            "SourceLine": "8 #4 Standees mk 400",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 13,
+            "source_id": "d89a.layout.headwall.pdf",
+            "entry_sha256": "6a3a9b89235a3015e282a2815b8e99fe5e4bf91b7469f4a9342dcdabec7a671c"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "d89a.layout.headwall.10ft.48in.pipe",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/d89a.layout.headwall.10ft.48in.pipe.pdf",
+        "sha256": "71d094f8b2c29489da0a787c66da39b6ca4c3a5cf013a11e3f4e547696487731"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/d89a_headwall_10ft.gold.csv",
+        "sha256": "040d28b357e89bb508e89d8803aae8a5f3eeb1a2ca2f1a6f27ad95ebabc86a92"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/vista.headwall.10ft.48inpipe.barlist.pdf",
+        "sha256": "0eee19a0ca8f721f0e4951dee71aec9d187af1d7da3edff3bf03604945ab1d1c"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 612.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Second D89A at a different span/pipe size. Pairs with the above to separate a solver bug from an extraction bug.",
+      "coverage_axes": "headwall|dense|parametric",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "11",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "bottom mat bars @12oc",
+            "SourceLine": "11 #4 bottom mat bars @12oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "15",
+            "BarSize": "#6",
+            "BarMark": "",
+            "Length": "",
+            "Description": "D-bars top invert @8oc",
+            "SourceLine": "15 #6 D-bars top invert @8oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "18",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Foundation Horz",
+            "SourceLine": "18 #4 Foundation Horz",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#6",
+            "BarMark": "600",
+            "Length": "",
+            "Description": "Hoops mk 600",
+            "SourceLine": "2 #6 Hoops mk 600",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Pipe Opening Bars",
+            "SourceLine": "10 #5 Pipe Opening Bars",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Vert @12oc",
+            "SourceLine": "10 #4 Vert @12oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 6,
+          "transcription": {
+            "Quantity": "14",
+            "BarSize": "#5",
+            "BarMark": "500",
+            "Length": "",
+            "Description": "C-bars Vert @9oc mk 500",
+            "SourceLine": "14 #5 C-bars Vert @9oc mk 500",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 7,
+          "transcription": {
+            "Quantity": "28",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Wall horz",
+            "SourceLine": "28 #4 Wall horz",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 8,
+          "transcription": {
+            "Quantity": "3",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Top of wall",
+            "SourceLine": "3 #5 Top of wall",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 9,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#4",
+            "BarMark": "401",
+            "Length": "",
+            "Description": "Wall spreaders mk 401",
+            "SourceLine": "10 #4 Wall spreaders mk 401",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 10,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#4",
+            "BarMark": "400",
+            "Length": "",
+            "Description": "Standees mk 400",
+            "SourceLine": "10 #4 Standees mk 400",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": false,
+        "matching_entries": [],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "1.s3.concrete.pad.plans",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/1.s3.concrete.pad.plans.pdf",
+        "sha256": "bf8962d4eb97c1376a484a74f6c7a04163cdb4f94eafbe25488de8fb137ce90c"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/1s3_concrete_pad.gold.csv",
+        "sha256": "e0d87cfe1cf018271dae28ef5c0107c937d142301467c5fdb6105899d4cf5c07"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/1.s3.concrete.pad.barlist.pdf",
+        "sha256": "b1d2e3d1efcfd4a3c546b2563d7ad5840ba37028ed12c9e8b67dd27d8e171636"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Simplest clean case, 4 rows / 4 explicit marks, input has a text layer. The control: if this fails nothing else is interpretable.",
+      "coverage_axes": "simple|pad|marks",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "400",
+            "Length": "",
+            "Description": "mat and footing @12oc mk 400",
+            "SourceLine": "6 #4 mat and footing @12oc mk 400",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#4",
+            "BarMark": "401",
+            "Length": "",
+            "Description": "mat and footing @12oc mk 401",
+            "SourceLine": "10 #4 mat and footing @12oc mk 401",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#4",
+            "BarMark": "402",
+            "Length": "",
+            "Description": "footing @12oc mk 402",
+            "SourceLine": "2 #4 footing @12oc mk 402",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#4",
+            "BarMark": "403",
+            "Length": "",
+            "Description": "footing @12oc mk 403",
+            "SourceLine": "2 #4 footing @12oc mk 403",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 1,
+            "source_id": "1.s3.concrete.pad.plans.pdf",
+            "entry_sha256": "090bca7c833a4b7470ab19e0b8a8d627249d459afeb612950fe7f060f5ac4ba8"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "2slab.at.and.t",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/2slab.at.and.t.pdf",
+        "sha256": "6ff078b75a6ab7ea6d128aa1eab19cf670e619577e8d521c2029f17009ef3eb7"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/2slab_at_and_t.gold.csv",
+        "sha256": "2b3280d42ebb55f0fd71f32cc20376664fc26fd9b0d62df2c830c0e4818f9001"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/2slab.at.and.t.pdf",
+        "sha256": "558a9f17171cf943bd874fa789d239d5aa05b9bcd1a1c468c857771e3b5896b5"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 473.760009765625,
+          "height_pt": 284.1600036621094
+        },
+        {
+          "page": 2,
+          "width_pt": 140.16000366210938,
+          "height_pt": 208.32000732421875
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "TWO distinct pads on one page (8'6x6'6 and 8'6x4'). The multi-structure-per-page case and a known double-counting trap.",
+      "coverage_axes": "multi_structure|pad|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "7",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc mat EW",
+            "SourceLine": "7 #4 @12oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "in footing/corner bars, splice together",
+            "SourceLine": "4 #4 in footing/corner bars, splice together",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "9",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "1-0 1-0 @12oc mat EW",
+            "SourceLine": "9 #4 1-0 1-0 @12oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['1-0', '1-0'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "in footing/corner bars, splice together",
+            "SourceLine": "4 #4 in footing/corner bars, splice together",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc mat EW",
+            "SourceLine": "5 #4 @12oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "in footing/corner bars, splice together",
+            "SourceLine": "4 #4 in footing/corner bars, splice together",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 6,
+          "transcription": {
+            "Quantity": "9",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "1-0 1-0 @12oc mat EW",
+            "SourceLine": "9 #4 1-0 1-0 @12oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['1-0', '1-0'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 7,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "in footing/corner bars, splice together",
+            "SourceLine": "4 #4 in footing/corner bars, splice together",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 2,
+            "source_id": "2slab.at.and.t.pdf",
+            "entry_sha256": "1cdba698ddbe106595846ceedd1756015e046c0825435d1f6bd65e6199fea1e6"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "detail.school.canyon.swbd2a",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/detail.school.canyon.swbd2a.pdf",
+        "sha256": "9c67878a8cef2bc058c4db9392dd0cc92ba3add38771b648469383ac6a415e89"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/swbd2a.gold.csv",
+        "sha256": "e904abad3147f860e72d71677466bbc11502de16a595c2d155b6d1b2eaa5d9fe"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/detail.school.canyon.swbd2a.pdf",
+        "sha256": "a9d68897cbdc29efc9f7f95e37c2464fe7712dda049419c54befa302353eec8d"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 312.0,
+          "height_pt": 326.3999938964844
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Equipment pad with double-mat EW plus standees \u2014 the standee row is a shape the calculator must route, not just read.",
+      "coverage_axes": "pad|details|scan|difficult_callouts",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "14",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc double mat EW",
+            "SourceLine": "14 #5 @12oc double mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "16",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc double mat EW",
+            "SourceLine": "16 #5 @12oc double mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "1-2.5 1-2.5 Standees",
+            "SourceLine": "5 #5 1-2.5 1-2.5 Standees",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['1-2.5', '1-2.5'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 17,
+            "source_id": "detail.school.canyon.swbd2a.pdf",
+            "entry_sha256": "bad4b56e3853898a1abd9661e9288c078a9110508de0c8806b32d579dcefb676"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "detail.school.canyon.swbd6a",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/detail.school.canyon.swbd6a.pdf",
+        "sha256": "5fafd71c0b77e2c216fde26063f0c650897cd14cb50f57e2b96cb13ebd5caac3"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/swbd6a.gold.csv",
+        "sha256": "ccbab8856dd8490856b4882c162c39f5546b21a4682f0270b545b47a2fc89431"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/detail.school.canyon.swbd6a.pdf",
+        "sha256": "5091164162f4cec24bb26e818fbeb74fb71b899dad6071b3c33541a05c725b52"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 276.9599914550781,
+          "height_pt": 276.4800109863281
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Same family as swbd2a at the smallest page size (3.8x3.8in). Isolates page-size effects with structure held constant.",
+      "coverage_axes": "pad|details|scan|small_page",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "16",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc double mat EW",
+            "SourceLine": "16 #5 @12oc double mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "24",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc double mat EW",
+            "SourceLine": "24 #5 @12oc double mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "1-2.5 1-2.5 Standees",
+            "SourceLine": "6 #5 1-2.5 1-2.5 Standees",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['1-2.5', '1-2.5'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 21,
+            "source_id": "detail.school.canyon.swbd6a.pdf",
+            "entry_sha256": "5cbfaecd686f7325e1c618b284c6a04a2996bd63ad46b2a48b22cd4ec353dce9"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "detail.seatwall.portola.es.playground.pg1",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/detail.seatwall.portola.es.playground.pg1.pdf",
+        "sha256": "4d5726ac2243ce441b8cc26b6748b2a3fece02974b399385819fc1b4e2df12a2"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/seatwall_pg1.gold.csv",
+        "sha256": "94512fbc8d55b76617f1ad9c1eff58479d0bcd4d7b47d6314b3d6e1114eff4fb"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/detail.seatwall.portola.es.playground.pg1.pdf",
+        "sha256": "67eef72aaace34e76c2b2319f54a0e7c0d72760488db0fac39944b0ce3fd6dd8"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 212.63999938964844,
+          "height_pt": 283.67999267578125
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Seatwall \u2014 a structure class with its own solver and only two examples in the corpus.",
+      "coverage_axes": "sections|details|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#3",
+            "BarMark": "",
+            "Length": "",
+            "Description": "long. 6 per stirrup",
+            "SourceLine": "6 #3 long. 6 per stirrup",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#3",
+            "BarMark": "",
+            "Length": "",
+            "Description": "long. 6 per stirrup (4ft direction)",
+            "SourceLine": "12 #3 long. 6 per stirrup (4ft direction)",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "16",
+            "BarSize": "#4",
+            "BarMark": "A401",
+            "Length": "",
+            "Description": "2-0 2-0 @24oc mk A401",
+            "SourceLine": "16 #4 2-0 2-0 @24oc mk A401",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "multiple length tokens on the row: ['2-0', '2-0'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 22,
+            "source_id": "detail.seatwall.portola.es.playground.pg1.pdf",
+            "entry_sha256": "9b70547aa959e4b5aa81c5df1df3aca71307e210abfbcdaf2c972d2892bdc021"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "detail.concrete.header.portola.es.playground.p1",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/detail.concrete.header.portola.es.playground.p1.pdf",
+        "sha256": "a3698f91953e83a8692c66d5b67b3ce8cc175e8eeb9408775654577e43dfd9ab"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/concrete_header_p1.gold.csv",
+        "sha256": "81d096c6738c15606da069f0f27a49287b0edb5771a1db9c3d1c56a91010251b"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/detail.concrete.header.portola.es.playground.p1.pdf",
+        "sha256": "178cb4c6db2ebb65501bccccbb4ea1f74aa85b9fbf4d6c56a0063d0b5b830470"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 230.8800048828125,
+          "height_pt": 311.0400085449219
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Concrete header on a 3.2x4.3in page \u2014 the smallest sheet, where render DPI is auto-raised. Tests that path.",
+      "coverage_axes": "details|scan|tiny_page",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#3",
+            "BarMark": "",
+            "Length": "",
+            "Description": "2 per vert, long.",
+            "SourceLine": "12 #3 2 per vert, long.",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "45",
+            "BarSize": "#3",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@24oc verts",
+            "SourceLine": "45 #3 @24oc verts",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 14,
+            "source_id": "detail.concrete.header.portola.es.playground.p1.pdf",
+            "entry_sha256": "46066aceb47fd4f66c4a7f7419647f72283ebc88982521b8efecc47b5e287a1f"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "collar.example",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/collar.example.pdf",
+        "sha256": "b0526ac5dde92fb92ed0e2376daea1112a4c39e99c48dc9e111675fec23a127e"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/collar_example.gold.csv",
+        "sha256": "7115ef27b0efbe8ac326af293379585b5854b0e680f84f09bee4646a213fe7ba"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/collar.example.pdf",
+        "sha256": "8b256369509d2d166479870dfcaeba40f0a1ff5e1c6edea95b31667c060f1fa6"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 419.5199890136719,
+          "height_pt": 308.6400146484375
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Expected barlist carries only 'Collar / 6ft' (11 chars). Deliberately included as a FALSE-POSITIVE probe: whatever the pipeline emits here is mostly invention. Needs full manual labelling.",
+      "coverage_axes": "degenerate|false_positive_probe",
+      "rows": [],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 11,
+            "source_id": "collar.example.pdf",
+            "entry_sha256": "afbdbad29bfd06128875b3e0fa03bab41c02a2e76e612eb36002569b8c1e7421"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "concrete.collar.layout",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/concrete.collar.layout.pdf",
+        "sha256": "8abe4de139c2446fca9c359075f3f975573d915d6f848687417ce2f095be9c69"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/concrete_collar.gold.csv",
+        "sha256": "139d2f33bdb9ef861a1a0a12c4cd1dcb6de6add0b2991b94a28ec411ba96d9b0"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/concrete.collar.piru.canyon.rd.drainage.barlist.shopdrawing.biditem.21....pdf",
+        "sha256": "ce8c25147ba27fcaa2a9ebe0ffd5fb18ff5b8a899a3b233878de4c5d9cb692f5"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "A collar WITH real barlist content, to contrast against the degenerate collar above.",
+      "coverage_axes": "sections|details|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "38",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@9oc horz",
+            "SourceLine": "38 #4 @9oc horz",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "4-8 @9oc Verts Sect A-A 1-4",
+            "SourceLine": "6 #4 4-8 @9oc Verts Sect A-A 1-4",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['4-8', '1-4'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "3-10",
+            "Description": "3-10 @9oc horz",
+            "SourceLine": "6 #4 3-10 @9oc horz",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "470",
+            "Length": "4-8",
+            "Description": "4-8 @9oc Top and Bottom mk 470",
+            "SourceLine": "6 #4 4-8 @9oc Top and Bottom mk 470",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 12,
+            "source_id": "concrete.collar.layout.pdf",
+            "entry_sha256": "0c891779618f0efaf3efe48ece45bf1144118d5e208aee014edfd4d1c1b43e32"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "cage.layout.6ft.tall.3ft.wide",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/cage.layout.6ft.tall.3ft.wide.pdf",
+        "sha256": "6f1de5816e69a5a5ecd530324397421ff1116c3c9fbe14eb2c9274a9218982af"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/cage_6ft.gold.csv",
+        "sha256": "d5a4cca422437eee1b86efc7cd379e4f76b2b0ecf7f9964207dee0e541894c95"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/cage.barlist.6ft.tall.3ft.wide.pdf",
+        "sha256": "b3cbebd874f86f0a722fd79743d6052dfff35a8208b259c7f8327ae352c5d278"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 595.2760009765625,
+          "height_pt": 841.8900146484375
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Drilled-shaft cage: circular hoops and a spiral, the shapes with dedicated cut-length branches. Representative of the 14-file pacifictide family.",
+      "coverage_axes": "cage|circular_hoop|difficult_callouts",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "5-6",
+            "Description": "5-6 Verts",
+            "SourceLine": "5 #5 5-6 Verts",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "First 6in @3in OC and after that",
+            "SourceLine": "8 #5 First 6in @3in OC and after that",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "2",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "1-0 1-0 Rack Brace",
+            "SourceLine": "2 #4 1-0 1-0 Rack Brace",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['1-0', '1-0'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 6,
+            "source_id": "cage.layout.6ft.tall.3ft.wide.pdf",
+            "entry_sha256": "9eb5ae3e2f14eb6c749c539ef8e074cd5ca47940ac24fa6f60038b74d7160aa0"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "AGHS.pig.barn.pedastool.cage.layout",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/AGHS.pig.barn.pedastool.cage.layout.pdf",
+        "sha256": "6a2d56c8381d525746847e72c67841d81a91dc2a00b3ec7b3486651967104a1c"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/aghs_cage.gold.csv",
+        "sha256": "0bbd9a934d628145c3810cc302421f46b02537063dbfcf52ee0e60d928fc2da2"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/AGHS.pig.barn.pedastal.cage.pdf",
+        "sha256": "221fe90a36d8d9f2dec28e3772f3d9edba8a8047b57b10108eb8a5c5d2d81e8b"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 406.0799865722656,
+          "height_pt": 294.239990234375
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Cage variant carrying explicit marks, unlike most cage sheets. Tests mark recovery on the cage archetype.",
+      "coverage_axes": "cage|marks|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "6",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "bottom mat",
+            "SourceLine": "6 #4 bottom mat",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "400",
+            "Length": "2-2",
+            "Description": "2-2 verts mk 400",
+            "SourceLine": "4 #4 2-2 verts mk 400",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "3",
+            "BarSize": "#3",
+            "BarMark": "300",
+            "Length": "",
+            "Description": "ties at 12oc mk 300",
+            "SourceLine": "3 #3 ties at 12oc mk 300",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 3,
+            "source_id": "AGHS.pig.barn.pedastool.cage.layout.pdf",
+            "entry_sha256": "bff609f7374188f3eea46ba380f073689afb2a2854f05c6585eedfc34cc162bc"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "saturn.es.ap.construction.rfq.12.9.24",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/saturn.es.ap.construction.rfq.12.9.24.pdf",
+        "sha256": "097172a6257b2fa7a2602916c0dea573453fceacfd26ba8f56b43fc9a6fff02e"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/saturn_rfq.gold.csv",
+        "sha256": "553ab4c7ecff15934cdc55e10b1bfa138bdf8f17c6f6df987be2b741ebba7865"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/saturn.es.ap.construction.rfq.12.9.24.pdf",
+        "sha256": "0755129183514670c634f31686431a474569cfca1d0c822720f0ecc588bae441"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 394.0799865722656,
+          "height_pt": 306.7200012207031
+        },
+        {
+          "page": 2,
+          "width_pt": 131.0399932861328,
+          "height_pt": 141.1199951171875
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "2-page contractor RFQ rather than a drawing. Different document genre entirely; exercises the schedule_page route.",
+      "coverage_axes": "schedule|multi_page|scan|difficult_callouts",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "T& B",
+            "SourceLine": "8#5 @12oc T& B",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "T& B",
+            "SourceLine": "8#5 @12oc T& B",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "1-0",
+            "Description": "1-0",
+            "SourceLine": "5#4 1-0 1-0",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "60",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc T&B",
+            "SourceLine": "60 #5 @12oc T&B",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "24",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc T&B 30ft",
+            "SourceLine": "24 #5 @12oc T&B 30ft",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "32",
+            "BarSize": "#4",
+            "BarMark": "602",
+            "Length": "1-0",
+            "Description": "1-0 Horz @4oc mk 602",
+            "SourceLine": "32#4 1-0 1-0 Horz @4oc mk 602",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 53,
+            "source_id": "saturn.es.ap.construction.rfq.12.9.24.pdf",
+            "entry_sha256": "0861808d3d0ef03b1f5b0c244f1e287dcd71b1f695358e587f510cb9da5bff1a"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "seamair.friant.dam;shopdrawing2",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/seamair.friant.dam;shopdrawing2.pdf",
+        "sha256": "17623c7f98601445fcbc961b18cff5e7dc44a8d1b9a39913b1cb5707412f992c"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/seamair_shopdrawing.gold.csv",
+        "sha256": "4773b5de46cc26fdd8dbde42228b984f29ab8d46903ad83ca849066f201ea494"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/seamair.friant.dam;shopdrawing2.pdf",
+        "sha256": "8ad1b429760d4e263303834ee8e34e77542bf4c407733c00e7623cf432394c98"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 444.0,
+          "height_pt": 214.55999755859375
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Shop drawing, 6.2x3.0in landscape, 3 marks. Landscape aspect ratio is a distinct crop/downscale regime.",
+      "coverage_axes": "sections|difficult_callouts|scan|landscape",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#5",
+            "BarMark": "515",
+            "Length": "",
+            "Description": "@12oc mk515",
+            "SourceLine": "10 #5 @12oc mk515",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "18",
+            "BarSize": "#5",
+            "BarMark": "516",
+            "Length": "",
+            "Description": "1-0 1-0 @12oc mk516",
+            "SourceLine": "18 #5 1-0 1-0 @12oc mk516",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "multiple length tokens on the row: ['1-0', '1-0'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "36",
+            "BarSize": "#5",
+            "BarMark": "517",
+            "Length": "1-0",
+            "Description": "1-0 Support pins @12oc mk 517",
+            "SourceLine": "36 #5 1-0 Support pins @12oc mk 517",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@12oc",
+            "SourceLine": "8 #4 @12oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 56,
+            "source_id": "seamair.friant.dam;shopdrawing2.pdf",
+            "entry_sha256": "edf6cf9f0a7dd974f92cb818e53ea54f0adf876c1d773f75d6ef42be9d1ad5d2"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "example.equipementfloor.detail",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/example.equipementfloor.detail.pdf",
+        "sha256": "9f6fb56060364af5df2aee6cd13bd9db3fd2e878bdc21d5477340082edfdc159"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/equipment_floor.gold.csv",
+        "sha256": "3c77a70469de40fd9232aa6bb7c417b2b960aaede560ac52ef008fd75c8ba70b"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/example.equipementfloor.barlist.pdf",
+        "sha256": "cf81bf4023049fdd727233ef66ebe7d9d707e425a8493e2ee3324642ecae12db"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Equipment floor with 3 marks on a full 8x11 scan. Mid-density control between the simple pad and the dense sheets.",
+      "coverage_axes": "pad|marks|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "53",
+            "BarSize": "#4",
+            "BarMark": "400",
+            "Length": "",
+            "Description": "0-10 0-10 @10oc top mat mk 400",
+            "SourceLine": "53 #4 0-10 0-10 @10oc top mat mk 400",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "multiple length tokens on the row: ['0-10', '0-10'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "30",
+            "BarSize": "#4",
+            "BarMark": "401",
+            "Length": "",
+            "Description": "0-10 0-10 @10oc top mat mk 401",
+            "SourceLine": "30 #4 0-10 0-10 @10oc top mat mk 401",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "multiple length tokens on the row: ['0-10', '0-10'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "53",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "24-3",
+            "Description": "24-3 @10oc bottom mat",
+            "SourceLine": "53 #4 24-3 @10oc bottom mat",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "30",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "42-7",
+            "Description": "42-7 @10oc bottom mat",
+            "SourceLine": "30 #4 42-7 @10oc bottom mat",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "77",
+            "BarSize": "#4",
+            "BarMark": "402",
+            "Length": "",
+            "Description": "0-9 0-9 Standees ever 4ft mk 402",
+            "SourceLine": "77 f#4 0-9 0-9 Standees ever 4ft mk 402",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "source printed an F-prefixed size (F#N); normalised to #N; multiple length tokens on the row: ['0-9', '0-9'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 24,
+            "source_id": "example.equipementfloor.detail.pdf",
+            "entry_sha256": "c87fb36f3486a3c6056ecbf8d3d7965353d5746f4e0081302f7f87200f13664b"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "flatslab.10.2x4.4..@10oc",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/flatslab.10.2x4.4..@10oc.pdf",
+        "sha256": "fd992fef4b58ba62a0d7d07e93d9ff2abbbcbcc2fe55d1f6c1e9dd8f5de31820"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/flatslab_10_2x4_4.gold.csv",
+        "sha256": "f97c588fc713f84410edee747842d55e12770e2b4805f1319bdd128cfcec8d9f"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/flatslab.10.2x4.4..@10oc.pdf",
+        "sha256": "fd992fef4b58ba62a0d7d07e93d9ff2abbbcbcc2fe55d1f6c1e9dd8f5de31820"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Representative of the 10-file flatslab family; the @10oc variant so spacing is not always 12in. Untitled mat drawing with no structure name.",
+      "coverage_axes": "simple|pad|spacing_variant",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "5",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "",
+            "Description": "@10oc mat EW",
+            "SourceLine": "5 #5 @10oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "12",
+            "BarSize": "#5",
+            "BarMark": "",
+            "Length": "3-10",
+            "Description": "3-10 @10oc mat EW",
+            "SourceLine": "12 #5 3-10 @10oc mat EW",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 28,
+            "source_id": "flatslab.10.2x4.4..@10oc.pdf",
+            "entry_sha256": "9ec64a65d270867d5e2e20753fc57ec1d6889ee8a98c2c67ae3d57189f48b2fc"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    },
+    {
+      "case_id": "slabongrade.gmz.lapc.parkinglot07.layout",
+      "pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/slabongrade.gmz.lapc.parkinglot07.layout.pdf",
+        "sha256": "332d35797d0a1bb2a7302e364ebcd84346231aa44ef149ebd177165b9999dc21"
+      },
+      "expected_barlist": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/labeled20/slabongrade_gmz.gold.csv",
+        "sha256": "bd3b32b08cf1fbbd06760506a206f340f8395471b92a4b8589a643f3f903e94d"
+      },
+      "expected_barlist_pdf": {
+        "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/barlistexpected/slabongrade.gmz.lapc.parkinglot07.pdf",
+        "sha256": "06d882926760b86d67f69fbd701acff527edb08ac15a96ad2e924aa1bedd367d"
+      },
+      "pages": [
+        {
+          "page": 1,
+          "width_pt": 576.0,
+          "height_pt": 792.0
+        }
+      ],
+      "verification_status": "unverified",
+      "scope_annotation_status": "unresolved",
+      "notes": "Slab on grade, 6 rows, poor scan. Densest of the pad family and a genuinely hard read.",
+      "coverage_axes": "dense|pad|scan",
+      "rows": [
+        {
+          "row_index": 0,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Bars at edge exterior slab on grade (2bars each side)",
+            "SourceLine": "4 #4 Bars at edge exterior slab on grade (2bars each side)",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 1,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "Bars at edge exterior slab on grade (2bars each side)",
+            "SourceLine": "4 #4 Bars at edge exterior slab on grade (2bars each side)",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 2,
+          "transcription": {
+            "Quantity": "4",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "0-4 0-4 Slab on grade @16oc",
+            "SourceLine": "4 #4 0-4 0-4 Slab on grade @16oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['0-4', '0-4'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 3,
+          "transcription": {
+            "Quantity": "10",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "0-4 0-4 Slab on grade @16oc",
+            "SourceLine": "10 #4 0-4 0-4 Slab on grade @16oc",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row; multiple length tokens on the row: ['0-4', '0-4'] \u2014 leg assignment needs a detailer",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 4,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "pipe opening bars 4 each opening",
+            "SourceLine": "8 #4 pipe opening bars 4 each opening",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        },
+        {
+          "row_index": 5,
+          "transcription": {
+            "Quantity": "8",
+            "BarSize": "#4",
+            "BarMark": "",
+            "Length": "",
+            "Description": "pipe opening bars 4 each opening",
+            "SourceLine": "8 #4 pipe opening bars 4 each opening",
+            "Page": "1",
+            "Layout": "flat_barlist",
+            "ambiguity": "no 'mk NNN' printed on this row",
+            "review_status": "unverified_transcription",
+            "reviewed_by": "",
+            "reviewed_on": ""
+          },
+          "transcription_verified": false
+        }
+      ],
+      "retrieval": {
+        "retrieval_overlap": true,
+        "matching_entries": [
+          {
+            "line_number": 57,
+            "source_id": "slabongrade.gmz.lapc.parkinglot07.layout.pdf",
+            "entry_sha256": "408d6099a91d07c246d2ebf103f079b93de03f8250abcc8cd47d45ff3f42bb26"
+          }
+        ],
+        "match_policy": "exact_source_id_basename",
+        "invalidates_benchmark": false
+      }
+    }
+  ]
+}

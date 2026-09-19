@@ -69,6 +69,7 @@ class DrawingRegion:
     region_type: str = "detail"       # detail | plan | section | schedule | notes
     confidence: float = 1.0
     source: str = "opencv"            # opencv | llm | full_page
+    frame: object = None  # actual padded crop frame, populated when cropped
 
 
 # ---------------------------------------------------------------------------
@@ -94,6 +95,8 @@ def split_page_into_regions(
         return [_full_page_region(page_img_path)]
 
     W, H = img.size
+    from .coordinate_frames import bind_image, load_frame, page_frame
+    bind_image(img, load_frame(page_img_path) or page_frame(page_number, W, H, source=str(page_img_path)))
 
     # Stage 1: OpenCV projection split
     regions = _opencv_split(img, W, H)
@@ -143,9 +146,15 @@ def crop_region_to_file(
     x2 = min(W, x + w + CROP_PADDING_PX)
     y2 = min(H, y + h + CROP_PADDING_PX)
 
-    crop = img.crop((x1, y1, x2, y2))
+    from .coordinate_frames import bind_image, crop_image, load_frame, page_frame, image_frame, save_frame
+    parent = load_frame(page_img_path) or page_frame(page_number, W, H, source=str(page_img_path))
+    bind_image(img, parent)
+    crop = crop_image(img, (x1, y1, x2, y2),
+                      f"{parent.frame_id}:outer:{region_idx}", "OUTER_CROP_PIXELS")
+    region.frame = image_frame(crop)
     out_path = crops_dir / f"page_{page_number:03d}_region_{region_idx:02d}.png"
     crop.save(str(out_path))
+    save_frame(out_path, region.frame)
 
     logger.debug(
         "Saved crop page %d region %d → %s (%dx%d)",
@@ -159,19 +168,31 @@ def translate_bar_bboxes(bars: list, region: DrawingRegion) -> None:
     Shift bbox_xywh on each BarRecord from crop-relative to full-page coords.
     Modifies in place.
 
-    The crop was taken from (region.bbox[0] - CROP_PADDING_PX,
-                              region.bbox[1] - CROP_PADDING_PX)
-    so we add that offset to every bar's [x, y] to get full-page coords.
+    Uses the recorded padded, clamped crop frame and its parent chain.
+    Requested region geometry is not sufficient to recover that frame.
     """
-    rx, ry = region.bbox[0], region.bbox[1]
-    # Offset accounts for the padding we added when cropping
-    ox = max(0, rx - CROP_PADDING_PX)
-    oy = max(0, ry - CROP_PADDING_PX)
-
+    from .coordinate_frames import Box, transform_payload
+    frame = region.frame
     for bar in bars:
-        if bar.bbox_xywh and len(bar.bbox_xywh) == 4:
-            bx, by, bw, bh = bar.bbox_xywh
-            bar.bbox_xywh = [bx + ox, by + oy, bw, bh]
+        if frame is None:
+            if bar.bbox_xywh:
+                bar.bbox_xywh = None
+                bar.needs_review = True
+                bar.needs_review_reason = "coordinate frame unresolved: crop was not recorded"
+            continue
+        page = frame.ancestor("PAGE_RASTER_PIXELS")
+        if bar.bbox_xywh:
+            try:
+                box = Box.from_xywh(bar.bbox_xywh, frame).require_in_bounds().to_page()
+                bar.bbox_xywh = tuple(round(v) for v in box.xywh())
+            except ValueError:
+                bar.bbox_xywh = None
+                bar.needs_review = True
+                bar.needs_review_reason = "coordinate frame unresolved: invalid crop box"
+        if getattr(bar, "source_evidence_json", None):
+            evidence = json.loads(bar.source_evidence_json)
+            evidence = transform_payload(evidence, frame, page, strict=True)
+            bar.source_evidence_json = json.dumps(evidence, sort_keys=True)
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +355,9 @@ def _claude_map_pass(
     scale = MAP_PASS_MAX_PX / max(W, H)
     thumb_w = int(W * scale)
     thumb_h = int(H * scale)
-    thumb = img.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
+    from .coordinate_frames import image_frame, resize_image, Box
+    thumb = resize_image(img, (thumb_w, thumb_h),
+                         f"{image_frame(img).frame_id}:region_map", "REGION_MAP_PIXELS")
 
     try:
         raw = extractor._call(
@@ -363,10 +386,11 @@ def _claude_map_pass(
         if not bbox_raw or len(bbox_raw) != 4:
             continue
         # Scale from thumbnail coords back to full-page coords
-        rx = int(bbox_raw[0] / scale)
-        ry = int(bbox_raw[1] / scale)
-        rw = int(bbox_raw[2] / scale)
-        rh = int(bbox_raw[3] / scale)
+        try:
+            mapped = Box.from_xywh(bbox_raw, image_frame(thumb)).to_parent()
+            rx, ry, rw, rh = (int(v) for v in mapped.xywh())
+        except (ValueError, TypeError):
+            continue
         # Clamp to page bounds
         rx = max(0, min(rx, W - 1))
         ry = max(0, min(ry, H - 1))

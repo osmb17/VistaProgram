@@ -1,0 +1,684 @@
+{
+  "config": {
+    "pdfplumber_settings": "existing defaults",
+    "page": 1,
+    "live_calls": 0
+  },
+  "cases": [
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+      "sha256": "6a7f7af63f8bab111b6d2a88819ee820bb1d90de84ace9af1e3a4fc297b13e8e",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        2592.0,
+        1728.0
+      ],
+      "word_count": 603,
+      "tables": [
+        [
+          [
+            "#8 X 21-6\n2#6 X 3-5 2#6 X 2-4 2#6 X 2-4 2#6 X 2-4 2#6 X 3-5\n3 MK 6** @18\nEA. CURB\n8-7\n5-11\n2\" POLYSTYRENE\n3 MK 821 4-5\nCULVERT\n2 MK 611 @12 )T(\n)B(\n3-4 21@\n6@\n4-23 4-23\n2-6\nX X\n5#32 5#44\n1-11\n7#5 X 30-6\nMK 510 @18\n34#5 X 21-8 @12 (T)\n66#10 X 21-8 @6 (B)\nTYP.\nHEADWALL ELEVATION\nCompany\nJob Name: BELLA VISTA LOW WATER CROSSING Detailer: llw\nMatl For: whole job Ship Date: <Not Set>\nBid Item: Test Lab: N/A\nSAC: 050 Weight: 10315 Lbs.\nItem# Mult Qty Total Qty Size/Grade Length Mark Total Lbs Remarks\n0001 FOOTINGS\n0002 2-9 X 2-0 X 31-0\nSLAB PLAN\n0003 --------------------\n0004 2 7 14 5 30-6 445 7#5 LONGL\n0005 2 22 44 5 8-0\u00bd 510 369 #5@18 STIRRUPS\n0006\n0007 HEADWALL\n0008 L = 21-5\n0009 H = 8-8\n0010 -------------------- D: 0-6 G: 1-5\nB: 1-4\u00bd B: 1-6 D: 1-6 B: 1-6 D: 1-6 B: 1-6 D: 1-6\n0011 2 2 4 6 11-6 611 69 #6@12 VERT\n0012 2 1 2 6 8-10\u00bd 612 27\nA: 0-6\n0013 2 1 2 6 7-7\u00bc 613 23 C: 0-4\u00bd E: 0-4\u00bd\n0014 2 1 2 6 6-7\u00bd 614 20\nC: 1-6 E: 1-0\n0015 2 1 2 6 5-10\u00bd 615 18\n0016 2 1 2 6 5-4 616 16 B: 1-2\nC: 5-10\u00bd C: 4-7\u00bc\n0017 2 1 2 6 4-10\u00bd 617 15 F: 1-2 C: 8-6\nD: 2-3\n0018 2 1 2 6 4-7 618 14\n0019 2 1 2 6 4-4\u00bd 619 13 444422222222 666611112222 666611113333\n555511110000 666611111111\n0020 2 1 2 6 4-3\u00bd 620 13\n0021\n0022 1 3 3 8 22-4 821 179 3#8 OVER CULVERT\n0023 B: 1-6 D: 1-6 B: 1-6 D: 1-6 B: 1-6 D: 1-6\nB: 1-6 D: 1-6 B: 1-6 D: 1-6\n0024 2 1 2 6 1-11 6 #6@12 HORIZ\n0025 2 1 2 6 2-6 8\n0026 2 1 2 6 3-4 10\n0027 2 1 2 6 4-5 13\n0028 2 1 2 6 5-11 18\nC: 1-10\u00bd C: 1-7\n0029 2 1 2 6 8-7 26 C: 3-7\u00bd\nC: 2-10\u00bd C: 2-4\n0030\n0031 1 1 1 8 21-6 57 #8 AT TOW 666611117777 666611118888\n666611114444\n0032 666611115555 666611116666\n0033 SLAB B:22-4\n0034 1 5 5 5 32-4 169 BURY BARS\n0035 B: 1-6 D: 1-6\n0036 1 66 66 10 21-8 6153 #10@6 BOTT TRANSV B: 1-6 D: 1-6 B: 1-6\n0037 1 23 23 5 32-4 776 #5@12 BOTT LONGL\nR:10-1\u00bd\n0038\n0039 1 9 9 2 21-8 33 TOP SUPPORT\n0040 9 5 45 4 3-7 422 108 STANDEES\n0041 C: 1-4\u00bd O:18-1\n0042 1 23 23 5 32-4 776 #5@12 TOP LONGL\nC: 1-3\u00bd C: 1-5\n0043 1 34 34 5 21-8 768 #5@12 TOP TRANSV 888822221111\n0044 666611119999\n0045 2 15 30 6 2-11 623 131 #6@18 CURB DWLS 666622220000 666622223333\n0046 2 2 4 6 3-5 21 2#6 CURB HORIZ\n0047 3 2 6 6 2-4 21",
+            "GNISSORC\nRETAW\nWOL\nATSIV\nALLEB\n:EMAN\nBOJ",
+            null,
+            ".PROC\nGNITCARTNOC\nKCOHCS\n:ROTCARTNOC",
+            null,
+            "SLIATED\nRABER\n:ELTIT\nGNIWARD"
+          ],
+          [
+            null,
+            "YNAPMOC\nteertS\n10039 9811-356-508 3781-256-508\nsiweL\nLEETS\n:ROF\nAC\nGNILIATED tseW\n,arutneV\nATSIV\n133 :leT :xaF",
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "SECIVRES\nLEETS\nFNIER\n8311-693-902 5286-877-075\n:YB\nGNILIATED\nSALTA",
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            "",
+            "",
+            "LAVORPPA\nROF",
+            "12/22/01\n:ETAD"
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            "WLL\n:YB"
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            ""
+          ],
+          [
+            null,
+            "ETAD",
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            ".VER",
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            "JOB NUMBER\nSB 3126",
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "DRAWING\nP1",
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            null,
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            null,
+            null,
+            null,
+            "",
+            "",
+            null,
+            null,
+            "",
+            "",
+            "",
+            null,
+            null,
+            "",
+            "",
+            "",
+            null,
+            null,
+            "",
+            "",
+            null,
+            ""
+          ],
+          [
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            ""
+          ],
+          [
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            ""
+          ],
+          [
+            null,
+            "66#10 X 21-8 @6 (B)",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            null,
+            "",
+            null,
+            null,
+            "",
+            null,
+            null,
+            ""
+          ],
+          [
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            "",
+            null,
+            null,
+            null,
+            "",
+            null,
+            ""
+          ]
+        ],
+        [
+          [
+            "",
+            ""
+          ]
+        ],
+        [
+          [
+            null,
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "",
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            null,
+            "",
+            "",
+            "",
+            "",
+            "",
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            "",
+            "",
+            "",
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            null,
+            "",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            ""
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            ""
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            "",
+            "",
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            "",
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            null
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "",
+            null
+          ]
+        ],
+        [
+          [
+            ""
+          ],
+          [
+            ""
+          ]
+        ],
+        [
+          [
+            "",
+            null,
+            ""
+          ],
+          [
+            null,
+            "",
+            ""
+          ]
+        ],
+        [
+          [
+            "Item#",
+            "Mult",
+            "Qty",
+            "Total Qty",
+            "Size/Grade",
+            "Length",
+            "Mark",
+            "Total Lbs",
+            "Remarks"
+          ],
+          [
+            "0001\n0002\n0003\n0004\n0005\n0006\n0007\n0008\n0009\n0010\n0011\n0012\n0013\n0014\n0015\n0016\n0017\n0018\n0019\n0020\n0021\n0022\n0023\n0024\n0025\n0026\n0027\n0028\n0029\n0030\n0031\n0032\n0033\n0034\n0035\n0036\n0037\n0038\n0039\n0040\n0041\n0042\n0043\n0044\n0045\n0046\n0047",
+            "2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n1\n2\n2\n2\n2\n2\n2\n1\n1\n1\n1\n1\n9\n1\n1\n2\n2\n3",
+            "7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2",
+            "14\n44\n4\n2\n2\n2\n2\n2\n2\n2\n2\n2\n3\n2\n2\n2\n2\n2\n2\n1\n5\n66\n23\n9\n45\n23\n34\n30\n4\n6",
+            "5\n5\n6\n6\n6\n6\n6\n6\n6\n6\n6\n6\n8\n6\n6\n6\n6\n6\n6\n8\n5\n10\n5\n2\n4\n5\n5\n6\n6\n6",
+            "30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4",
+            "510\n611\n612\n613\n614\n615\n616\n617\n618\n619\n620\n821\n422\n623",
+            "445\n369\n69\n27\n23\n20\n18\n16\n15\n14\n13\n13\n179\n6\n8\n10\n13\n18\n26\n57\n169\n6153\n776\n33\n108\n776\n768\n131\n21\n21",
+            "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ"
+          ]
+        ]
+      ],
+      "old_parsed": [
+        {
+          "bar_marks": [],
+          "bar_mark": "",
+          "bar_size": "#5",
+          "quantity": 7,
+          "bar_type": "fixed_qty",
+          "location": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+          "description": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+          "evidence_text": "#5 7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2 30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4 FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+          "source_kind": "pdfplumber_schedule",
+          "dim_b": "30-6",
+          "cut_length_final": "30-6"
+        }
+      ],
+      "old_parsed_count": 1
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3153 - P1 - REBAR DETAILS.pdf",
+      "sha256": "589b2d357d91ddb664bb307c8b49631c0e7310fb70f05dd48587f7fc9120e871",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        248.63999938964844,
+        272.1600036621094
+      ],
+      "word_count": 0,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3153 - P2 - REBAR DETAILS.pdf",
+      "sha256": "24082ee4a3e503509f677339d374af2c4e46116b02b514130bcc8b832b4f6fd9",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        247.67999267578125,
+        273.6000061035156
+      ],
+      "word_count": 0,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/mission.village.project.c1a.c1b.shopdrawing1.revised.11.3.25.pdf",
+      "sha256": "0d386aed42b6da76b4985ef38360abb3a55d7a372aff412311946f30e6391b02",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        262.0799865722656,
+        338.8800048828125
+      ],
+      "word_count": 0,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/mission.village.project.c1a.c1b.shopdrawing2.revised.11.3.25.pdf",
+      "sha256": "2ce8987e8dc507cc30967285daf0c6f8ffbe69e38f54a75c459e9d1c2276f387",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        274.55999755859375,
+        355.67999267578125
+      ],
+      "word_count": 0,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/northhollywood.central.remediation.wellcollector.line.project.shopdrawing.blois.pdf",
+      "sha256": "ae8b5df9967c0a5961232b87f2f23819122ab0df786591ebce6109a21385e948",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        576.0,
+        792.0
+      ],
+      "word_count": 26,
+      "tables": [
+        [
+          [
+            "",
+            null
+          ],
+          [
+            "",
+            ""
+          ]
+        ]
+      ],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    },
+    {
+      "path": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/seamair.friant.dam;shopdrawing2.pdf",
+      "sha256": "17623c7f98601445fcbc961b18cff5e7dc44a8d1b9a39913b1cb5707412f992c",
+      "page": 1,
+      "pdf_size": [
+        0.0,
+        0.0,
+        444.0,
+        214.55999755859375
+      ],
+      "word_count": 0,
+      "tables": [],
+      "old_parsed": [],
+      "old_parsed_count": 0
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "trial_tag": null,
+  "total_records": 0,
+  "records": [],
+  "schedule_review_evidence": [
+    {
+      "review_id": "schedule-review-000001",
+      "record_type": "schedule_review_evidence",
+      "job_id": "SB3126-frozen-review",
+      "page_number": 1,
+      "source_image": "/private/tmp/repair5/sb3126/page_001.png",
+      "frame": {
+        "frame_id": "page_1:raster",
+        "width": 2592,
+        "height": 1728,
+        "space": "PAGE_RASTER_PIXELS",
+        "parent": null,
+        "scale_x": 1,
+        "scale_y": 1,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "source": "/Users/osmb/VistaSteel/VistaProgram/data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf"
+      },
+      "eligible_for_fabrication": false,
+      "reason": "Review evidence only; no fabrication row or physical association is implied.",
+      "schedule_status": {
+        "evidence": [
+          "vector_header:7"
+        ],
+        "rows": [
+          {
+            "table": 7,
+            "row": 1,
+            "raw": [
+              "0001\n0002\n0003\n0004\n0005\n0006\n0007\n0008\n0009\n0010\n0011\n0012\n0013\n0014\n0015\n0016\n0017\n0018\n0019\n0020\n0021\n0022\n0023\n0024\n0025\n0026\n0027\n0028\n0029\n0030\n0031\n0032\n0033\n0034\n0035\n0036\n0037\n0038\n0039\n0040\n0041\n0042\n0043\n0044\n0045\n0046\n0047",
+              "2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n1\n2\n2\n2\n2\n2\n2\n1\n1\n1\n1\n1\n9\n1\n1\n2\n2\n3",
+              "7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2",
+              "14\n44\n4\n2\n2\n2\n2\n2\n2\n2\n2\n2\n3\n2\n2\n2\n2\n2\n2\n1\n5\n66\n23\n9\n45\n23\n34\n30\n4\n6",
+              "5\n5\n6\n6\n6\n6\n6\n6\n6\n6\n6\n6\n8\n6\n6\n6\n6\n6\n6\n8\n5\n10\n5\n2\n4\n5\n5\n6\n6\n6",
+              "30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4",
+              "510\n611\n612\n613\n614\n615\n616\n617\n618\n619\n620\n821\n422\n623",
+              "445\n369\n69\n27\n23\n20\n18\n16\n15\n14\n13\n13\n179\n6\n8\n10\n13\n18\n26\n57\n169\n6153\n776\n33\n108\n776\n768\n131\n21\n21",
+              "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ"
+            ],
+            "parsed": {
+              "bar_marks": [],
+              "bar_mark": "",
+              "bar_size": "#5",
+              "quantity": 7,
+              "bar_type": "fixed_qty",
+              "location": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "description": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "evidence_text": "#5 7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2 30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4 FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "source_kind": "pdfplumber_schedule",
+              "dim_b": "30-6",
+              "cut_length_final": "30-6"
+            },
+            "trusted_fields": {},
+            "complete": false,
+            "missing": [
+              "bar_mark",
+              "multiline_mark",
+              "multiline_qty",
+              "multiline_size",
+              "multiline_length"
+            ],
+            "parse_failed": false
+          }
+        ],
+        "failed": [],
+        "vector_state": "partial",
+        "matched": 0,
+        "unresolved_associations": 0,
+        "ambiguous": 0,
+        "preserved": 0,
+        "recovery_attempts": 0,
+        "recovery_state": "not_eligible",
+        "conflicts": 0,
+        "detected": 1,
+        "parsed": 1,
+        "unresolved": 1,
+        "failed_rows": 0,
+        "complete": false,
+        "count_basis": "vector row units; multiline cells are unresolved, not counted as individual bars"
+      },
+      "entries": [
+        {
+          "kind": "unresolved_table_row",
+          "row": {
+            "table": 7,
+            "row": 1,
+            "raw": [
+              "0001\n0002\n0003\n0004\n0005\n0006\n0007\n0008\n0009\n0010\n0011\n0012\n0013\n0014\n0015\n0016\n0017\n0018\n0019\n0020\n0021\n0022\n0023\n0024\n0025\n0026\n0027\n0028\n0029\n0030\n0031\n0032\n0033\n0034\n0035\n0036\n0037\n0038\n0039\n0040\n0041\n0042\n0043\n0044\n0045\n0046\n0047",
+              "2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n1\n2\n2\n2\n2\n2\n2\n1\n1\n1\n1\n1\n9\n1\n1\n2\n2\n3",
+              "7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2",
+              "14\n44\n4\n2\n2\n2\n2\n2\n2\n2\n2\n2\n3\n2\n2\n2\n2\n2\n2\n1\n5\n66\n23\n9\n45\n23\n34\n30\n4\n6",
+              "5\n5\n6\n6\n6\n6\n6\n6\n6\n6\n6\n6\n8\n6\n6\n6\n6\n6\n6\n8\n5\n10\n5\n2\n4\n5\n5\n6\n6\n6",
+              "30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4",
+              "510\n611\n612\n613\n614\n615\n616\n617\n618\n619\n620\n821\n422\n623",
+              "445\n369\n69\n27\n23\n20\n18\n16\n15\n14\n13\n13\n179\n6\n8\n10\n13\n18\n26\n57\n169\n6153\n776\n33\n108\n776\n768\n131\n21\n21",
+              "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ"
+            ],
+            "parsed": {
+              "bar_marks": [],
+              "bar_mark": "",
+              "bar_size": "#5",
+              "quantity": 7,
+              "bar_type": "fixed_qty",
+              "location": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "description": "FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "evidence_text": "#5 7\n22\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n3\n1\n1\n1\n1\n1\n1\n1\n5\n66\n23\n9\n5\n23\n34\n15\n2\n2 30-6\n8-0\u00bd\n11-6\n8-10\u00bd\n7-7\u00bc\n6-7\u00bd\n5-10\u00bd\n5-4\n4-10\u00bd\n4-7\n4-4\u00bd\n4-3\u00bd\n22-4\n1-11\n2-6\n3-4\n4-5\n5-11\n8-7\n21-6\n32-4\n21-8\n32-4\n21-8\n3-7\n32-4\n21-8\n2-11\n3-5\n2-4 FOOTINGS\n2-9 X 2-0 X 31-0\n--------------------\n7#5 LONGL\n#5@18 STIRRUPS\nHEADWALL\nL = 21-5\nH = 8-8\n--------------------\n#6@12 VERT\n3#8 OVER CULVERT\n#6@12 HORIZ\n#8 AT TOW\nSLAB\nBURY BARS\n#10@6 BOTT TRANSV\n#5@12 BOTT LONGL\nTOP SUPPORT\nSTANDEES\n#5@12 TOP LONGL\n#5@12 TOP TRANSV\n#6@18 CURB DWLS\n2#6 CURB HORIZ",
+              "source_kind": "pdfplumber_schedule",
+              "dim_b": "30-6",
+              "cut_length_final": "30-6"
+            },
+            "trusted_fields": {},
+            "complete": false,
+            "missing": [
+              "bar_mark",
+              "multiline_mark",
+              "multiline_qty",
+              "multiline_size",
+              "multiline_length"
+            ],
+            "parse_failed": false
+          }
+        }
+      ]
+    }
+  ]
+}
