@@ -1,0 +1,1051 @@
+{
+ "schema": "vbench.pairing_manifest",
+ "schema_version": 1,
+ "generated": "2026-09-23",
+ "counts": {
+  "expected_pdfs": 62,
+  "inputs": 107,
+  "paired": 59,
+  "paired_confirmed": 39,
+  "fuzzy_unconfirmed": 20,
+  "no_input": 1,
+  "excluded_leak": 11,
+  "partial_leak": 1,
+  "inputs_without_expected": 48,
+  "rejected_fuzzy": 2,
+  "possible_leak": 6,
+  "eligible_now": 28,
+  "eligible_end_to_end": 21,
+  "eligible_engine_ceiling": 28,
+  "alternate_clean_pairs": 2
+ },
+ "pairs": [
+  {
+   "expected_pdf": "data/gold/barlistexpected/1.s3.concrete.pad.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/1.s3.concrete.pad.plans.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/1s3_concrete_pad.gold.csv",
+   "integrity": "PARTIAL_ANSWER_LEAK (estimator hand annotations 'mk 400-403' drawn on the input; found visually)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_ANNOTATED_INPUT",
+     "why": "estimator hand notes \"@12oc mk 400..403\" on the input (inspected)"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "PAD_EXTRA_BAR_RULE (6/10 vs sibling floor+1)"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/2slab.at.and.t.pdf",
+   "input_pdf": "data/gold/clean_examples/2slab.at.and.t.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/2slab_at_and_t.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "ESTIMATOR_SUMMARY_ANNOTATION",
+     "why": "p1 restates dims + #4@12; no quantities"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/AGHS.pig.barn.pedastal.cage.pdf",
+   "input_pdf": "data/gold/clean_examples/AGHS.pig.barn.pedastool.cage.layout.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/aghs_cage.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "DIMENSION_ANNOTATED_INPUT",
+     "why": "dimensions written in estimator font on the input; no quantities"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/Cambria.WWTP.cushman.aeration.blower.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/Cambria.WWTP.cushman.aeration.blower.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/Route118SandCanyontoBalcomCanyon.pipe.encasement.pdf",
+   "input_pdf": "data/gold/clean_examples/Route118SandCanyontoBalcomCanyon.pipe.encasement.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+   "input_pdf": "data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/SB3126.gold.csv",
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "SHOP_DRAWING_INPUT",
+     "why": "input is the Atlas-detailed shop drawing with marks, qtys, aSa table (inspected)"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/SB3153 - P1 - REBAR DETAILS.pdf",
+   "input_pdf": "data/gold/clean_examples/SB3153 - P1 - REBAR DETAILS.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/SB3153_P1.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "SHOP_DRAWING_INPUT",
+     "why": "input is the Atlas-detailed shop drawing with marks, qtys, aSa table (inspected)"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/SB3153 - P2 - REBAR DETAILS.pdf",
+   "input_pdf": "data/gold/clean_examples/SB3153 - P2 - REBAR DETAILS.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/SB3153_P2.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "SHOP_DRAWING_INPUT",
+     "why": "suspected: sibling of P1, expected carries the aSa table; input not yet viewed"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.barlist.6ft.tall.3ft.wide.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.layout.6ft.tall.3ft.wide.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/cage_6ft.gold.csv",
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_ANNOTATED_INPUT",
+     "why": "suspected from text layer (qty/#size or mk text); not yet viewed"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.barlist.hole.7ft.tall.3ft.wide.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.layout.hole.7ft.tall.3ft.wide.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.barlist.hole.8ft.tall.3ft.wide.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.layout.hole.8ft.tall.3ft.wide.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.example.barlist.5ft.tall.3ft.wide.rings16oc.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.example.layout.5ft.tall.3ft.wide.rings16oc.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.gmz.lapc.parkinglot07.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.gmz.lapc.parkinglot07.barlist.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "DIMENSION_ANNOTATED_INPUT",
+     "why": "inspected: bollard footing detail with estimator '9in' annotation; name says barlist but no quantities"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/cage.pretraining.square.w.ears.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/cage.pretraining.square.w.ears.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/collar.example.pdf",
+   "input_pdf": "data/gold/clean_examples/collar.example.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/collar_example.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/concrete.collar.piru.canyon.rd.drainage.barlist.shopdrawing.biditem.21....pdf",
+   "input_pdf": "data/gold/clean_examples/concrete.collar.layout.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/concrete_collar.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.concrete.header.portola.es.playground.p1.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.concrete.header.portola.es.playground.p1.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/concrete_header_p1.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.concrete.header.portola.es.playground.p2.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.concrete.header.portola.es.playground.p2.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd.pg1.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd.pg1.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    },
+    {
+     "flag": "DIMENSION_ANNOTATED_INPUT",
+     "why": "dimensions written in estimator font on the input; no quantities"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd2a.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd2a.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/swbd2a.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    },
+    {
+     "flag": "DIMENSION_ANNOTATED_INPUT",
+     "why": "dimensions written in estimator font on the input; no quantities"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd3a.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd3a.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd4a.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd4a.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd5a.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd5a.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd6a.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.school.canyon.swbd6a.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/swbd6a.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "swbd count fits ceil((D-6)/S), not the slab floor+1 rule"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.seatwall.portola.es.playground.pg1.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.seatwall.portola.es.playground.pg1.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/seatwall_pg1.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/detail.seatwall.portola.es.playground.pg2.pdf",
+   "input_pdf": "data/gold/clean_examples/detail.seatwall.portola.es.playground.pg2.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/example.equipementfloor.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/example.equipementfloor.detail.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/equipment_floor.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+   "input_pdf": "data/gold/clean_examples/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/example.slabongrade.25ft10inby22ft10in.detail.pdf",
+   "input_pdf": "data/gold/clean_examples/example.slabongrade.25ft10inby22ft10in.detail.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.10.2x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.10.2x3.6.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.10.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.10.2x4.4..@10oc.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/flatslab_10_2x4_4.gold.csv",
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.10.6x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.10.6x3.6.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.5.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.5.2x4.4..@10oc.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.6.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.6.2x4.4..@10oc.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.7.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.7.2x4.4..@10oc.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.7.6x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.7.6x3.6.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.8.2x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.8.2x3.6.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.8.2x4.4..@10oc.pdf",
+   "input_pdf": null,
+   "pairing": "REJECTED_fuzzy (dimension tokens differ: ['8.2', '4.4', '10'] vs ['9.2', '4.4', '10'])",
+   "gold_csv": null,
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.8.6x3.6.pdf",
+   "input_pdf": null,
+   "pairing": "REJECTED_fuzzy (dimension tokens differ: ['8.6', '3.6'] vs ['9.6', '3.6'])",
+   "gold_csv": null,
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.9.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.9.2x4.4..@10oc.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.9.6x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.9.6x3.6.pdf",
+   "pairing": "same_name",
+   "gold_csv": null,
+   "integrity": "EXCLUDED_ANSWER_LEAK (input byte-identical to expected)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_DUPLICATE",
+     "why": "input byte-identical to expected"
+    },
+    {
+     "flag": "GOLD_RULE_PENDING",
+     "why": "flat-slab counts vary (fit floor 13/16, ceil((D-6)/S) 14/16)"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/northhollywood.central.remediation.wellcollector.line.project.barlist.blois.detail.pdf",
+   "input_pdf": "data/gold/clean_examples/northhollywood.central.remediation.wellcollector.line.project.shopdrawing.blois.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.Kunst.jh.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.Kunst.jh.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.Libbon.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.Libbon.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.Liberty.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.Liberty.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.arrellanes.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.arrellanes.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.battles.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.battles.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.bonita.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.bonita.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.elcamino.jh.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.elcamino.jh.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.fesler.jh.caged.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.fesler.jh.caged.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.fesler.jh.cagedetail.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.fesler.jh.cage.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.jimenez.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.jimenez.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.miller.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.miller.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.oakley.es.cage.detail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.oakley.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.sanchez.es.cage.detailbarlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.sanchez.es.cage.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/pacifictide.const.taylor.es.cagedetail.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/pacifictide.const.taylor.es.cagedetail.layout.pdf",
+   "pairing": "fuzzy_name (UNCONFIRMED)",
+   "gold_csv": null,
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "name-similarity match only"
+    }
+   ],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/saturn.es.ap.construction.rfq.12.9.24.pdf",
+   "input_pdf": "data/gold/clean_examples/saturn.es.ap.construction.rfq.12.9.24.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/saturn_rfq.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_ANNOTATED_INPUT",
+     "why": "inspected 2026-09-24: scanned 'clean' input page 1 shows the AHU-3 barlist quantities (60 #5, 24 #5, 32 #4 mk 602); only the transformer-pad page is quantity-free"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/sb.county.schoolhouse.road.headwall.8ft.long.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/d89a.layout.headwall.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/d89a_headwall.gold.csv",
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_ANNOTATED_INPUT",
+     "why": "estimator quantities written on the input: 22#4 wall horz, 12 #4 verts, 12 #6 @8oc, 14 #4, mk 500 (inspected)"
+    },
+    {
+     "flag": "GOLD_SOURCE_CONFLICT",
+     "why": "input D89 table \"c\" BARS #5 @ 12 vs expected \"12 #5 C-bars Vert @9oc mk 500\""
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/seamair.friant.dam;shopdrawing2.pdf",
+   "input_pdf": "data/gold/clean_examples/seamair.friant.dam;shopdrawing2.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/seamair_shopdrawing.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "INSPECTED_CLEAN",
+     "why": "redrawn design sheet (#5 reinforcement @12 EW EF), no quantities despite 'shopdrawing' name"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/slabongrade.gmz.lapc.parkinglot07.pdf",
+   "input_pdf": "data/gold/clean_examples/slabongrade.gmz.lapc.parkinglot07.layout.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/slabongrade_gmz.gold.csv",
+   "integrity": "clean_text_layer (scanned inputs still need visual leak check)",
+   "benchmark_eligible": true,
+   "flags": [
+    {
+     "flag": "INSPECTED_CLEAN",
+     "why": "layout.pdf is a clean design drawing; the sibling clean_examples/slabongrade.gmz.lapc.parkinglot07.pdf is byte-identical to the answer (never use it)"
+    }
+   ],
+   "engine_ceiling_eligible": true,
+   "benchmark_example_id": "sog_lapc"
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/straight.headwall.8ftlong.5ft.tall.no.pipe.pdf",
+   "input_pdf": null,
+   "pairing": "NO_INPUT_FOUND",
+   "gold_csv": null,
+   "benchmark_eligible": false,
+   "flags": [],
+   "engine_ceiling_eligible": false
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/vista.headwall.10ft.48inpipe.barlist.pdf",
+   "input_pdf": "data/gold/clean_examples/d89a.layout.headwall.10ft.48in.pipe.pdf",
+   "pairing": "baseline20.csv",
+   "gold_csv": "data/gold/labeled20/d89a_headwall_10ft.gold.csv",
+   "integrity": "POSSIBLE_ANSWER_LEAK (qty/#size or mk NNN text in input; needs visual check: may be legitimate drawing callouts)",
+   "benchmark_eligible": false,
+   "flags": [
+    {
+     "flag": "ANSWER_ANNOTATED_INPUT",
+     "why": "suspected: same Vista layout sheet style as the 8 ft headwall; qty/#size text in text layer; not yet viewed"
+    }
+   ],
+   "engine_ceiling_eligible": true
+  }
+ ],
+ "inputs_without_expected": [
+  "2slab.at.and.t(B).pdf",
+  "2slab.at.andt(A).pdf",
+  "ACI.cages.pdf",
+  "ACI.linear92.clean.pdf",
+  "AGHS.pig.barn.pdf",
+  "AHU.clean.pdf",
+  "Doublemat.verticaldowels.9.6x4.clean.pdf",
+  "LAPCparking.clean.pdf",
+  "Mission.village.2.clean.pdf",
+  "P2.rebar.clean.pdf",
+  "Portola.ES.45x3.playground.clean.pdf",
+  "Portola.ES.Seatwall.clean.pdf",
+  "Portola.ES.header.67x3.clean.pdf",
+  "Portola.ES.header45x3.clean.pdf",
+  "Portola.ES.seatwall.31x2.pdf",
+  "Portola.ES.seatwall31x2.clean.pdf",
+  "PortolaES18x4.clean.pdf",
+  "Swbd4.school.doublemat.pdf",
+  "Transverse.sectionP1rebar.clean.pdf",
+  "cage.5x3.clean.pdf",
+  "collarexample.pdf",
+  "concrete.portola.playground.clean.pdf",
+  "flatslab.10.2x4.4.clean.pdf",
+  "flatslab.10.6x3.6.clean.pdf",
+  "flatslab.10x3.clean.pdf",
+  "flatslab5x4.clean.pdf",
+  "flatslab6x4.clean.pdf",
+  "flatslab7x3.clean.pdf",
+  "flatslab7x4.clean.pdf",
+  "flatslab8x3.clean.pdf",
+  "flatslab9.6x3.6.pdf",
+  "flatslab9x4.clean.pdf",
+  "fueldisconnectfoundation.clean.pdf",
+  "fueltankfoundationseamair.clean.pdf",
+  "mission.village.pdf",
+  "mission.village.project.c1a.c1b.shopdrawing1.revised.11.3.25.pdf",
+  "mission.village.project.c1a.c1b.shopdrawing2.revised.11.3.25.pdf",
+  "pipe.encasement.balcom.canyon.layout.pdf",
+  "slabongrade.15-41:2by8-1:4.clean.pdf",
+  "slabongrade.20x10by31x8.clean.pdf",
+  "slabongrade.25x10by22x10.clean.pdf",
+  "slabongrade.gmz.lapc.parkinglot07.pdf",
+  "swbd.school.doublemat.pdf",
+  "swbd2a.school.doublemat.pdf",
+  "swbd3a.school.doublemat.pdf",
+  "swbd5a.school.doublemat.pdf",
+  "swbd6a.school.doublemat.pdf",
+  "transformerpad.doublemat.clean.pdf"
+ ],
+ "notes": [
+  "baseline20.csv pairs flatslab.10.2x4.4..@10oc (input identical to expected): the regression baseline scored a leaked pair.",
+  "fuzzy pairs (mostly pacifictide cage detail/layout) are very likely right but are not eligible until confirmed.",
+  "Eligible = confirmed pairing, not an excluded leak. POSSIBLE/PARTIAL leaks stay eligible for Engine Ceiling only (gold evidence excludes the leaked marks)."
+ ],
+ "alternate_clean_pairs": [
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.10.2x4.4..@10oc.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.10.2x4.4.clean.pdf",
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "clean variant of a leaked pair; dims match by name"
+    },
+    {
+     "flag": "UNDERSPECIFIED_INPUT",
+     "why": "flatslab.10.2x4.4.clean inspected: dims only, no bar size/spacing on the drawing; correct result is REVIEW"
+    }
+   ]
+  },
+  {
+   "expected_pdf": "data/gold/barlistexpected/flatslab.10.6x3.6.pdf",
+   "input_pdf": "data/gold/clean_examples/flatslab.10.6x3.6.clean.pdf",
+   "flags": [
+    {
+     "flag": "PAIRING_UNVERIFIED",
+     "why": "clean variant of a leaked pair; dims match by name"
+    },
+    {
+     "flag": "UNDERSPECIFIED_INPUT",
+     "why": "flatslab.10.2x4.4.clean inspected: dims only, no bar size/spacing on the drawing; correct result is REVIEW"
+    }
+   ]
+  }
+ ],
+ "taxonomy_counts": {
+  "ANSWER_ANNOTATED_INPUT": 4,
+  "GOLD_RULE_PENDING": 19,
+  "PAIRING_UNVERIFIED": 20,
+  "ANSWER_DUPLICATE": 11,
+  "SHOP_DRAWING_INPUT": 3,
+  "GOLD_SOURCE_CONFLICT": 1
+ }
+}

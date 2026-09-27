@@ -1,0 +1,209 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "example_id": "pad_1s3",
+ "source_pdf": "data/gold/clean_examples/1.s3.concrete.pad.plans.pdf",
+ "page": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "structure": {
+  "type": "equipment_pad_thickened_edge",
+  "label": "AT&T W.U.C. on new concrete pad",
+  "view": "Plan View + Detail 1/S3 Section View"
+ },
+ "observations": [
+  {
+   "id": "dim_long",
+   "kind": "dimension",
+   "value": "8'-6\"",
+   "applies_to": "pad length",
+   "source": "Plan View, right dimension 'CONCRETE PAD'",
+   "confidence": "verified"
+  },
+  {
+   "id": "dim_short",
+   "kind": "dimension",
+   "value": "4'-1\"",
+   "applies_to": "pad width",
+   "source": "Plan View, bottom dimension 'CONCRETE PAD'",
+   "confidence": "verified"
+  },
+  {
+   "id": "note_slab",
+   "kind": "note",
+   "verbatim": "6\" THICK CONCRETE SLAB WITH #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+   "source": "Detail 1/S3 section",
+   "confidence": "verified"
+  },
+  {
+   "id": "callout_mat",
+   "kind": "bar_callout",
+   "bar_size": "#4",
+   "spacing": "12\"",
+   "distribution": "each way",
+   "association": {
+    "member": "slab",
+    "mat": "single",
+    "direction": "both"
+   },
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  },
+  {
+   "id": "edge",
+   "kind": "geometry",
+   "value": "thickened edge, 1'-0\" MIN wide, 1'-0\" MIN below slab",
+   "source": "Detail 1/S3",
+   "confidence": "verified"
+  },
+  {
+   "id": "mat_hooks",
+   "kind": "bar_shape",
+   "value": "mat bars drawn turning down into the thickened edge at both ends; leg length not dimensioned",
+   "source": "Detail 1/S3",
+   "confidence": "verified_shape_unverified_length"
+  },
+  {
+   "id": "edge_bars",
+   "kind": "bar_callout",
+   "value": "a bar is drawn in the bottom of each thickened edge (dot + bent line on outer face); size/count not called out",
+   "source": "Detail 1/S3",
+   "confidence": "uncertain"
+  },
+  {
+   "id": "cover",
+   "kind": "note",
+   "verbatim": "CONCRETE CAST AGAINST EARTH ... 3 IN.",
+   "source": "General note 4",
+   "confidence": "verified"
+  },
+  {
+   "id": "hooked_edge_depth",
+   "kind": "dimension",
+   "value": "16\"",
+   "applies_to": "total concrete depth where the mat turns down",
+   "source": "detail 1/S3: 4\" MIN + 1'-0\"",
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "edge bar size and count",
+   "note": "not called out; only drawn"
+  },
+  {
+   "item": "hook leg length (0-10 on the estimator sheet)",
+   "note": "not dimensioned"
+  }
+ ],
+ "input_integrity": "PARTIAL_ANSWER_LEAK: the 'clean' input carries the estimator's hand annotations '@12oc mk 400 and/or mk 401' and '@12oc mk 402 and mk 403' pointing at the bars. Excluded from gold evidence; this input must not be used for automated-mode scoring of marks/association without masking.",
+ "engine_input": {
+  "_boundary": "Only values read off the drawing; thickened edge mapped to the one Classic option that represents it.",
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "8'-6\"",
+   "slab_width_ft": "4'-1\"",
+   "slab_thickness_in": 6,
+   "bar_size": "#4",
+   "spacing_in": 12,
+   "cover_in": 3,
+   "mats": "single",
+   "has_edge_beam": "yes",
+   "structure_family": "other_pad_or_slab",
+   "mat_ends": "hook both ends",
+   "hooked_edge_depth_in": 16,
+   "hooked_edge_depth_source": "from drawing"
+  },
+  "left_to_engine_default": [
+   "edge_bar_size",
+   "edge_bars_per_side"
+  ],
+  "not_representable": [
+   "bent (U) edge bars"
+  ]
+ },
+ "flags": [
+  {
+   "id": "EDGE_BARS_UNDERSPECIFIED",
+   "note": "Edge bar size/count/shape only drawn, not called out. A confident edge-bar row is not fully supported by the drawing."
+  }
+ ],
+ "evidence_classes": {
+  "drawing": [
+   "8'-6\" x 4'-1\"",
+   "#4 @12\" EW",
+   "6\" slab",
+   "thickened edge 1'-0\" min",
+   "mat bars drawn turning down",
+   "3\" cover"
+  ],
+  "estimator_convention": [
+   "0-10 mat hook legs",
+   "402/403 U-bars 2 each with 2-0 legs",
+   "extra bar per direction (pending)"
+  ],
+  "company_rule": [],
+  "unsupported_assumption": [
+   "engine edge bars: 4+4 #4 straight (size/count not on drawing)"
+  ]
+ },
+ "engine_capability": {
+  "could_represent": "partial",
+  "notes": [
+   "hooked mat into thickened edge: yes (leg is estimator convention)",
+   "U edge bars: no",
+   "count: PAD_EXTRA_COUNT pending; no family rule applies"
+  ]
+ },
+ "representation_gaps": [
+  {
+   "rows": [
+    2,
+    3
+   ],
+   "kind": "missing_object",
+   "gap": "edge bars: U form + returns not inferable from the drawing (representable when supplied, 2026-09-24)"
+  }
+ ],
+ "unsupported_engine_rows": [
+  {
+   "source_rule": "rule_sog_edge_bars",
+   "why": "edge bar size/count not called out on the drawing; engine emits 4+4 #4 with no review flag"
+  }
+ ],
+ "structure_identity": {
+  "family": "pad (count rule pending)",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "estimator_convention_inputs": {
+  "mat_hook_leg_in": 10,
+  "hook_leg_provenance": "REVIEW",
+  "_note": "NOT drawing evidence. Used only by the engine_ceiling_conventions representation probe, never for automation metrics."
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "family pad_rule_pending (1/S3 is NOT the AT&T family); drawn turned-down mat -> mat_ends hook both ends."
+  },
+  {
+   "date": "2026-09-24",
+   "change": "hooked_edge_depth_in=16 from the drawing (detail 1/S3: 4\" MIN + 1'-0\"); leg now produced by MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  {
+   "date": "2026-09-24",
+   "change": "representation_ceiling_inputs added (edge fabrication form); automation inputs unchanged"
+  }
+ ],
+ "representation_ceiling_inputs": {
+  "edge_bar_size": "#4",
+  "edge_bars_per_side": 1,
+  "edge_corner_continuity": "required",
+  "edge_fab_form": "U per side",
+  "edge_return_in": 24,
+  "edge_return_provenance": "ESTIMATOR_OVERRIDE",
+  "_note": "Known estimator fabrication form + return (from the expected barlist). REPRESENTATION CEILING only; never automation."
+ }
+}

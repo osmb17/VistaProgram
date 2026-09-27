@@ -1,0 +1,96 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "example_id": "aghs_cage",
+ "source_pdf": "data/gold/barlistexpected/AGHS.pig.barn.pedastal.cage.pdf",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 3,
+   "length": "1-6",
+   "shape": "Str",
+   "notes": "bottom mat (direction 1)",
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING ('3 Bars E.W. Min.' x 2)",
+    "length": "INFERENCE (24 - 2x3\" cover)",
+    "shape": "DRAWING"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 3,
+   "length": "1-6",
+   "shape": "Str",
+   "notes": "bottom mat (direction 2)",
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING ('3 Bars E.W. Min.' x 2)",
+    "length": "INFERENCE (24 - 2x3\" cover)",
+    "shape": "DRAWING"
+   }
+  },
+  {
+   "mark": "400",
+   "size": "#4",
+   "qty": 4,
+   "length": "2-2",
+   "shape": "L",
+   "legs": {
+    "a": "0-8"
+   },
+   "notes": "verts",
+   "scoring": {
+    "length": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING",
+    "shape": "DRAWING (8\" hooks)",
+    "legs": "DRAWING",
+    "length": "ESTIMATOR_CONVENTION (extent not dimensioned)"
+   }
+  },
+  {
+   "mark": "300",
+   "size": "#3",
+   "qty": 3,
+   "length": "0-6",
+   "shape": "Rect",
+   "legs": {
+    "a": "0-6",
+    "b": "0-6",
+    "c": "0-6",
+    "d": "0-6"
+   },
+   "notes": "ties @12oc",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "length": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "INFERENCE",
+    "shape": "DRAWING",
+    "length": "ESTIMATOR_CONVENTION",
+    "legs": "ESTIMATOR_CONVENTION"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "6 = 3 EW x 2 directions (explicit minimum on the drawing); 1-6 = 2'-0\" - 6\"."
+  },
+  {
+   "status": "EVIDENCE_CLASS",
+   "note": "Vert length 2-2 and square tie 0-6 are estimator geometry, not dimensioned on the drawing."
+  }
+ ],
+ "normalization_note": "Estimator printed '6 #4 1-6 bottom mat' as one row; split into 3 + 3 (one per direction) so it compares against per-direction engine rows. Same bars, same total."
+}

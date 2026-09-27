@@ -1,0 +1,548 @@
+{
+ "schema": "vbench.estimator_rules",
+ "schema_version": 1,
+ "_note": "Estimator conventions used to explain engine-vs-estimator differences. A rule explains a mismatch only when the expected row cites it in its derivation AND the mismatching field is one the rule affects. Nothing here changes a score.",
+ "rules": {
+  "SLAB_SPACING_COUNT_RULE": {
+   "affects": [
+    "qty"
+   ],
+   "estimator": "sog_20x31 and sog_25x22 quantities are consistent with floor(full dimension / spacing) + 1 (also with ceil(D/S); neither example is an exact multiple).",
+   "engine_observed": "qty = floor(full slab dimension / spacing) -- full dimension, but no +1 (RebarGenerator rules/slab_on_grade_rules.py; its docstring already notes real jobs ship floor()+1 as an open question)",
+   "status": "FAMILY_CONFIRMED",
+   "confirmed_by": "Waldo, 2026-09-23 (Vista Steel estimator rule)",
+   "open_detail": "Exact multiples: 9 swbd/flatslab exact-multiple rows all match ceil (no extra bar); 1 AT&T pad exact multiple (D=48,S=12 -> 5) matches floor+1. So ceil vs floor+1 is family-dependent, not settled globally.",
+   "scope": "CONFIRMED only for the two verified slab-on-grade examples (sog_20x31, sog_25x22). NOT established for other slabs, mats, pads, walls, cages, headwalls.",
+   "cross_family_evidence": "rules/count_evidence.json: swbd double mats fit ceil((D-6)/S) 12/12 and ceil(D/S) 10/12, floor+1 only 2/12; flat slabs fit ceil((D-6)/S) 14/16, floor 13/16, floor+1 3/16; AT&T hooked pads fit floor+1 4/4. Estimator counting varies by structure family (or job).",
+   "family": "slab_on_grade",
+   "production_rule": "RebarGenerator vistadetail/engine/estimator_policy.py#SOG_SPACING_COUNT (family slab_on_grade)",
+   "production_since": "2026-09-23 (uncommitted)",
+   "exact_multiple": "Implemented as floor+1 by policy definition; engine attaches a review flag at exact multiples because no verified SOG exact-multiple example exists.",
+   "held_out_validation": [
+    {
+     "example": "sog_lapc",
+     "date": "2026-09-24",
+     "result": "PASS 2/2 mat rows (4 and 10) with the production rule, no tuning; this slab was not used to establish the rule",
+     "caveat": "ceil((D-6)/S) also gives 4 and 10 here, and no slab-on-grade example is an exact multiple yet; the exact-multiple review flag stays."
+    }
+   ],
+   "evidence_summary": "6/6 slab-on-grade rows over 3 jobs (2 establishing + GMZ LAPC held out). Exact-multiple review flag retained: no verified SOG exact-multiple example."
+  },
+  "CUT_LENGTH_ROUND_UP_INCH": {
+   "affects": [
+    "length"
+   ],
+   "estimator": "after computing cut length, round UP to the next whole inch",
+   "engine_observed": "keeps fractional inches (e.g. 31'-1 1/2\")",
+   "status": "DEPRECATED",
+   "confirmed_by": "Waldo, 2026-09-23",
+   "open_detail": "The 25x22 sheet rounds the slab DIMENSION up to the inch before subtracting cover and before counting. For whole-inch cover this gives the same cut length; it can also change a count. Confirm whether rounding happens on the dimension or on the cut length.",
+   "rounding_investigation": "With whole-inch cover, rounding the dimension first and rounding the final cut length give identical lengths (ceil(D)-2c == ceil(D-2c)). They can only differ in COUNT when D crosses a spacing multiple within its fractional inch; no corpus example does. Both Easy slabs and the equipment floor are consistent with either. The 25x22 sheet explicitly describes dimension-first rounding. Atlas-detailed shop drawings (SB3126, SB3153) keep 1/2\" lengths, so whole-inch rounding is a Vista estimator convention, not universal. Status: method UNRESOLVED, whole-inch outcome CONFIRMED for the two slabs.",
+   "family": "slab_on_grade",
+   "production_rule": "superseded: RebarGenerator estimator_policy.py#VISTA_MAT_BAR_WHOLE_INCH_UP (former id VISTA_WHOLE_INCH_UP, slab on grade only)",
+   "production_since": "2026-09-23 (uncommitted)",
+   "implementation_note": "Applied to the final mat-bar cut length only; geometry keeps full precision; exact length kept in notes. Not applied to edge bars or other families (Atlas shop drawings keep 1/2\").",
+   "investigation_2026_09_24": {
+    "evidence": [
+     {
+      "job": "SOG 20x31",
+      "family": "slab_on_grade",
+      "raw": "31'-1 1/2\"",
+      "expected": "31-2",
+      "up": true,
+      "source": "Vista estimator, clean"
+     },
+     {
+      "job": "SOG 25x22",
+      "family": "slab_on_grade",
+      "raw": "25'-3 3/4\" / 22'-3 1/2\"",
+      "expected": "25-4 / 22-4",
+      "up": true,
+      "source": "Vista estimator, clean"
+     },
+     {
+      "job": "Equipment floor",
+      "family": "other pad (double mat)",
+      "raw": "24'-2 1/4\"",
+      "expected": "24-3",
+      "up": true,
+      "source": "Vista estimator, clean"
+     },
+     {
+      "job": "School Canyon swbd (6 sheets)",
+      "family": "switchboard pad",
+      "raw": "standee leg 14.5\" (22-2-3-4x5/8)",
+      "expected": "1-2.5",
+      "up": false,
+      "source": "Vista estimator; accessory bend dim keeps 1/2\""
+     },
+     {
+      "job": "SB County / straight headwalls",
+      "family": "headwall",
+      "raw": "spreader dims",
+      "expected": "0-8.5, 0-5.5, 0-4.5",
+      "up": false,
+      "source": "Vista estimator; accessory bend dims keep 1/2\""
+     },
+     {
+      "job": "Portola seatwall",
+      "family": "seatwall",
+      "raw": "stirrup leg",
+      "expected": "0-4.5",
+      "up": false,
+      "source": "Vista estimator; stirrup leg keeps 1/2\""
+     },
+     {
+      "job": "SB3126 / SB3153",
+      "family": "slab, headwall",
+      "raw": "-",
+      "expected": "8-0 1/2, 7-7 1/4, 9-0 1/2, 4-4 1/2",
+      "up": false,
+      "source": "external shop drawings (keep fractions)"
+     }
+    ],
+    "uninformative": "AT&T, 1/S3, swbd mats, GMZ, Saturn, flat slabs: raw lengths already whole inches",
+    "classification": "broaden to slab/pad mat bar lengths is SUPPORTED (4/4 fractional mat-bar rows rounded up, 3 jobs, 2 families) but not yet applied; NOT Vista-output-wide (accessory bend dims keep 1/2\"); external shop drawings are a different source",
+    "production_scope": "broadened 2026-09-24 to slab/pad mat bars (VISTA_MAT_BAR_WHOLE_INCH_UP); Flat Slab excluded"
+   },
+   "resolved_by": "VISTA_MAT_BAR_WHOLE_INCH_UP"
+  },
+  "VISTA_MAT_BAR_WHOLE_INCH_UP": {
+   "affects": [
+    "length"
+   ],
+   "status": "CONFIRMED",
+   "context": "slab/pad MAT bars on the mat-bar path (any structure type); Flat Slab excluded for now",
+   "formula": "fabrication length = ceil(raw mat-bar length) unless already whole",
+   "does": "final fabrication length of a slab/pad mat bar (straight cut length; main segment B of a hooked mat bar) is the raw length rounded UP to the next whole inch. Counts and geometry use exact values; rounding is the last step.",
+   "confirmed_by": "Waldo, 2026-09-24",
+   "introduced": "2026-09-23 as VISTA_WHOLE_INCH_UP (slab on grade only); broadened 2026-09-24 to slab/pad mat bars",
+   "evidence": "4/4 fractional mat-bar rows round up across 3 jobs / 2 structure types: SOG 20x31 31'-1 1/2\" -> 31-2; SOG 25x22 25'-3 3/4\" -> 25-4, 22'-3 1/2\" -> 22-4; equipment floor 24'-2 1/4\" -> 24-3 (see CUT_LENGTH_ROUND_UP_INCH.investigation_2026_09_24)",
+   "not_for": [
+    "hook legs / bend legs",
+    "edge bars and corner returns",
+    "standees",
+    "spreaders",
+    "stirrups / ties",
+    "cage bars",
+    "rack braces",
+    "headwalls",
+    "opening trim",
+    "Flat Slab (excluded for now)"
+   ],
+   "counter_evidence": "accessory bend dims keep 1/2\" (standee leg 1-2.5, spreader legs 0-8.5/0-5.5/0-4.5, stirrup leg 0-4.5); external shop drawings (SB3126/SB3153) keep fractions",
+   "open_detail": "Method (round the dimension first vs round the final cut length) is still unresolved; identical for whole-inch cover and every corpus example.",
+   "production_rule": "RebarGenerator vistadetail/engine/estimator_policy.py#VISTA_MAT_BAR_WHOLE_INCH_UP (called by estimator_policy.mat_main_length from slab_on_grade_rules._mat_rows)",
+   "production_since": "2026-09-25 (committed 2f4d101 tests; policy in e3c701d)",
+   "tests": "vistadetail/tests/test_mat_bar_rounding.py, vistadetail/tests/test_estimator_policy.py, vistadetail/tests/test_family_policy_isolation.py"
+  },
+  "HOOKED_MAT_INTO_THICKENED_EDGE": {
+   "affects": [
+    "shape",
+    "legs"
+   ],
+   "estimator": "mat bars turn down into the thickened edge (0-10 legs each end)",
+   "engine_observed": "Slab on Grade has no hooked-mat option; bars are straight",
+   "status": "DEPRECATED",
+   "confirmed_by": null,
+   "evidence": [
+    "pad_1s3: 0-10 legs, 1'-0\" min thickened edge, 6\" slab",
+    "sog_lapc: 0-4 legs, 4\" slab at mid-depth, 4\" max + 6\" min edge, 3\" clr (detail 6)"
+   ],
+   "open_question": "Leg-length derivation not established (0-10 vs 0-4). Both drawings show the mat turning down; neither dimensions the leg. Needs the estimator's leg rule before it can be a rule.",
+   "representation": "Engine can now REPRESENT hooked mat ends (mat_hooks.py: shape L/U, legs A/B/G, cut = legs - bend deduction, leg provenance). The leg LENGTH rule is still unknown (0-10, 0-4, 1-0, 1-4 observed); production never defaults it.",
+   "resolved_by": "MAT_HOOK_LEG_FROM_EDGE_DEPTH",
+   "resolved_on": "2026-09-24",
+   "note_2026_09_24": "shape = drawing evidence (mat drawn turning down); leg = MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  "PAD_EXTRA_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "id_alias": "PAD_EXTRA_BAR_RULE",
+   "estimator": "1/S3 pad: 6 bars across 4'-1\", 10 bars across 8'-6\" (@12)",
+   "engine_observed": "floor(dim/12): 4 and 8",
+   "status": "GOLD_RULE_PENDING",
+   "evidence": "Sibling AT&T pad sheet (2slab.at.and.t) with the same 8'-6\" dimension and #4@12 hooked mat gives 9 bars (floor+1), not 10; its 4'-0\" pad gives 5 (floor+1). 1/S3 is exactly one bar above that sibling in both directions. The only drawing difference is the thickened-edge footing (1/S3 labels rows 'mat and footing'; 2slab ships separate 'footing/corner bars'). No drawing note explains an extra bar. Not reproduced with an invented rule."
+  },
+  "SWBD_DIRECTIONAL_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "status": "DEPRECATED",
+   "estimator": "swbd2a: 7 per mat across 88\", 8 per mat across 92\" (#5@12, 3\" clr, hooked double mat)",
+   "evidence": "Explained by dimension, not orientation: every swbd sheet (12 rows, 6 exact multiples) fits ceil((D - 2x3\" clr)/S), i.e. spaces over the cover-reduced span rounded up. 88\" -> 6.83 -> 7; 92\" -> 7.17 -> 8. floor+1 would give 8 and 8. Consistent within the family; differs from the slab-on-grade examples.",
+   "engine_observed": "not yet run",
+   "candidate_formula": "ceil((D - 2*cover)/S) per mat, 12/12 swbd rows; not approved",
+   "superseded_by": "DOUBLE_MAT_PAD_COUNT",
+   "resolved_by": "EQUIPMENT_DOUBLE_MAT_SPACING_COUNT",
+   "resolved_on": "2026-09-24"
+  },
+  "SLAB_SPACING_COUNT_RULE_NOT_ESTABLISHED_FOR_PADS": {
+   "affects": [
+    "qty"
+   ],
+   "status": "GOLD_RULE_PENDING",
+   "estimator": "pad count convention not established",
+   "engine_observed": "floor(D/S)"
+  },
+  "FAMILY_COUNT_PENDING": {
+   "affects": [
+    "qty"
+   ],
+   "status": "GOLD_RULE_PENDING",
+   "estimator": "equipment floor: 53 (floor+2) one way, 30 (floor+1) the other",
+   "engine_observed": "floor(D/S) x mats",
+   "note_2026_09_24": "Equipment floor stays outside EQUIPMENT_DOUBLE_MAT_SPACING_COUNT: that rule would give 52 (vs 53) and 30 (matches). Unexplained extra bar remains."
+  },
+  "HOOKED_PAD_COUNT_PENDING": {
+   "affects": [
+    "qty"
+   ],
+   "status": "DEPRECATED",
+   "estimator": "AT&T hooked pads: floor(D/S)+1 in 4/4 rows",
+   "engine_observed": "floor(D/S)",
+   "resolved_by": "ATT_HOOKED_PAD_SPACING_COUNT",
+   "resolved_on": "2026-09-24"
+  },
+  "D89A_C_BAR_SPACING": {
+   "affects": [
+    "qty"
+   ],
+   "status": "SOURCE_CONFLICT",
+   "estimator": "12 #5 C-bars @9oc",
+   "engine_observed": "not run",
+   "evidence": "conflicts/d89a_headwall.json"
+  },
+  "DOUBLE_MAT_PAD_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "status": "DEPRECATED",
+   "confirmed_by": null,
+   "candidate_formula": "bars per mat = ceil((D - 2*cover)/S), cover 3\" (= spaces over the cover-reduced span, rounded up)",
+   "evidence": "16/16 double-mat pad rows across 2 projects: School Canyon swbd pg1, 2a-6a (12 rows) + Saturn ES transformer pad and AHU-3 (4 rows). Non-exact rows 5/5. floor+1 fits 2/16.",
+   "discriminating_rows": "swbd2a 92\" -> 8 (floor 7); swbd3a 116\" -> 10 (floor 9); saturn 52\" -> 4 (floor+1 5)",
+   "caveats": [
+    "Saturn dims come from the estimator's own sketch on the RFQ sheet (input shows the answers); fine as count-behaviour evidence, not usable as an end-to-end example",
+    "cover 3\" assumed from bar lengths (D-6); swbd sheets do not always state it",
+    "differs from slab-on-grade (floor+1 on full D): SOG non-exact rows fit ceil((D-6)/S) only 1/4, so these are two real conventions, not one"
+   ],
+   "engine_observed": "legacy floor(D/S) for non-SOG families; matches 11/16 rows (all exact multiples plus 1)",
+   "integrate": "NO. Needs estimator confirmation of scope (all double mats? only equipment pads?).",
+   "resolved_by": "EQUIPMENT_DOUBLE_MAT_SPACING_COUNT",
+   "resolved_on": "2026-09-24"
+  },
+  "ATT_HOOKED_PAD_SPACING_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "status": "FAMILY_CONFIRMED",
+   "family": "att_hooked_pad",
+   "formula": "floor(D / S) + 1 (full reinforcement dimension)",
+   "confirmed_by": "Waldo, 2026-09-24",
+   "introduced": "2026-09-24",
+   "evidence": "2slab.at.and.t: 78->7, 102->9, 48->5 (exact multiple), 102->9 (4/4 rows)",
+   "scope": "AT&T hooked-pad family only (2-slab type). NOT a universal pad rule; does NOT resolve 1/S3 (PAD_EXTRA_COUNT stays GOLD_RULE_PENDING). Kept separate from SLAB_SPACING_COUNT_RULE although the arithmetic is the same.",
+   "production_rule": "RebarGenerator vistadetail/engine/estimator_policy.py#ATT_HOOKED_PAD_SPACING_COUNT",
+   "tests": "vistadetail/tests/test_family_policy_isolation.py"
+  },
+  "EQUIPMENT_DOUBLE_MAT_SPACING_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "status": "FAMILY_CONFIRMED",
+   "family": "equipment_double_mat_pad",
+   "formula": "ceil((D - 2*cover) / S)",
+   "confirmed_by": "Waldo, 2026-09-24 (narrow scope)",
+   "introduced": "2026-09-24",
+   "evidence": "16/16 rows over 2 projects (School Canyon swbd pg1, 2a-6a; Saturn ES transformer pad + AHU-3); non-exact 5/5; floor+1 2/16; 52\"@12 -> 4 rejects floor+1",
+   "scope": "Equipment / switchboard-style double-mat pads only. NOT generic slabs, slab on grade, AT&T pads, 1/S3, flat slabs, headwalls, cages, or anything merely because it has two mats. The equipment floor is NOT in scope (its 53 = ceil+1 is unexplained).",
+   "open_detail": "No example where (D - 2c)/S is itself whole; engine flags that case.",
+   "production_rule": "RebarGenerator vistadetail/engine/estimator_policy.py#EQUIPMENT_DOUBLE_MAT_SPACING_COUNT",
+   "tests": "vistadetail/tests/test_family_policy_isolation.py"
+  },
+  "OPENING_TRIM_REINFORCEMENT": {
+   "affects": [
+    "missing rows"
+   ],
+   "status": "GOLD_RULE_PENDING",
+   "kind": "representation + rule gap",
+   "estimator": "GMZ LAPC: 4 orthogonal + 4 diagonal #4 per pipe opening (3-8 and 2-7), per detail 3 (24\" extension typ)",
+   "engine_observed": "Slab on Grade has no openings; bars missing",
+   "note": "Not addressed by the hook work. Benchmark keeps showing the missing bars.",
+   "drawing_evidence": "detail 3 (TYP. OPENING AT S.O.G.): ADD'L #4 at mid-depth, 2 bars each way + 4 diagonals per opening, 24\" TYP extension, 6\" TYP and 2\" TYP offsets; plan: 2 openings at 12\" dia pipes with 1/4\" compressible material",
+   "not_derivable": "Estimator lengths 3-8 (orthogonal) and 2-7 (diagonal) are shorter than opening + 2 x 24\" for any opening size; opening blockout size is not dimensioned. Lengths = estimator convention / open question.",
+   "corpus": "pipe opening bars also on both D89A headwall barlists (8 #4, 10 #5)"
+  },
+  "HOOK_LEG_DEPTH_MINUS_TWO_COVERS": {
+   "affects": [
+    "legs"
+   ],
+   "status": "DEPRECATED",
+   "introduced": "2026-09-24",
+   "candidate_formula": "mat hook leg (out-to-out) = concrete depth at the hooked end - 2 x 3\"",
+   "evidence": [
+    {
+     "job": "School Canyon swbd (pg1, 2a-6a)",
+     "depth_in": 22,
+     "depth_source": "1'-10\" (estimator annotation on input)",
+     "leg_est": 16,
+     "fits": true,
+     "note": "drawn clears are 2\" top / 3\" bottom -> literal 17; estimator used 22-6"
+    },
+    {
+     "job": "Equipment floor",
+     "depth_in": 16,
+     "depth_source": "4\" MIN above adj. slab + 12\" MIN (detail 5)",
+     "leg_est": 10,
+     "fits": true
+    },
+    {
+     "job": "1/S3 pad",
+     "depth_in": 16,
+     "depth_source": "4\" MIN + 1'-0\" thickened edge (detail 1/S3)",
+     "leg_est": 10,
+     "fits": true
+    },
+    {
+     "job": "AT&T 2slab",
+     "depth_in": 18,
+     "depth_source": "1'-6\" turned-down edge (section)",
+     "leg_est": 12,
+     "fits": true
+    },
+    {
+     "job": "GMZ LAPC",
+     "depth_in": 10,
+     "depth_source": "4\" MAX + 6\" MIN edge (detail 6)",
+     "leg_est": 4,
+     "fits": true,
+     "note": "mat is at mid-depth of a 4\" slab -> literal geometry 5; estimator used 10-6"
+    }
+   ],
+   "summary": "5/5 jobs fit depth - 6 exactly; literal drawn clears fit only 3/5. Depth is always on the drawing (using the MIN/typ values). Leg is a function of the member depth at the hook, not of slab thickness or bar size.",
+   "open_questions": [
+    "Does the estimator always assume 3\" both faces for mat hooks, even where the drawing says 2\" top clear?",
+    "Which depth when the drawing gives MIN/MAX ranges (all 5 used the stated values summed)?"
+   ],
+   "integrate": "NO (candidate). Needs Waldo/Dane confirmation.",
+   "resolved_by": "MAT_HOOK_LEG_FROM_EDGE_DEPTH",
+   "resolved_on": "2026-09-24"
+  },
+  "STANDEE_SUPPORT_STEEL": {
+   "affects": [
+    "missing rows"
+   ],
+   "status": "CANDIDATE",
+   "kind": "estimator/company convention (not on any design drawing inspected)",
+   "evidence": "swbd pg1..6a: 5,5,5,6,6,6 #5 standees (0-5 top, 1-2.5 legs, 1-6 feet) on 22\" pads; equipment floor 77 #4 'every 4ft' (0-5 top, 0-9 legs, 1-6 feet); also on SB3126, SB3153 P1 and both D89A headwall barlists",
+   "count_candidate": "ceil(L/4ft) x ceil(W/4ft): exact on 4/7 pads (swbd4a-6a, equipment floor 11x7=77), within 1 on 7/7",
+   "height_candidate": "depth - top clr - bottom clr - 4 bar diameters: swbd 22-2-3-4x0.625 = 14.5 = 1-2.5 exact (uses the DRAWN 2\" top clear); equipment floor needs a 2\" top clear to give 9 (drawing only states 3\" clr)",
+   "integrate": "NO. Provenance is estimator convention; needs confirmation of count and height rule.",
+   "question": "sent to Dane (when, spacing, quantity, height, shape)",
+   "investigation_2026_09_26": {
+    "doc": "FINDINGS_STANDEES.md",
+    "presence": "STRONG CANDIDATE: every Vista double-mat pad row carries standees; no single-mat structure does",
+    "count": "UNRESOLVED overall. Large pads (equipment floor 77 'every 4ft', Saturn AHU 32 '@4oc') fit (floor(L/4')+1)(floor(W/4')+1) on gross dims (WEAK CANDIDATE); small pads <=12' ship 5 or 6 regardless of width (swbd x6, Saturn transformer 5): no grid formula fits",
+    "height": "STRONG CANDIDATE: depth - top clr - bottom clr - 4 x mat bar diameter (clear gap between mats): swbd 14.5 exact with drawn 2\"/3\" clears; equipment floor 9 exact only with an undrawn 2\" top clear",
+    "top": "STRONG CANDIDATE 5\" (11/11 Vista rows; Dane-confirmed for headwalls)",
+    "feet": "WEAK CANDIDATE 18\" (1-0 on the 4' transformer pad and both D89A pipe headwall golds)",
+    "bar_size": "WEAK CANDIDATE #4 (swbd uses #5; Saturn uses #4 under #5 mats)",
+    "status_unchanged": "CANDIDATE; not integrated. Representation added (rule_sog_standees, explicit values only)."
+   },
+   "representation": "RebarGenerator vistadetail/engine/standees.py + Slab on Grade rule_sog_standees (explicit supplied values; ESTIMATOR_OVERRIDE / DRAWING / COMPANY_RULE / REVIEW_REQUIRED per value; never automatic)"
+  },
+  "EDGE_BAR_CORNER_RETURN": {
+   "affects": [
+    "shape",
+    "legs"
+   ],
+   "status": "CANDIDATE",
+   "introduced": "2026-09-24",
+   "evidence": "1/S3: one bottom edge bar per side drawn (dot), estimator ships U with 2-0 corner returns both ends (2 per direction). AT&T: one bottom edge bar per side drawn, estimator ships 2 L bars per side with one 2-0 return each, 'splice together'. GMZ LAPC: detail calls out 2 #4 CONT per side, estimator ships them straight.",
+   "summary": "Same drawn object (continuous bottom edge bar), three fabrication conventions. The 2-0 corner return is common to 1/S3 and AT&T (2/2); U vs paired-L is job-specific.",
+   "integrate": "NO. Return length (48 db) and when corner continuity applies need confirmation; form choice is a preference.",
+   "updated": "2026-09-24",
+   "evidence_table": [
+    {
+     "job": "GMZ LAPC",
+     "type": "exterior slab-on-grade edge",
+     "dims": "13'-0\" x 5'-0\"",
+     "edge": "6\" wide, 4\" max + 6\" min deep (TYP. EDGE AT EXTERIOR S.O.G.)",
+     "callout": "#4 CONT. (2 drawn)",
+     "per_side": 2,
+     "form": "straight 12-6 / 4-6 (L-6), no corner bars",
+     "return": null,
+     "quality": "clean design drawing"
+    },
+    {
+     "job": "Cambria WWTP aeration blower",
+     "type": "equipment pad, perimeter footing",
+     "dims": "7'-2\" x 6'-11\"",
+     "edge": "1'-0\" wide, 1'-0\" below grade",
+     "callout": "(2)-#5 CONT.",
+     "per_side": 2,
+     "form": "straight, rolled into 'mat and footing' rows (6-8 / 6-5) + 8 separate L corner bars 2'-6\" x 2'-6\"",
+     "return": "2'-6\" = 48 x #5",
+     "quality": "pairing unverified (name match); input is a Vista layout with a clipped design section"
+    },
+    {
+     "job": "AT&T 2-slab",
+     "type": "AT&T pad, turned-down footing edge",
+     "dims": "8'-6\" x 6'-6\", 8'-6\" x 4'-0\"",
+     "edge": "1'-0\" wide, 1'-6\" deep",
+     "callout": "bar drawn in footing, not called out",
+     "per_side": "2 pieces (L) per side",
+     "form": "L bars with one 2'-0\" return, 'in footing/corner bars, splice together'",
+     "return": "2'-0\" = 48 x #4",
+     "quality": "clean design drawing; bar size/count not called out"
+    },
+    {
+     "job": "1/S3 pad",
+     "type": "pad with thickened footing edge",
+     "dims": "8'-6\" x 4'-1\"",
+     "edge": "1'-0\" wide, 4\" min + 1'-0\" deep",
+     "callout": "bar drawn (dot), not called out",
+     "per_side": 1,
+     "form": "one U per side, 2'-0\" returns both ends",
+     "return": "2'-0\" = 48 x #4",
+     "quality": "input carries estimator hand notes (partial leak)"
+    },
+    {
+     "job": "SB3126 slab & headwall",
+     "type": "shop drawing",
+     "callout": "#8 CONT (L=\"L\"-6\"), #6 CONT",
+     "form": "straight L-6",
+     "quality": "shop-drawing input: observed only"
+    }
+   ],
+   "lap_evidence": "48 x db also matches '#4 20-0 2ft splice' (Route 118 pipe encasement) and '#6 3-0 Lap Hoops' (two headwalls). Counter: #5 cage rings '3-0 Lap' (48db would be 2'-6\").",
+   "findings": [
+    "Hypothesis A (structure family) not supported: two AT&T-client pads use different forms (L pairs vs U).",
+    "Hypothesis B (geometry) not supported: 1/S3 and AT&T pads are nearly the same size; U and L pieces are both ~12 ft.",
+    "Hypothesis C (stock length / cut plan) not the driver here: every piece is far under 60' stock.",
+    "Hypothesis D (lap) supported for the RETURN LENGTH: 2'-0\" (#4) and 2'-6\" (#5) = 48 bar diameters, 3/3 corner cases.",
+    "Design intent in all 3 footing pads = continuous perimeter footing bars with corner continuity (one lap). The fabricated FORM (U, L pair, straight + corner L) differs by job: estimator preference.",
+    "GMZ control: exterior slab-on-grade edge thickening, no corner detail; estimator ships straight with no corner continuity. Only footing-type edges got corner continuity (3/3 vs 0/1)."
+   ],
+   "representation": "2026-09-24: RebarGenerator edge_bars.py represents design intent (size, bars/side, corner continuity, return + provenance) separately from the fabricated form (straight / U per side / lapped L / straight + corner L / unresolved). Form and return are INPUTS; no automatic choice; 48 db not applied.",
+   "representation_ceiling": "run 20260924T190729Z: AT&T 8/8 rows exact, 1/S3 U edge rows exact, GMZ straight exact; Cambria engine output matches the corner L bars (not a benchmark example)"
+  },
+  "MAT_HOOK_LEG_FROM_EDGE_DEPTH": {
+   "affects": [
+    "legs"
+   ],
+   "status": "CONFIRMED",
+   "context": "mat bars turned down at a slab/pad edge (hooked mat / turned-down edge), any structure family",
+   "formula": "hook leg = concrete depth at hooked end - 6\"",
+   "confirmed_by": "Waldo, 2026-09-24",
+   "introduced": "2026-09-24",
+   "evidence": "5/5 jobs: swbd 22->16, equipment floor 16->10, 1/S3 16->10, AT&T 18->12, GMZ 10->4 (see HOOK_LEG_DEPTH_MINUS_TWO_COVERS evidence)",
+   "provenance": "depth = DRAWING geometry; leg = COMPANY_RULE. Drawn clears are kept as drawing evidence but do not replace depth - 6.",
+   "not_for": [
+    "pedestal/cage vertical hooks",
+    "headwalls",
+    "corner-return bars",
+    "edge bars",
+    "other bend types"
+   ],
+   "production_rule": "RebarGenerator vistadetail/engine/estimator_policy.py#MAT_HOOK_LEG_FROM_EDGE_DEPTH (+ mat_hooks.resolve_ends)",
+   "tests": "vistadetail/tests/test_mat_hooks.py"
+  },
+  "OPENING_TRIM_LENGTH_RULE": {
+   "affects": [
+    "length"
+   ],
+   "status": "GOLD_RULE_PENDING",
+   "see": "OPENING_TRIM_REINFORCEMENT",
+   "question": "sent to Dane (trim lengths 3-8 / 2-7)"
+  },
+  "EXPLICIT_MINIMUM_BAR_COUNT": {
+   "affects": [
+    "qty"
+   ],
+   "status": "CONFIRMED",
+   "kind": "drawing constraint, not an estimator rule",
+   "formula": "qty = max(calculated, minimum) only when the drawing supplies the minimum",
+   "example": "AGHS '(3 Bars E.W. Min.)'",
+   "production_rule": "estimator_policy.apply_explicit_minimum; Flat Slab + Slab on Grade input min_bars_each_way"
+  }
+ },
+ "status_model": {
+  "CONFIRMED": "safe to implement everywhere it applies",
+  "FAMILY_CONFIRMED": "confirmed for one structure/reinforcement family only",
+  "CANDIDATE": "evidence exists, insufficient",
+  "GOLD_RULE_PENDING": "estimator behavior exists, underlying rule unresolved",
+  "SOURCE_CONFLICT": "credible sources disagree",
+  "DEPRECATED": "superseded by a verified rule"
+ },
+ "status_changes": [
+  {
+   "date": "2026-09-24",
+   "rule": "ATT_HOOKED_PAD_SPACING_COUNT",
+   "to": "FAMILY_CONFIRMED",
+   "by": "Waldo"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "EQUIPMENT_DOUBLE_MAT_SPACING_COUNT",
+   "to": "FAMILY_CONFIRMED",
+   "by": "Waldo"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "HOOKED_PAD_COUNT_PENDING",
+   "to": "DEPRECATED",
+   "resolved_by": "ATT_HOOKED_PAD_SPACING_COUNT"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "SWBD_DIRECTIONAL_COUNT / DOUBLE_MAT_PAD_COUNT",
+   "to": "DEPRECATED",
+   "resolved_by": "EQUIPMENT_DOUBLE_MAT_SPACING_COUNT"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "OPENING_TRIM_REINFORCEMENT",
+   "to": "GOLD_RULE_PENDING",
+   "note": "recorded"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "HOOK_LEG_DEPTH_MINUS_TWO_COVERS / STANDEE_SUPPORT_STEEL / EDGE_BAR_CORNER_RETURN",
+   "to": "CANDIDATE / GOLD_RULE_PENDING / CANDIDATE",
+   "note": "recorded, not integrated"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "MAT_HOOK_LEG_FROM_EDGE_DEPTH",
+   "to": "CONFIRMED",
+   "by": "Waldo"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "EDGE_BAR_CORNER_RETURN",
+   "to": "CANDIDATE (evidence table added)"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "VISTA_MAT_BAR_WHOLE_INCH_UP",
+   "to": "CONFIRMED",
+   "by": "Waldo",
+   "note": "mat-bar whole-inch rounding follows the bar role (slab/pad mat bar), not the structure type; Flat Slab excluded for now"
+  },
+  {
+   "date": "2026-09-24",
+   "rule": "CUT_LENGTH_ROUND_UP_INCH",
+   "to": "DEPRECATED",
+   "resolved_by": "VISTA_MAT_BAR_WHOLE_INCH_UP"
+  },
+  {
+   "date": "2026-09-26",
+   "rule": "STANDEE_SUPPORT_STEEL",
+   "to": "CANDIDATE (unchanged)",
+   "note": "evidence audit FINDINGS_STANDEES.md; representation only"
+  }
+ ]
+}

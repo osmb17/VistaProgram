@@ -1,0 +1,166 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "example_id": "equipment_floor",
+ "source_pdf": "data/gold/clean_examples/example.equipementfloor.detail.pdf",
+ "page": 1,
+ "structure": {
+  "type": "equipment_slab_double_mat",
+  "label": "Concrete base and slab for equipment (walk-in freezer)",
+  "view": "Equipment Floor Plan B + Detail 5"
+ },
+ "observations": [
+  {
+   "id": "dim_a",
+   "kind": "dimension",
+   "value": "43'-1\"",
+   "source": "Plan B (rotated), long side, red",
+   "confidence": "verified (200dpi)"
+  },
+  {
+   "id": "dim_b",
+   "kind": "dimension",
+   "value": "24'-8 1/4\"",
+   "source": "Plan B, short side, red",
+   "confidence": "verified"
+  },
+  {
+   "id": "note_mat",
+   "kind": "note",
+   "verbatim": "#4 @ 10\" EACH WAY TOP & BOT TYP UNO",
+   "source": "Detail 5",
+   "confidence": "verified"
+  },
+  {
+   "id": "top_hooks",
+   "kind": "bar_shape",
+   "value": "top bars drawn turning down at the pad edge; leg length not dimensioned",
+   "source": "Detail 5",
+   "confidence": "verified_shape_unverified_length"
+  },
+  {
+   "id": "clr",
+   "kind": "note",
+   "verbatim": "3\" CLR",
+   "source": "Detail 5",
+   "confidence": "verified"
+  },
+  {
+   "id": "thk",
+   "kind": "dimension",
+   "value": "12\" (read at low res)",
+   "source": "Detail 5",
+   "confidence": "uncertain"
+  },
+  {
+   "id": "hooked_edge_depth",
+   "kind": "dimension",
+   "value": "16\"",
+   "applies_to": "total concrete depth where the mat turns down",
+   "source": "detail 5: 4\" MIN + 12\" MIN",
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "standees",
+   "note": "no support chairs/standees shown or noted"
+  },
+  {
+   "item": "hook leg length",
+   "note": "not dimensioned"
+  }
+ ],
+ "input_integrity": "clean (plan + detail; no estimator quantities on the input)",
+ "engine_input": {
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "43'-1\"",
+   "slab_width_ft": "24'-8 1/4\"",
+   "slab_thickness_in": 12,
+   "bar_size": "#4",
+   "spacing_in": 10,
+   "mats": "double",
+   "cover_in": 3,
+   "structure_family": "other_pad_or_slab",
+   "mat_ends": "hook both ends",
+   "bottom_mat_ends": "straight",
+   "hooked_edge_depth_in": 16,
+   "hooked_edge_depth_source": "from drawing"
+  },
+  "not_representable": [
+   "standees"
+  ]
+ },
+ "engine_capability": {
+  "could_represent": "partial",
+  "notes": [
+   "top hooked / bottom straight as separate rows: yes",
+   "0-10 leg is estimator convention",
+   "count convention (53 = ceil+1) unexplained; family not classified",
+   "standees: no"
+  ]
+ },
+ "representation_gaps": [
+  {
+   "rows": [
+    4
+   ],
+   "gap": "standees not modelled"
+  }
+ ],
+ "evidence_classes": {
+  "drawing": [
+   "43'-1\" x 24'-8 1/4\"",
+   "#4 @10 EW T&B",
+   "top bars turned down",
+   "3\" clr"
+  ],
+  "estimator_convention": [
+   "0-10 hook legs",
+   "77 standees every 4 ft",
+   "53 vs 52 count (pending)"
+  ],
+  "company_rule": [
+   "whole-inch round-up (confirmed)"
+  ],
+  "unsupported_assumption": []
+ },
+ "flags": [],
+ "structure_identity": {
+  "family": "other (count rule pending)",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "estimator_convention_inputs": {
+  "mat_hook_leg_in": 10,
+  "hook_leg_provenance": "REVIEW",
+  "_note": "NOT drawing evidence. Used only by the engine_ceiling_conventions representation probe, never for automation metrics."
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "top mat drawn hooked, bottom straight -> mat_ends hook both ends + bottom_mat_ends straight; family stays pending (count unexplained; NOT put in the equipment double-mat family)."
+  },
+  {
+   "date": "2026-09-24",
+   "change": "hooked_edge_depth_in=16 from the drawing (detail 5: 4\" MIN + 12\" MIN); leg now produced by MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  {
+   "date": "2026-09-26",
+   "change": "added standee_representation_inputs (ceiling only)"
+  }
+ ],
+ "standee_representation_inputs": {
+  "standee_qty": 77,
+  "standee_bar_size": "#4",
+  "standee_top_in": 5,
+  "standee_leg_in": 9,
+  "standee_foot_in": 18,
+  "standee_source": "ESTIMATOR_OVERRIDE",
+  "_note": "NOT drawing evidence and NOT a rule. Standee values copied from the estimator barlist (barlistexpected) for the STANDEE REPRESENTATION CEILING run only; provenance ESTIMATOR_OVERRIDE. Never used by engine_ceiling (automation).",
+  "_source": "data/gold/barlistexpected (estimator barlist), transcribed 2026-09-26"
+ }
+}

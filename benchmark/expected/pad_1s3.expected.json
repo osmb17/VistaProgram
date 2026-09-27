@@ -1,0 +1,141 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "example_id": "pad_1s3",
+ "source_pdf": "data/gold/barlistexpected/1.s3.concrete.pad.barlist.pdf",
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "rows": [
+  {
+   "mark": "400",
+   "size": "#4",
+   "qty": 6,
+   "length": "8-0",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-10",
+    "b": "8-0",
+    "c": "0-10"
+   },
+   "notes": "mat and footing @12oc",
+   "derivation": {
+    "count_basis": "4'-1\" / 12\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE_NOT_ESTABLISHED_FOR_PADS",
+     "HOOKED_MAT_INTO_THICKENED_EDGE",
+     "PAD_EXTRA_COUNT",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   },
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "length": "INFERENCE",
+    "shape": "DRAWING",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (GOLD_RULE_PENDING)"
+   }
+  },
+  {
+   "mark": "401",
+   "size": "#4",
+   "qty": 10,
+   "length": "3-7",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-10",
+    "b": "3-7",
+    "c": "0-10"
+   },
+   "notes": "mat and footing @12oc",
+   "derivation": {
+    "count_basis": "8'-6\" / 12\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE_NOT_ESTABLISHED_FOR_PADS",
+     "HOOKED_MAT_INTO_THICKENED_EDGE",
+     "PAD_EXTRA_COUNT",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   },
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "length": "INFERENCE",
+    "shape": "DRAWING",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (GOLD_RULE_PENDING)"
+   }
+  },
+  {
+   "mark": "402",
+   "size": "#4",
+   "qty": 2,
+   "length": "8-0",
+   "shape": "U",
+   "legs": {
+    "a": "2-0",
+    "b": "8-0",
+    "c": "2-0"
+   },
+   "notes": "footing @12oc",
+   "derivation": {
+    "rules": []
+   },
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (edge bars drawn but not called out)"
+   }
+  },
+  {
+   "mark": "403",
+   "size": "#4",
+   "qty": 2,
+   "length": "3-7",
+   "shape": "U",
+   "legs": {
+    "a": "2-0",
+    "b": "3-7",
+    "c": "2-0"
+   },
+   "notes": "footing @12oc",
+   "derivation": {
+    "rules": []
+   },
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (edge bars drawn but not called out)"
+   }
+  }
+ ],
+ "length_note": "Length is the printed main (B) dimension; legs are separate. Total stock is not printed on the sheet.",
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "8-0 = 8'-6\" - 6\"; 3-7 = 4'-1\" - 6\" (3\" cover each end)."
+  },
+  {
+   "status": "GOLD_RULE_PENDING",
+   "note": "PAD_EXTRA_BAR_RULE: 6 and 10 vs engine 4 and 8. Sibling AT&T pad (same 8'-6\", #4@12) ships floor+1 (9); 1/S3 is one more. Reason unknown; not an expected-barlist error."
+  },
+  {
+   "status": "GOLD_REVIEW_REQUIRED",
+   "note": "402/403 (2 each, U with 2-0 legs) are not called out on the drawing; the section only draws them. Shape, leg length and count come from estimator practice."
+  },
+  {
+   "status": "EVIDENCE_CLASS",
+   "note": "402/403 edge bars = ESTIMATOR_CONVENTION (not drawing evidence). Engine edge bars remain UNSUPPORTED_ASSUMPTION -> trust failure stands."
+  }
+ ],
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "rows [0, 1]: derivation cites MAT_HOOK_LEG_FROM_EDGE_DEPTH for the hook legs (annotation only; no expected values changed)"
+  }
+ ]
+}

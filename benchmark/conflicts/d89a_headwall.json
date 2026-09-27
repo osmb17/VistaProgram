@@ -1,0 +1,8 @@
+{"example":"d89a_headwall_8ft","flags":["GOLD_SOURCE_CONFLICT","ANSWER_ANNOTATED_INPUT","ENGINE_CEILING_ONLY"],
+ "sources":[
+  {"source":"data/gold/clean_examples/d89a.layout.headwall.pdf","where":"D89 dimension table, row '\"c\" BARS'","says":"#5 @ 12"},
+  {"source":"same input","where":"typical section leader","says":"'mk 500' / '\"c\" BARS' (estimator annotation, no spacing)"},
+  {"source":"data/gold/barlistexpected/sb.county.schoolhouse.road.headwall.8ft.long.barlist.pdf","where":"row 7","says":"12 #5  6-8  (C = 1-2, d = 1-2, R = 0-9)  C-bars Vert @9oc mk 500"}],
+ "arithmetic":"8 ft wall = 96\": @12 -> floor(96/12)+1 = 9 bars; 12 bars corresponds to ~@9 (96/9 = 10.7 -> 11 spaces, 12 bars).",
+ "context":"RebarGenerator CLAUDE.md: headwall c-bar counts come from a Dane gold count table (_D89A_COUNT_TABLE), not from table spacing. A tighter spacing near the pipe opening or a count-table convention could explain @9; the drawing does not state either.",
+ "decision":"Neither value chosen. No Medium gold until resolved with the estimator."}

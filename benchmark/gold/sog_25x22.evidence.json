@@ -1,0 +1,102 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "example_id": "sog_25x22",
+ "source_pdf": "data/gold/clean_examples/example.slabongrade.25ft10inby22ft10in.detail.pdf",
+ "page": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "structure": {
+  "type": "slab_on_grade",
+  "label": "(N) slab depression / 6in conc slab on grade",
+  "view": "Plan View"
+ },
+ "observations": [
+  {
+   "id": "dim_x",
+   "kind": "dimension",
+   "value": "25'-9 3/4\"",
+   "applies_to": "slab plan, horizontal extent",
+   "source": "Plan View, bottom dimension (red)",
+   "confidence": "verified"
+  },
+  {
+   "id": "dim_y",
+   "kind": "dimension",
+   "value": "22'-9 1/2\"",
+   "applies_to": "slab plan, vertical extent",
+   "source": "Plan View, right dimension (red)",
+   "confidence": "verified"
+  },
+  {
+   "id": "note_slab",
+   "kind": "note",
+   "verbatim": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY",
+   "source": "Plan View, center note",
+   "confidence": "verified"
+  },
+  {
+   "id": "callout_mat",
+   "kind": "bar_callout",
+   "bar_size": "#4",
+   "spacing": "18\"",
+   "distribution": "each way",
+   "association": {
+    "member": "slab",
+    "mat": "single",
+    "face": null,
+    "direction": "both"
+   },
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "concrete cover",
+   "note": "not stated; engine default (3\") applies"
+  },
+  {
+   "item": "wall lines / TYP leader at bottom-left",
+   "note": "adjacent construction, no slab reinforcement"
+  }
+ ],
+ "input_integrity": "clean: input is the plan crop only; the estimator explanation exists only on the expected sheet",
+ "engine_input": {
+  "_boundary": "Only values read off the drawing.",
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "25'-9 3/4\"",
+   "slab_width_ft": "22'-9 1/2\"",
+   "slab_thickness_in": 6,
+   "bar_size": "#4",
+   "spacing_in": 18,
+   "mats": "single",
+   "structure_family": "slab_on_grade"
+  },
+  "left_to_engine_default": [
+   "cover_in",
+   "has_edge_beam"
+  ]
+ },
+ "flags": [],
+ "engine_capability": {
+  "could_represent": "yes",
+  "notes": [
+   "single straight mat is fully expressible; differences are rule differences"
+  ]
+ },
+ "structure_identity": {
+  "family": "slab_on_grade",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "no change to inputs (family already slab_on_grade)"
+  }
+ ]
+}

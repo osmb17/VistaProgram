@@ -1,0 +1,68 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "example_id": "sog_25x22",
+ "source_pdf": "data/gold/barlistexpected/example.slabongrade.25ft10inby22ft10in.detail.pdf",
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 16,
+   "length": "25-4",
+   "shape": "Str",
+   "notes": "@18oc conc slab/mat",
+   "derivation": {
+    "count_basis": "22'-9 1/2\" rounded up to 22'-10\" / 18\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 18,
+   "length": "22-4",
+   "shape": "Str",
+   "notes": "@18oc conc slab/mat",
+   "derivation": {
+    "count_basis": "25'-9 3/4\" rounded up to 25'-10\" / 18\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "Estimator's own worked explanation is on the sheet: 310/18 = 17.22 -> 18; 22'-10\" - 6\" = 22-4. 16 = 274/18 = 15.2 -> 16; 25'-10\" - 6\" = 25-4."
+  },
+  {
+   "status": "CONSISTENT",
+   "note": "Matches SLAB_SPACING_COUNT_RULE (floor+1 gives the same 18 and 16) and CUT_LENGTH_ROUND_UP_INCH."
+  },
+  {
+   "status": "GOLD_REVIEW_REQUIRED",
+   "note": "Sheet states ceil(dim/spacing) and rounds the DIMENSION up to the inch before counting; see open_detail on both rules. No effect on this example's numbers."
+  }
+ ]
+}

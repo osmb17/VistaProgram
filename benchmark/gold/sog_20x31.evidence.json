@@ -1,0 +1,117 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "example_id": "sog_20x31",
+ "source_pdf": "data/gold/clean_examples/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+ "page": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "structure": {
+  "type": "slab_on_grade",
+  "label": "(N) slab depression / 6in conc slab on grade",
+  "view": "Plan View"
+ },
+ "observations": [
+  {
+   "id": "dim_x",
+   "kind": "dimension",
+   "value": "20'-10\"",
+   "applies_to": "slab plan, horizontal extent",
+   "source": "Plan View, top dimension string (red)",
+   "confidence": "verified"
+  },
+  {
+   "id": "dim_y",
+   "kind": "dimension",
+   "value": "31'-7 1/2\"",
+   "applies_to": "slab plan, vertical extent",
+   "source": "Plan View, right dimension string (red)",
+   "confidence": "verified"
+  },
+  {
+   "id": "note_slab",
+   "kind": "note",
+   "verbatim": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY",
+   "source": "Plan View, center note",
+   "confidence": "verified"
+  },
+  {
+   "id": "callout_mat",
+   "kind": "bar_callout",
+   "bar_size": "#4",
+   "spacing": "18\"",
+   "distribution": "each way",
+   "association": {
+    "member": "slab",
+    "mat": "single",
+    "face": null,
+    "direction": "both"
+   },
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  },
+  {
+   "id": "thk",
+   "kind": "dimension",
+   "value": "6\"",
+   "applies_to": "slab thickness",
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "concrete cover",
+   "note": "no cover dimension or general note on the sheet; engine default applies"
+  },
+  {
+   "item": "bar-count rule / end-bar convention",
+   "note": "not stated; a fabrication convention, not drawing evidence"
+  },
+  {
+   "item": "TOC EL -0'-8\", pipe symbols, dashed lines",
+   "note": "present but carry no reinforcement"
+  }
+ ],
+ "engine_input": {
+  "_boundary": "Only values read off the drawing. No counts, lengths or cover chosen here.",
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "31'-7 1/2\"",
+   "slab_width_ft": "20'-10\"",
+   "slab_thickness_in": 6,
+   "bar_size": "#4",
+   "spacing_in": 18,
+   "mats": "single",
+   "structure_family": "slab_on_grade"
+  },
+  "left_to_engine_default": [
+   "cover_in",
+   "has_edge_beam",
+   "edge_bar_size",
+   "edge_bars_per_side"
+  ]
+ },
+ "flags": [],
+ "engine_capability": {
+  "could_represent": "yes",
+  "notes": [
+   "single straight mat is fully expressible; differences are rule differences"
+  ]
+ },
+ "structure_identity": {
+  "family": "slab_on_grade",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "no change to inputs (family already slab_on_grade)"
+  }
+ ]
+}

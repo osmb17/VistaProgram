@@ -1,0 +1,190 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "example_id": "sog_lapc",
+ "source_pdf": "data/gold/barlistexpected/slabongrade.gmz.lapc.parkinglot07.pdf",
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "12-6",
+   "shape": "Str",
+   "legs": {},
+   "notes": "edge bars, 2 each side (long)",
+   "derivation": {
+    "count_basis": "2 per side x 2 sides",
+    "rules": [
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING",
+    "length": "COMPANY_RULE",
+    "shape": "DRAWING",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "4-6",
+   "shape": "Str",
+   "legs": {},
+   "notes": "edge bars, 2 each side (short)",
+   "derivation": {
+    "count_basis": "2 per side x 2 sides",
+    "rules": [
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING",
+    "length": "COMPANY_RULE",
+    "shape": "DRAWING",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "12-6",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-4",
+    "b": "12-6",
+    "c": "0-4"
+   },
+   "notes": "slab on grade @16oc",
+   "derivation": {
+    "count_basis": "5'-0\" (full dim) / 16\" -> floor 3 + 1 = 4",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH",
+     "HOOKED_MAT_INTO_THICKENED_EDGE",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "shape": "DRAWING",
+    "legs": "ESTIMATOR_CONVENTION",
+    "mark": "ESTIMATOR_CONVENTION"
+   },
+   "scoring": {
+    "legs": "OBSERVED_ONLY"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 10,
+   "length": "4-6",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-4",
+    "b": "4-6",
+    "c": "0-4"
+   },
+   "notes": "slab on grade @16oc",
+   "derivation": {
+    "count_basis": "13'-0\" (full dim) / 16\" -> floor 9 + 1 = 10",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH",
+     "HOOKED_MAT_INTO_THICKENED_EDGE",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "shape": "DRAWING",
+    "legs": "ESTIMATOR_CONVENTION",
+    "mark": "ESTIMATOR_CONVENTION"
+   },
+   "scoring": {
+    "legs": "OBSERVED_ONLY"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 8,
+   "length": "3-8",
+   "shape": "Str",
+   "legs": {},
+   "notes": "pipe opening bars, 4 each opening",
+   "derivation": {
+    "count_basis": "4 per opening x 2",
+    "rules": [
+     "OPENING_TRIM (not modelled)"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING",
+    "length": "ESTIMATOR_CONVENTION",
+    "shape": "DRAWING",
+    "mark": "ESTIMATOR_CONVENTION"
+   },
+   "scoring": {
+    "length": "OBSERVED_ONLY"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 8,
+   "length": "2-7",
+   "shape": "Str",
+   "legs": {},
+   "notes": "pipe opening bars, 4 each opening",
+   "derivation": {
+    "count_basis": "4 per opening x 2",
+    "rules": [
+     "OPENING_TRIM (not modelled)"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "qty": "DRAWING",
+    "length": "ESTIMATOR_CONVENTION",
+    "shape": "DRAWING",
+    "mark": "ESTIMATOR_CONVENTION"
+   },
+   "scoring": {
+    "length": "OBSERVED_ONLY"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "4 = floor(60/16)+1 and 10 = floor(156/16)+1: SLAB_SPACING_COUNT_RULE holds on a third slab (independent of the two that established it). ceil((D-6)/S) also gives 4 and 10 here, so this example does not discriminate against the pad rule."
+  },
+  {
+   "status": "CONSISTENT",
+   "note": "12-6 = 13'-0\" - 2x3\"; 4-6 = 5'-0\" - 2x3\". Whole-inch already, rounding is a no-op."
+  },
+  {
+   "status": "CANDIDATE_EVIDENCE",
+   "note": "Second example of HOOKED_MAT_INTO_THICKENED_EDGE (0-4 legs here, 0-10 on 1/S3). Leg-length derivation not established."
+  }
+ ],
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "rows [2, 3]: derivation cites MAT_HOOK_LEG_FROM_EDGE_DEPTH for the hook legs (annotation only; no expected values changed)"
+  }
+ ]
+}

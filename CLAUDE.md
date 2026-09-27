@@ -75,6 +75,8 @@ Do not change output filenames, CSV column names, or artifact layout unless expl
 - Explicit marks outrank propagated marks; propagated marks outrank `auto`.
 - A missing mark is better than a wrong mark.
 - A flagged row is better than a confident hallucination.
+- Standard-plan references (`PER SPPWC 300-4`, `APWA STD PLAN 309`, Caltrans `D72B`) identify a structure family;
+  route them to the deterministic solver/template with extracted inputs. Never synthesize bars from the reference alone.
 
 ## Implementation Preferences
 

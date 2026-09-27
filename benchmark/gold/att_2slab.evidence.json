@@ -1,0 +1,204 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "example_id": "att_2slab",
+ "source_pdf": "data/gold/clean_examples/2slab.at.and.t.pdf",
+ "page": "1-2",
+ "structure": {
+  "type": "pad_hooked_mat",
+  "label": "AT&T WUC pad (A) + generator pad (B)",
+  "view": "page 1 plan+section; page 2 plan only"
+ },
+ "observations": [
+  {
+   "id": "A_dims",
+   "kind": "dimension",
+   "value": "8'-6\" x 6'-6\"",
+   "source": "p1 plan",
+   "confidence": "verified"
+  },
+  {
+   "id": "A_note",
+   "kind": "note",
+   "verbatim": "#4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+   "source": "p1 section",
+   "confidence": "verified"
+  },
+  {
+   "id": "A_shape",
+   "kind": "bar_shape",
+   "value": "mat bars turn down at the slab edge (turned-down/thickened edge)",
+   "source": "p1 section",
+   "confidence": "verified_shape_unverified_length"
+  },
+  {
+   "id": "A_thk",
+   "kind": "note",
+   "verbatim": "8\" THK CONC. SLAB",
+   "source": "p1 section",
+   "confidence": "verified"
+  },
+  {
+   "id": "B_dims",
+   "kind": "dimension",
+   "value": "8'-6\" x 4'-0\"",
+   "source": "p2 plan",
+   "confidence": "verified"
+  },
+  {
+   "id": "B_rebar",
+   "kind": "note",
+   "value": "NO reinforcement note on page 2",
+   "confidence": "verified_absent"
+  },
+  {
+   "id": "hooked_edge_depth",
+   "kind": "dimension",
+   "value": "18\"",
+   "applies_to": "total concrete depth where the mat turns down",
+   "source": "section: 1'-6\" turned-down edge",
+   "confidence": "verified"
+  }
+ ],
+ "input_integrity": "ESTIMATOR_SUMMARY_ANNOTATION on p1 ('Pad: 8ft 6in by 6ft 6in / #4 each way @12in on center'): restates drawing values, no quantities. Page 2 clean.",
+ "engine_input": {
+  "components": [
+   {
+    "label": "pad A",
+    "template": "Slab on Grade",
+    "inputs": {
+     "slab_length_ft": "8'-6\"",
+     "slab_width_ft": "6'-6\"",
+     "slab_thickness_in": 8,
+     "bar_size": "#4",
+     "spacing_in": 12,
+     "mats": "single",
+     "has_edge_beam": "yes",
+     "structure_family": "att_hooked_pad",
+     "mat_ends": "hook both ends",
+     "hooked_edge_depth_in": 18,
+     "hooked_edge_depth_source": "from drawing"
+    }
+   },
+   {
+    "label": "pad B (rebar spec inferred from pad A detail)",
+    "template": "Slab on Grade",
+    "inputs": {
+     "slab_length_ft": "8'-6\"",
+     "slab_width_ft": "4'-0\"",
+     "slab_thickness_in": 8,
+     "bar_size": "#4",
+     "spacing_in": 12,
+     "mats": "single",
+     "has_edge_beam": "yes",
+     "structure_family": "att_hooked_pad",
+     "mat_ends": "hook both ends",
+     "hooked_edge_depth_in": 18,
+     "hooked_edge_depth_source": "from drawing"
+    }
+   }
+  ]
+ },
+ "engine_capability": {
+  "could_represent": "partial",
+  "notes": [
+   "hooked (U) mat: yes; leg length is estimator convention",
+   "L corner/footing bars: no; engine edge bars come out straight and are now review-flagged"
+  ]
+ },
+ "representation_gaps": [
+  {
+   "rows": [
+    1,
+    3,
+    5,
+    7
+   ],
+   "kind": "missing_object",
+   "gap": "edge bars: corner continuity + lapped-L form not inferable from the drawing (representable when supplied, 2026-09-24)"
+  }
+ ],
+ "unsupported_engine_rows": [
+  {
+   "source_rule": "rule_sog_edge_bars",
+   "why": "edge-bar size/count not on drawing"
+  }
+ ],
+ "evidence_classes": {
+  "drawing": [
+   "pad A dims",
+   "#4 @12 EW (p1)",
+   "turned-down edge",
+   "pad B dims"
+  ],
+  "estimator_convention": [
+   "1-0 hook legs",
+   "4+4 L corner bars w/ 2-0 legs",
+   "floor+1 count"
+  ],
+  "inference": [
+   "pad B uses pad A detail"
+  ],
+  "company_rule": [],
+  "unsupported_assumption": [
+   "engine edge bars"
+  ]
+ },
+ "flags": [
+  {
+   "id": "PAD_B_SPEC_INFERRED",
+   "note": "page 2 has no reinforcement callout"
+  },
+  {
+   "id": "EDGE_BARS_UNDERSPECIFIED",
+   "note": "corner/footing bars not called out"
+  }
+ ],
+ "structure_identity": {
+  "family": "pad (count rule pending)",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "estimator_convention_inputs": {
+  "mat_hook_leg_in": 12,
+  "hook_leg_provenance": "REVIEW",
+  "_note": "NOT drawing evidence. Used only by the engine_ceiling_conventions representation probe, never for automation metrics."
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "family att_hooked_pad (approved 2026-09-24); drawn hooked mat -> mat_ends hook both ends (pad B inferred from pad A, as before)."
+  },
+  {
+   "date": "2026-09-24",
+   "change": "hooked_edge_depth_in=18 from the drawing (section: 1'-6\" turned-down edge); leg now produced by MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  {
+   "date": "2026-09-24",
+   "change": "representation_ceiling_inputs added (edge fabrication form); automation inputs unchanged"
+  }
+ ],
+ "representation_ceiling_inputs": {
+  "components": [
+   {
+    "edge_bar_size": "#4",
+    "edge_bars_per_side": 2,
+    "edge_corner_continuity": "required",
+    "edge_fab_form": "lapped L pair",
+    "edge_return_in": 24,
+    "edge_return_provenance": "ESTIMATOR_OVERRIDE"
+   },
+   {
+    "edge_bar_size": "#4",
+    "edge_bars_per_side": 2,
+    "edge_corner_continuity": "required",
+    "edge_fab_form": "lapped L pair",
+    "edge_return_in": 24,
+    "edge_return_provenance": "ESTIMATOR_OVERRIDE"
+   }
+  ],
+  "_note": "Known estimator fabrication form + return (from the expected barlist). REPRESENTATION CEILING only; never automation."
+ }
+}

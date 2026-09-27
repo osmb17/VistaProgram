@@ -1,0 +1,66 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "example_id": "sog_20x31",
+ "source_pdf": "data/gold/barlistexpected/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "rules_confirmed_transcription",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 22,
+   "length": "20-4",
+   "shape": "Str",
+   "legs": {},
+   "notes": "@18oc conc slab/mat",
+   "derivation": {
+    "count_basis": "31'-7 1/2\" (full dim) / 18\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 14,
+   "length": "31-2",
+   "shape": "Str",
+   "legs": {},
+   "notes": "@18oc conc slab/mat",
+   "derivation": {
+    "count_basis": "20'-10\" (full dim) / 18\"",
+    "rules": [
+     "SLAB_SPACING_COUNT_RULE",
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "qty": "COMPANY_RULE",
+    "length": "COMPANY_RULE",
+    "mark": "ESTIMATOR_CONVENTION"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONFIRMED",
+   "note": "22 = floor(31'-7.5\"/18\")+1 and 14 = floor(20'-10\"/18\")+1: full slab dimension, then add one (SLAB_SPACING_COUNT_RULE, confirmed 2026-09-23)."
+  },
+  {
+   "status": "CONFIRMED",
+   "note": "31-2 = 31'-7.5\" - 6\" = 31'-1.5\" rounded UP to the whole inch (CUT_LENGTH_ROUND_UP_INCH, confirmed 2026-09-23)."
+  }
+ ]
+}

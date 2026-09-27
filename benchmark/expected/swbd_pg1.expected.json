@@ -1,0 +1,105 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "example_id": "swbd_pg1",
+ "source_pdf": "data/gold/barlistexpected/detail.school.canyon.swbd.pg1.pdf",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#5",
+   "qty": 12,
+   "length": "9-6",
+   "shape": "U",
+   "legs": {
+    "a": "1-4",
+    "c": "1-4"
+   },
+   "notes": "@12oc double mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "INFERENCE (dim - 2x3\" clr)",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (GOLD_RULE_PENDING)"
+   },
+   "derivation": {
+    "count_basis": "72\" per mat x2",
+    "rules": [
+     "SWBD_DIRECTIONAL_COUNT",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#5",
+   "qty": 20,
+   "length": "5-6",
+   "shape": "U",
+   "legs": {
+    "a": "1-4",
+    "c": "1-4"
+   },
+   "notes": "@12oc double mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "INFERENCE (dim - 2x3\" clr)",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (GOLD_RULE_PENDING)"
+   },
+   "derivation": {
+    "count_basis": "120\" per mat x2",
+    "rules": [
+     "SWBD_DIRECTIONAL_COUNT",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#5",
+   "qty": 5,
+   "length": "0-5",
+   "shape": "Standee",
+   "notes": "Standees",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (not on drawing)"
+   },
+   "legs": {
+    "a": "1-2.5",
+    "c": "1-2.5",
+    "d": "1-6",
+    "e": "1-6"
+   },
+   "legs_source": "transcribed 2026-09-26 from data/gold/barlistexpected (top 0-5, legs 1-2.5 x2, feet 1-6 x2); same positional letters as equipment_floor"
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "GOLD_RULE_PENDING",
+   "note": "Counts fit ceil((D-2x3\")/12) across all 12 swbd rows; not confirmed as a company rule."
+  }
+ ],
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "rows [0, 1]: derivation cites MAT_HOOK_LEG_FROM_EDGE_DEPTH for the hook legs (annotation only; no expected values changed)"
+  },
+  {
+   "date": "2026-09-26",
+   "change": "standee row: legs/feet transcribed from the estimator barlist"
+  }
+ ]
+}

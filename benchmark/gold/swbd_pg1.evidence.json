@@ -1,0 +1,156 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-23",
+ "review_status": "provisional",
+ "example_id": "swbd_pg1",
+ "source_pdf": "data/gold/clean_examples/detail.school.canyon.swbd.pg1.pdf",
+ "page": 1,
+ "structure": {
+  "type": "switchboard_pad_double_mat",
+  "label": "SWBD foundation",
+  "view": "SWBD Foundation Plan + Section A"
+ },
+ "observations": [
+  {
+   "id": "dims",
+   "kind": "dimension",
+   "value": "10'-0\" x 6'-0\"",
+   "source": "plan; values printed in estimator font on the input (original CAD dims not legible)",
+   "confidence": "verified_as_annotated"
+  },
+  {
+   "id": "thk",
+   "kind": "dimension",
+   "value": "1'-10\"",
+   "source": "section, estimator-font annotation",
+   "confidence": "verified_as_annotated"
+  },
+  {
+   "id": "note_mat",
+   "kind": "note",
+   "verbatim": "#5 @ 12 EW",
+   "source": "Section A leader",
+   "confidence": "verified"
+  },
+  {
+   "id": "shape",
+   "kind": "bar_shape",
+   "value": "double mat drawn as closed hooked cage (bars turn at both faces)",
+   "source": "Section A",
+   "confidence": "verified"
+  },
+  {
+   "id": "clr",
+   "kind": "note",
+   "verbatim": "3\" CLR TYP",
+   "source": "Section A",
+   "confidence": "verified"
+  },
+  {
+   "id": "hooked_edge_depth",
+   "kind": "dimension",
+   "value": "22\"",
+   "applies_to": "total concrete depth where the mat turns down",
+   "source": "section depth 1'-10\" (estimator-annotated on input)",
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "standees",
+   "note": "not shown"
+  },
+  {
+   "item": "hook leg length 1-4",
+   "note": "not dimensioned"
+  }
+ ],
+ "input_integrity": "DIMENSION_ANNOTATED_INPUT: plan/section dims are estimator annotations on the input (dims only, no quantities). Acceptable for Engine Ceiling.",
+ "engine_input": {
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "10'-0\"",
+   "slab_width_ft": "6'-0\"",
+   "slab_thickness_in": 22,
+   "bar_size": "#5",
+   "spacing_in": 12,
+   "mats": "double",
+   "cover_in": 3,
+   "structure_family": "equipment_double_mat_pad",
+   "mat_ends": "hook both ends",
+   "hooked_edge_depth_in": 22,
+   "hooked_edge_depth_source": "from drawing"
+  },
+  "not_representable": [
+   "standees"
+  ]
+ },
+ "engine_capability": {
+  "could_represent": "partial",
+  "notes": [
+   "hooked double mat (U): yes; 1-4 leg is estimator convention",
+   "standees: no"
+  ]
+ },
+ "representation_gaps": [
+  {
+   "rows": [
+    2
+   ],
+   "gap": "standees not modelled"
+  }
+ ],
+ "evidence_classes": {
+  "drawing": [
+   "10'-0\" x 6'-0\" (annotated)",
+   "#5 @12 EW double mat",
+   "hooked",
+   "3\" clr"
+  ],
+  "estimator_convention": [
+   "1-4 legs",
+   "5 standees",
+   "ceil((D-6)/S) family count (pending)"
+  ],
+  "company_rule": [
+   "whole-inch lengths"
+  ],
+  "unsupported_assumption": []
+ },
+ "flags": [],
+ "structure_identity": {
+  "family": "switchboard pad (count rule pending)",
+  "why": "structure identity read off the drawing (not a quantity); the engine decides which estimator rules that family gets"
+ },
+ "estimator_convention_inputs": {
+  "mat_hook_leg_in": 16,
+  "hook_leg_provenance": "REVIEW",
+  "_note": "NOT drawing evidence. Used only by the engine_ceiling_conventions representation probe, never for automation metrics."
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "family equipment_double_mat_pad (approved 2026-09-24); drawn hooked double mat -> mat_ends hook both ends."
+  },
+  {
+   "date": "2026-09-24",
+   "change": "hooked_edge_depth_in=22 from the drawing (section depth 1'-10\" (estimator-annotated on input)); leg now produced by MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  {
+   "date": "2026-09-26",
+   "change": "added standee_representation_inputs (ceiling only)"
+  }
+ ],
+ "standee_representation_inputs": {
+  "standee_qty": 5,
+  "standee_bar_size": "#5",
+  "standee_top_in": 5,
+  "standee_leg_in": 14.5,
+  "standee_foot_in": 18,
+  "standee_source": "ESTIMATOR_OVERRIDE",
+  "_note": "NOT drawing evidence and NOT a rule. Standee values copied from the estimator barlist (barlistexpected) for the STANDEE REPRESENTATION CEILING run only; provenance ESTIMATOR_OVERRIDE. Never used by engine_ceiling (automation).",
+  "_source": "data/gold/barlistexpected (estimator barlist), transcribed 2026-09-26"
+ }
+}

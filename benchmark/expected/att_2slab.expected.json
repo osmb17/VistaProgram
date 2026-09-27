@@ -1,0 +1,202 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "example_id": "att_2slab",
+ "source_pdf": "data/gold/barlistexpected/2slab.at.and.t.pdf",
+ "rows": [
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 7,
+   "length": "8-0",
+   "shape": "U",
+   "legs": {
+    "a": "1-0",
+    "c": "1-0"
+   },
+   "notes": "pad A @12oc mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "INFERENCE (dim - 2x3\")",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (floor+1, family pending)"
+   },
+   "derivation": {
+    "rules": [
+     "HOOKED_PAD_COUNT_PENDING",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "8-0",
+   "shape": "L",
+   "legs": {
+    "a": "2-0"
+   },
+   "notes": "pad A in footing/corner bars, splice together",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (corner/footing bars not called out)"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 9,
+   "length": "6-0",
+   "shape": "U",
+   "legs": {
+    "a": "1-0",
+    "c": "1-0"
+   },
+   "notes": "pad A @12oc mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "INFERENCE (dim - 2x3\")",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (floor+1, family pending)"
+   },
+   "derivation": {
+    "rules": [
+     "HOOKED_PAD_COUNT_PENDING",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "6-0",
+   "shape": "L",
+   "legs": {
+    "a": "2-0"
+   },
+   "notes": "pad A in footing/corner bars, splice together",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (corner/footing bars not called out)"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 5,
+   "length": "8-0",
+   "shape": "U",
+   "legs": {
+    "a": "1-0",
+    "c": "1-0"
+   },
+   "notes": "pad B @12oc mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "INFERENCE (page 2 has no rebar note)",
+    "shape": "INFERENCE",
+    "length": "INFERENCE (dim - 2x3\")",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (floor+1, family pending)"
+   },
+   "derivation": {
+    "rules": [
+     "HOOKED_PAD_COUNT_PENDING",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "8-0",
+   "shape": "L",
+   "legs": {
+    "a": "2-0"
+   },
+   "notes": "pad B in footing/corner bars, splice together",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (corner/footing bars not called out)"
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 9,
+   "length": "3-6",
+   "shape": "U",
+   "legs": {
+    "a": "1-0",
+    "c": "1-0"
+   },
+   "notes": "pad B @12oc mat EW",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "INFERENCE (page 2 has no rebar note)",
+    "shape": "INFERENCE",
+    "length": "INFERENCE (dim - 2x3\")",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION (floor+1, family pending)"
+   },
+   "derivation": {
+    "rules": [
+     "HOOKED_PAD_COUNT_PENDING",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 4,
+   "length": "3-6",
+   "shape": "L",
+   "legs": {
+    "a": "2-0"
+   },
+   "notes": "pad B in footing/corner bars, splice together",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (corner/footing bars not called out)"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "All 4 mat counts = floor(D/12)+1 (78->7, 102->9, 48->5 exact multiple, 102->9)."
+  },
+  {
+   "status": "CONTROL_FOR_1S3",
+   "note": "Same client, same 8'-6\" dimension, same #4@12 hooked mat with turned-down edge: 9 bars here vs 10 on 1/S3. The thickened/turned-down edge is present in both, so it does not by itself explain 1/S3's extra bar."
+  }
+ ],
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "rows [0, 2, 4, 6]: derivation cites MAT_HOOK_LEG_FROM_EDGE_DEPTH for the hook legs (annotation only; no expected values changed)"
+  }
+ ]
+}

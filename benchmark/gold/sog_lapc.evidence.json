@@ -1,0 +1,205 @@
+{
+ "schema": "vbench.gold_evidence",
+ "schema_version": 1,
+ "example_id": "sog_lapc",
+ "source_pdf": "data/gold/clean_examples/slabongrade.gmz.lapc.parkinglot07.layout.pdf",
+ "page": 1,
+ "prepared_by": "claude-cowork (subscription, in-session vision)",
+ "prepared_on": "2026-09-24",
+ "review_status": "provisional",
+ "structure": {
+  "type": "slab_on_grade",
+  "label": "Slab on grade for GMZ, LAPC Parking Lot 07 (backflow pad)",
+  "view": "Plan + details 3 and 6"
+ },
+ "observations": [
+  {
+   "id": "dim_x",
+   "kind": "dimension",
+   "value": "13'-0\"",
+   "applies_to": "slab plan, horizontal extent",
+   "source": "plan, top dimension string",
+   "confidence": "verified"
+  },
+  {
+   "id": "dim_y",
+   "kind": "dimension",
+   "value": "5'-0\"",
+   "applies_to": "slab plan, vertical extent",
+   "source": "plan, right dimension string (EQ/EQ)",
+   "confidence": "verified"
+  },
+  {
+   "id": "note_slab",
+   "kind": "note",
+   "verbatim": "4\" SLAB-ON-GRADE W/ #4 @ 16\" O.C. EA WAY AT SLAB MID-DEPTH",
+   "source": "plan, top leader note",
+   "confidence": "verified"
+  },
+  {
+   "id": "callout_mat",
+   "kind": "bar_callout",
+   "bar_size": "#4",
+   "spacing": "16\"",
+   "distribution": "each way",
+   "association": {
+    "member": "slab",
+    "mat": "single",
+    "face": "mid-depth",
+    "direction": "both"
+   },
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  },
+  {
+   "id": "thk",
+   "kind": "dimension",
+   "value": "4\"",
+   "applies_to": "slab thickness",
+   "derived_from": [
+    "note_slab"
+   ],
+   "confidence": "verified"
+  },
+  {
+   "id": "edge_detail",
+   "kind": "detail",
+   "verbatim": "TYP. EDGE AT EXTERIOR S.O.G. (6): #4 CONT. (two bars drawn), 3\" CLR, 6\" wide, 4\" MAX + 6\" MIN thickened edge; typ. reinf. drawn turning down into the edge",
+   "source": "detail 6",
+   "confidence": "verified"
+  },
+  {
+   "id": "cover",
+   "kind": "dimension",
+   "value": "3\"",
+   "applies_to": "clear cover at thickened edge",
+   "source": "detail 6",
+   "confidence": "verified"
+  },
+  {
+   "id": "openings",
+   "kind": "detail",
+   "verbatim": "OPENING IN SLAB PER 3 (two openings, 12\" pipes); detail 3: ADD'L #4 TYP @ MID-DEPTH, 24\" TYP extension, 2 orthogonal each way + 4 diagonal",
+   "source": "plan + detail 3",
+   "confidence": "verified"
+  },
+  {
+   "id": "hooked_edge_depth",
+   "kind": "dimension",
+   "value": "10\"",
+   "applies_to": "total concrete depth where the mat turns down",
+   "source": "detail 6: 4\" MAX + 6\" MIN",
+   "confidence": "verified"
+  }
+ ],
+ "not_on_drawing": [
+  {
+   "item": "bar-count rule / end-bar convention",
+   "note": "fabrication convention, not drawing evidence"
+  },
+  {
+   "item": "mat hook leg length (0-4)",
+   "note": "the mat is drawn turning down; leg length is an estimator derivation"
+  },
+  {
+   "item": "opening bar lengths",
+   "note": "derived by the estimator from the opening size + 24\" extensions"
+  }
+ ],
+ "input_integrity": "CLEAN for layout.pdf (design drawing, no quantities). NOTE: clean_examples/slabongrade.gmz.lapc.parkinglot07.pdf (non-layout) is byte-identical to the expected barlist -> ANSWER_DUPLICATE; never use it as input.",
+ "engine_input": {
+  "_boundary": "Only values read off the drawing. Count, length and hook conventions left to the engine.",
+  "template": "Slab on Grade",
+  "inputs": {
+   "slab_length_ft": "13'-0\"",
+   "slab_width_ft": "5'-0\"",
+   "slab_thickness_in": 4,
+   "bar_size": "#4",
+   "spacing_in": 16,
+   "cover_in": 3,
+   "mats": "single",
+   "has_edge_beam": "yes",
+   "edge_bar_size": "#4",
+   "edge_bars_per_side": 2,
+   "structure_family": "slab_on_grade",
+   "mat_ends": "hook both ends",
+   "edge_bar_evidence": "drawing",
+   "hooked_edge_depth_in": 10,
+   "hooked_edge_depth_source": "from drawing"
+  },
+  "left_to_engine_default": [],
+  "not_representable": [
+   "mat bars turned down into thickened edge (0-4 legs)",
+   "opening trim bars (orthogonal + diagonal)"
+  ]
+ },
+ "flags": [],
+ "evidence_classes": {
+  "drawing": [
+   "13'-0\" x 5'-0\"",
+   "#4 @16\" EW mid-depth",
+   "4\" slab",
+   "2 #4 CONT at edge",
+   "3\" CLR",
+   "mat drawn turning down",
+   "2 openings per detail 3"
+  ],
+  "estimator_convention": [
+   "0-4 mat hook legs",
+   "opening bar lengths 3-8 / 2-7"
+  ],
+  "company_rule": [
+   "SLAB_SPACING_COUNT_RULE",
+   "CUT_LENGTH_ROUND_UP_INCH (no-op: whole-inch)"
+  ],
+  "unsupported_assumption": []
+ },
+ "engine_capability": {
+  "could_represent": "partial",
+  "notes": [
+   "straight/hooked mat, counts, edge bars: yes",
+   "hook leg length: representable, but not on the drawing (estimator convention, HOOKED_MAT_INTO_THICKENED_EDGE candidate)",
+   "opening trim bars: no"
+  ]
+ },
+ "representation_gaps": [
+  {
+   "rows": [
+    4,
+    5
+   ],
+   "gap": "opening trim bars not expressible (OPENING_TRIM_REINFORCEMENT)"
+  }
+ ],
+ "unsupported_engine_rows": [],
+ "structure_identity": {
+  "family": "slab_on_grade",
+  "why": "drawing titles it slab-on-grade; structure identity, not a quantity"
+ },
+ "estimator_convention_inputs": {
+  "mat_hook_leg_in": 4,
+  "hook_leg_provenance": "REVIEW",
+  "_note": "NOT drawing evidence. Used only by the engine_ceiling_conventions representation probe, never for automation metrics."
+ },
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "mat drawn turning down (detail 6) -> mat_ends hook both ends; detail 6 calls out 2 #4 CONT -> edge_bar_evidence drawing."
+  },
+  {
+   "date": "2026-09-24",
+   "change": "hooked_edge_depth_in=10 from the drawing (detail 6: 4\" MAX + 6\" MIN); leg now produced by MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+  },
+  {
+   "date": "2026-09-24",
+   "change": "representation_ceiling_inputs added (edge fabrication form); automation inputs unchanged"
+  }
+ ],
+ "representation_ceiling_inputs": {
+  "edge_corner_continuity": "not required",
+  "edge_fab_form": "straight",
+  "_note": "Known estimator fabrication form + return (from the expected barlist). REPRESENTATION CEILING only; never automation."
+ }
+}

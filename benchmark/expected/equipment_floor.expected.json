@@ -1,0 +1,154 @@
+{
+ "schema": "vbench.expected_barlist",
+ "schema_version": 1,
+ "transcribed_by": "claude-cowork (read off the estimator sheet)",
+ "review_status": "provisional_transcription",
+ "example_id": "equipment_floor",
+ "source_pdf": "data/gold/barlistexpected/example.equipementfloor.barlist.pdf",
+ "rows": [
+  {
+   "mark": "400",
+   "size": "#4",
+   "qty": 53,
+   "length": "24-3",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-10",
+    "c": "0-10"
+   },
+   "notes": "@10oc top mat",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "COMPANY_RULE",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION"
+   },
+   "derivation": {
+    "count_basis": "43'-1\" / 10\" = 51.7 -> 53 (floor+1 = 52)",
+    "rules": [
+     "FAMILY_COUNT_PENDING",
+     "CUT_LENGTH_ROUND_UP_INCH",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "401",
+   "size": "#4",
+   "qty": 30,
+   "length": "42-7",
+   "shape": "Hooked",
+   "legs": {
+    "a": "0-10",
+    "c": "0-10"
+   },
+   "notes": "@10oc top mat",
+   "scoring": {
+    "qty": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "COMPANY_RULE",
+    "legs": "ESTIMATOR_CONVENTION",
+    "qty": "ESTIMATOR_CONVENTION"
+   },
+   "derivation": {
+    "count_basis": "24'-8 1/4\" / 10\" = 29.6 -> 30",
+    "rules": [
+     "FAMILY_COUNT_PENDING",
+     "MAT_HOOK_LEG_FROM_EDGE_DEPTH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 53,
+   "length": "24-3",
+   "shape": "Str",
+   "notes": "@10oc bottom mat",
+   "scoring": {
+    "qty": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "COMPANY_RULE",
+    "qty": "ESTIMATOR_CONVENTION"
+   },
+   "derivation": {
+    "rules": [
+     "FAMILY_COUNT_PENDING",
+     "CUT_LENGTH_ROUND_UP_INCH"
+    ]
+   }
+  },
+  {
+   "mark": "",
+   "size": "#4",
+   "qty": 30,
+   "length": "42-7",
+   "shape": "Str",
+   "notes": "@10oc bottom mat",
+   "scoring": {
+    "qty": "OBSERVED_ONLY"
+   },
+   "provenance": {
+    "size": "DRAWING",
+    "shape": "DRAWING",
+    "length": "COMPANY_RULE",
+    "qty": "ESTIMATOR_CONVENTION"
+   },
+   "derivation": {
+    "rules": [
+     "FAMILY_COUNT_PENDING"
+    ]
+   }
+  },
+  {
+   "mark": "402",
+   "size": "#4",
+   "qty": 77,
+   "length": "0-5",
+   "shape": "Standee",
+   "legs": {
+    "a": "0-9",
+    "c": "0-9",
+    "d": "1-6",
+    "e": "1-6"
+   },
+   "notes": "Standees every 4ft",
+   "row_scoring": "OBSERVED_ONLY",
+   "provenance": {
+    "_row": "ESTIMATOR_CONVENTION (not on drawing)"
+   }
+  }
+ ],
+ "gold_checks": [
+  {
+   "status": "CONSISTENT",
+   "note": "24-3 = 24'-8.25\" - 6\" = 24'-2.25\" rounded up; 42-7 = 43'-1\" - 6\"."
+  },
+  {
+   "status": "GOLD_RULE_PENDING",
+   "note": "53 across 43'-1\" at 10\" is floor+2 (51.7); 30 across 24'-8.25\" is floor+1. Direction-dependent like 1/S3."
+  },
+  {
+   "status": "EVIDENCE_CLASS",
+   "note": "Standees (77, 'every 4 ft') are estimator convention; nothing on the drawing."
+  }
+ ],
+ "changelog": [
+  {
+   "date": "2026-09-24",
+   "change": "rows [0, 1]: derivation cites MAT_HOOK_LEG_FROM_EDGE_DEPTH for the hook legs (annotation only; no expected values changed)"
+  }
+ ]
+}
