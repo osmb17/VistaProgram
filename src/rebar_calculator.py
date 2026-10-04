@@ -26,6 +26,24 @@ def _run_barlist_validator(barlist: List[Dict[str, Any]]) -> List[Dict[str, Any]
         logger.warning("barlist_validator skipped: %s", exc)
         return barlist
 
+
+# Opaque topology references (metadata only). `_topology_refs` is an immutable
+# tuple of opaque reference entries stamped upstream (see vista_engine_adapter).
+# The calculator never inspects the entries: it copies them onto produced rows
+# and unions them where several source rows genuinely become one row. It is
+# never part of a dedup key, calculation, mark, or sort.
+TOPOLOGY_REFS_KEY = "_topology_refs"
+
+
+def _union_topology_refs(*rows: Optional[Dict[str, Any]]) -> Optional[Tuple[Any, ...]]:
+    """Ordered, de-duplicated union of the rows' `_topology_refs`; None if none."""
+    out: List[Any] = []
+    for row in rows:
+        for ref in (row or {}).get(TOPOLOGY_REFS_KEY) or ():
+            if ref not in out:
+                out.append(ref)
+    return tuple(out) if out else None
+
 # Standard value
 STANDARD_CLEARANCE = 6  # inches (3" each side)
 
@@ -3787,6 +3805,9 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             )
             _mc = dict(_best_c)
             _mc['quantity'] = _merged_qty
+            _mc_refs = _union_topology_refs(*(_c3 for _, _c3 in _hlist))
+            if _mc_refs:
+                _mc[TOPOLOGY_REFS_KEY] = _mc_refs
             _mc['notes'] = (
                 (str(_mc.get('notes') or '') + ' ').strip()
                 + f'[merged {len(_hlist)} zones: {_raw_sum}-{_n_shared}={_merged_qty}]'
@@ -3859,6 +3880,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         # rows with the same size/qty/location are not silently collapsed.
         seen_callout_keys: set[tuple[Any, ...]] = set()
         unique_callouts: List[Dict[str, Any]] = []
+        _survivor_idx_by_key: Dict[tuple, int] = {}
         for callout in rebar_callouts:
             bar_type_val = callout.get('bar_type', 'grid')
             key: tuple
@@ -3881,8 +3903,16 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                 )
             if key not in seen_callout_keys:
                 seen_callout_keys.add(key)
+                _survivor_idx_by_key[key] = len(unique_callouts)
                 unique_callouts.append(callout)
             else:
+                # Collapsed as the same bars: the survivor represents both, so
+                # it carries both rows' topology refs (metadata only). Replace
+                # it with a shallow copy so caller-owned callouts are never mutated.
+                _si = _survivor_idx_by_key[key]
+                _dup_refs = _union_topology_refs(unique_callouts[_si], callout)
+                if _dup_refs and _dup_refs != unique_callouts[_si].get(TOPOLOGY_REFS_KEY):
+                    unique_callouts[_si] = {**unique_callouts[_si], TOPOLOGY_REFS_KEY: _dup_refs}
                 logger.info(
                     "Deduplicating duplicate callout %s for '%s'",
                     key, structure_label or structure_ref or "unknown"
@@ -4166,6 +4196,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                         bar_row.setdefault("conflicts", callout.get("conflicts"))
                     if callout.get("resolved_from_source"):
                         bar_row.setdefault("resolved_from_source", callout.get("resolved_from_source"))
+                    if callout.get(TOPOLOGY_REFS_KEY):
+                        bar_row[TOPOLOGY_REFS_KEY] = tuple(callout[TOPOLOGY_REFS_KEY])
                     if callout.get("needs_review"):
                         bar_row["needs_review"] = True
                     if callout.get("needs_review_reason"):
@@ -4218,6 +4250,9 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     return 99.0
             _hp_best_ei, _hp_best_bi, _ = min(_hpgroup, key=lambda x: _sp_num(x[2].get('spacing')))
             structure_entries[_hp_best_ei]['bars'][_hp_best_bi]['quantity'] = _hp_merged
+            _hp_refs = _union_topology_refs(*(_hbr for _, _, _hbr in _hpgroup))
+            if _hp_refs:
+                structure_entries[_hp_best_ei]['bars'][_hp_best_bi][TOPOLOGY_REFS_KEY] = _hp_refs
             _hp_note = str(structure_entries[_hp_best_ei]['bars'][_hp_best_bi].get('description') or '')
             structure_entries[_hp_best_ei]['bars'][_hp_best_bi]['description'] = (
                 _hp_note + f' [post-merged {len(_hpgroup)} zones: {_hp_raw_sum}-{_hp_n_shared}={_hp_merged}]'

@@ -27,7 +27,8 @@ not be persisted as a physical identity. (The vendored engine has no
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+import uuid
 
 from .from_bar_row import EngineRowCapture, capture_barlist
 
@@ -44,9 +45,14 @@ class EngineGeneration:
     captures: List[EngineRowCapture]
     technical_keys: List[str]
     key_scope: str = TECHNICAL_KEY_SCOPE
+    generation_id: str = ""          # "<tap session>:<generation>", unique per tap session
 
     def by_key(self) -> Dict[str, EngineRowCapture]:
         return dict(zip(self.technical_keys, self.captures))
+
+    def row_refs(self) -> Tuple[Tuple[str, str], ...]:
+        """Opaque per-row references: (generation_id, technical_key), in row order."""
+        return tuple((self.generation_id, k) for k in self.technical_keys)
 
 
 def technical_keys(plan_code: str, generation: int, captures: List[EngineRowCapture]) -> List[str]:
@@ -63,17 +69,33 @@ def technical_keys(plan_code: str, generation: int, captures: List[EngineRowCapt
 @dataclass
 class EngineRowTap:
     """Callable observer: `tap(event)` with the adapter's event dict
-    {plan_code, template, inputs, rows}."""
+    {plan_code, template, inputs, rows, row_refs}. Fills `row_refs` (when the
+    adapter offers the slot) with the same identity it records, so stamped
+    `_topology_refs` resolve back to this tap's captures."""
     generations: List[EngineGeneration] = field(default_factory=list)
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def __call__(self, event: Dict[str, Any]) -> None:
         n = len(self.generations) + 1
         captures = capture_barlist(event["rows"], template=event["template"])
-        self.generations.append(EngineGeneration(
+        gen = EngineGeneration(
             generation=n,
             plan_code=event["plan_code"],
             template=event["template"],
             inputs=dict(event.get("inputs") or {}),
             captures=captures,
             technical_keys=technical_keys(event["plan_code"], n, captures),
-        ))
+            generation_id=f"{self.session_id}:{n}",
+        )
+        self.generations.append(gen)
+        # Offer the same identity to the adapter for stamping, one ref per row.
+        # First observer to supply refs wins; never overwrite another's.
+        if "row_refs" in event and event["row_refs"] is None:
+            event["row_refs"] = gen.row_refs()
+
+    def resolve(self, ref: Tuple[str, str]) -> Optional[EngineRowCapture]:
+        """Find the capture an opaque `_topology_refs` entry points to."""
+        for g in self.generations:
+            if g.generation_id == ref[0]:
+                return g.by_key().get(ref[1])
+        return None

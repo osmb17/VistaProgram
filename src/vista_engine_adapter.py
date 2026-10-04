@@ -108,6 +108,21 @@ def _notify_engine_rows(event: Dict[str, Any]) -> None:
             logger.warning("vista_engine_adapter: engine-row observer failed: %s", exc)
 
 
+def _valid_row_refs(refs: Any, n_rows: int) -> Optional[tuple]:
+    """Accept observer-supplied refs only as a tuple of exactly one hashable,
+    immutable entry per engine row; anything else is ignored (no stamping)."""
+    try:
+        if isinstance(refs, tuple) and len(refs) == n_rows:
+            for r in refs:
+                if not isinstance(r, (str, tuple)):
+                    return None
+                hash(r)
+            return refs
+    except TypeError:
+        pass
+    return None
+
+
 # ---------------------------------------------------------------------------
 # BarRow → dispatcher callout-row conversion
 # ---------------------------------------------------------------------------
@@ -261,14 +276,23 @@ class VistaTemplateSolver(StandardPlanSolver):
         template = self._template_cls()
         # _SilentReasoningLog is an intentional duck-typed ReasoningLogger stand-in.
         rows = generate_barlist(template, raw, cast(Any, _SilentReasoningLog()), call_ai=False)
+        row_refs: Optional[tuple] = None
         if _ENGINE_ROW_OBSERVERS:
-            _notify_engine_rows({
+            event: Dict[str, Any] = {
                 "plan_code": self.plan_code,
                 "template": self._template_cls.__name__,
                 "inputs": dict(raw),
                 "rows": tuple(rows),
-            })
-        return [_bar_row_to_callout(r, self.plan_code) for r in rows]
+                "row_refs": None,   # an observer may supply one opaque ref per row
+            }
+            _notify_engine_rows(event)
+            row_refs = _valid_row_refs(event.get("row_refs"), len(rows))
+        callouts = [_bar_row_to_callout(r, self.plan_code) for r in rows]
+        if row_refs is not None:
+            # Opaque metadata stamped right after conversion, 1:1 by row index.
+            for callout, ref in zip(callouts, row_refs):
+                callout["_topology_refs"] = (ref,)
+        return callouts
 
 
 # ---------------------------------------------------------------------------

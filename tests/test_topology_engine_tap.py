@@ -196,7 +196,11 @@ def test_tap_fires_through_real_dispatcher():
 
 def test_no_observers_registered_by_default():
     assert adapter._ENGINE_ROW_OBSERVERS == []
-    assert "topology" not in open(adapter.__file__).read()
+    import ast
+    tree = ast.parse(open(adapter.__file__).read())
+    mods = [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+    mods += [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+    assert not any("topology" in m for m in mods)          # adapter never imports topology
 
 
 @pytest.mark.parametrize("code", VISTA_CODES)
@@ -205,6 +209,8 @@ def test_output_identical_with_and_without_tap(code):
     bad = lambda ev: (_ for _ in ()).throw(RuntimeError("observer failure must not leak"))
     with observing(EngineRowTap(), bad):
         tapped = _solver(code).solve(_defaults(code))
-    dump = lambda x: json.dumps(x, sort_keys=True, default=str)
+    # the only permitted difference is the private opaque `_topology_refs` metadata
+    strip = lambda rows: [{k: v for k, v in r.items() if k != "_topology_refs"} for r in rows]
+    dump = lambda x: json.dumps(strip(x), sort_keys=True, default=str)
     assert dump(tapped) == dump(plain)
     assert dump(_chain(tapped, code)) == dump(_chain(plain, code))
