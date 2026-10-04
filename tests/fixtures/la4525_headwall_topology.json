@@ -1,0 +1,931 @@
+{
+  "structure_id": "la4525_headwall",
+  "label": "LA4525 Headwall",
+  "project": "LA4525 Scholl Cyn Landfill",
+  "views": [
+    {
+      "view_id": "s7_plan",
+      "sheet": "S-7",
+      "label": "PLAN",
+      "kind": "plan",
+      "stage": "contract",
+      "document": "Sht 065-073 Structural.pdf",
+      "note": "Headwall plan; sheet rotated, main wall run at ~59° on the sheet"
+    },
+    {
+      "view_id": "s7_sec_aa",
+      "sheet": "S-7",
+      "label": "SECTION A-A",
+      "kind": "section",
+      "stage": "contract",
+      "document": "Sht 065-073 Structural.pdf",
+      "note": "Typical transverse section between the pipes"
+    },
+    {
+      "view_id": "p3_plan_markup",
+      "sheet": "P3",
+      "label": "PLAN (detailer markup)",
+      "kind": "plan",
+      "stage": "detailing",
+      "document": "LA4525 - P3 - HEADWALL.pdf",
+      "note": "Contract plan with detailer's blue bar lines and MK 524–527 leaders"
+    },
+    {
+      "view_id": "bl_v0",
+      "sheet": "LA4525-2",
+      "label": "Barlist block 0002 (HEADWALL)",
+      "kind": "barlist",
+      "stage": "detailing",
+      "document": "LA4525-2.pdf",
+      "note": "For-approval barlist 10/18/21"
+    },
+    {
+      "view_id": "bl_r1",
+      "sheet": "LA4525-2R1",
+      "label": "Barlist block 0002 (HEADWALL)",
+      "kind": "barlist",
+      "stage": "resubmittal",
+      "document": "LA4525-2R1.pdf",
+      "note": "Resubmittal barlist 11/16/21; 524–527 unchanged from v0"
+    },
+    {
+      "view_id": "bd_r1",
+      "sheet": "LA4525-2R1",
+      "label": "Bend diagrams p2",
+      "kind": "bend_diagram",
+      "stage": "resubmittal",
+      "document": "LA4525-2R1.pdf",
+      "note": "Shape sketches with B, C, H, K, O"
+    }
+  ],
+  "regions": [
+    {
+      "region_id": "wall",
+      "kind": "wall",
+      "label": "Headwall wall",
+      "thickness_in": 15.0,
+      "faces": [
+        {
+          "name": "soil",
+          "side": "left",
+          "evidence": {
+            "name": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "s7_sec_aa",
+                "note": "backfill side of the wall; '#7 @ 12' vertical face",
+                "open_question": null
+              }
+            ],
+            "side": [
+              {
+                "kind": "CROSS_VIEW",
+                "view_id": "s7_plan",
+                "note": "pipes/backfill lie left of the traversal direction",
+                "open_question": null
+              },
+              {
+                "kind": "CROSS_VIEW",
+                "view_id": "s7_sec_aa",
+                "note": "section shows backfill on the pipe side",
+                "open_question": null
+              }
+            ]
+          }
+        },
+        {
+          "name": "exposed",
+          "side": "right",
+          "evidence": {
+            "name": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "s7_sec_aa",
+                "note": "outlet/riprap side of the wall",
+                "open_question": null
+              }
+            ],
+            "side": [
+              {
+                "kind": "CROSS_VIEW",
+                "view_id": "s7_plan",
+                "note": "outlet/toe lies right of the traversal direction",
+                "open_question": null
+              }
+            ]
+          }
+        }
+      ],
+      "path": {
+        "plane": "plan",
+        "traversal": "wing end → main run → upper return (ditch end)",
+        "segments": [
+          {
+            "seg_id": "seg_wing",
+            "label": "wing (lower angled segment)",
+            "length_in": 54.0,
+            "evidence": {
+              "length_in": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "4'-6\" dimension along the wing",
+                  "open_question": null
+                }
+              ]
+            }
+          },
+          {
+            "seg_id": "seg_main",
+            "label": "main run",
+            "length_in": null,
+            "evidence": {
+              "length_in": [
+                {
+                  "kind": "UNRESOLVED",
+                  "view_id": "s7_plan",
+                  "note": "not dimensioned directly along the wall",
+                  "open_question": "Q10"
+                }
+              ]
+            }
+          },
+          {
+            "seg_id": "seg_return",
+            "label": "upper return to the ditch end",
+            "length_in": 48.0,
+            "evidence": {
+              "length_in": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "chained 3'-0\" (to ditch edge) + 1'-0\" (beyond ditch)",
+                  "open_question": null
+                }
+              ]
+            }
+          }
+        ],
+        "kinks": [
+          {
+            "kink_id": "k_lower",
+            "from_seg": "seg_wing",
+            "to_seg": "seg_main",
+            "turn_deg": 30.0,
+            "turn": "right",
+            "label": "lower kink",
+            "evidence": {
+              "turn_deg": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "angle dimension '30°' at the wing kink",
+                  "open_question": null
+                }
+              ],
+              "turn": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "path turns right at this kink for the stated traversal",
+                  "open_question": null
+                }
+              ]
+            }
+          },
+          {
+            "kink_id": "k_upper",
+            "from_seg": "seg_main",
+            "to_seg": "seg_return",
+            "turn_deg": 28.404,
+            "turn": "right",
+            "label": "upper kink",
+            "evidence": {
+              "turn_deg": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "angle dimension '28.404°' at the return",
+                  "open_question": null
+                }
+              ],
+              "turn": [
+                {
+                  "kind": "OBSERVED",
+                  "view_id": "s7_plan",
+                  "note": "path turns right at this kink for the stated traversal",
+                  "open_question": null
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "evidence": {
+        "thickness_in": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_sec_aa",
+            "note": "wall 1'-3\"",
+            "open_question": null
+          }
+        ],
+        "path": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_plan",
+            "note": "wall drawn as a polyline with two angle dimensions",
+            "open_question": null
+          }
+        ]
+      }
+    }
+  ],
+  "families": [
+    {
+      "family_id": "fam_wall_horiz",
+      "region_id": "wall",
+      "role": "wall horizontal bars",
+      "direction": "horizontal",
+      "faces": [
+        "soil",
+        "exposed"
+      ],
+      "bar_size": "#5",
+      "spacing_in": 12.0,
+      "follows_path": true,
+      "evidence": {
+        "region_id": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "p3_plan_markup",
+            "note": "bent horizontals drawn (blue) inside the wall outline",
+            "open_question": null
+          }
+        ],
+        "direction": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_sec_aa",
+            "note": "wall horizontals shown as dots: '#5 @ 12'; detailer note '14-6 E.F.'",
+            "open_question": null
+          }
+        ],
+        "faces": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_sec_aa",
+            "note": "horizontals on both faces (E.F.)",
+            "open_question": null
+          }
+        ],
+        "bar_size": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_sec_aa",
+            "note": "callout '#5 @ 12'",
+            "open_question": null
+          }
+        ],
+        "spacing_in": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "s7_sec_aa",
+            "note": "callout '#5 @ 12'",
+            "open_question": null
+          }
+        ],
+        "follows_path": [
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "s7_plan",
+            "note": "plan establishes the kinked wall path",
+            "open_question": null
+          },
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "p3_plan_markup",
+            "note": "detailer shows the horizontals bending through both kinks",
+            "open_question": null
+          }
+        ]
+      }
+    }
+  ],
+  "pieces": [
+    {
+      "piece_id": "pc_524",
+      "family_id": "fam_wall_horiz",
+      "mark": "524",
+      "bar_size": "#5",
+      "qty": 8,
+      "length": "8-2",
+      "legs": {
+        "B": "4-8",
+        "C": "3-6",
+        "H": "1-8",
+        "K": "3-1",
+        "O": "7-9"
+      },
+      "shape_code": null,
+      "bends": [
+        {
+          "at_kink": "k_lower",
+          "plane": "plan",
+          "angle_deg": null,
+          "offset_letters": [
+            "H",
+            "K"
+          ],
+          "evidence": {
+            "at_kink": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "p3_plan_markup",
+                "note": "MK 524 leader on the bent bar at the lower kink",
+                "open_question": null
+              }
+            ],
+            "offset_letters": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "bd_r1",
+                "note": "H drawn as the rise and K as the run beside leg C",
+                "open_question": null
+              }
+            ],
+            "angle": [
+              {
+                "kind": "UNRESOLVED",
+                "view_id": null,
+                "note": "plan says 30°; H/K imply ≈28.4°; not normalized",
+                "open_question": "Q7"
+              }
+            ]
+          }
+        }
+      ],
+      "face": "soil",
+      "evidence": {
+        "mark": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "mark as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "mark unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "qty": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "qty 8 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "qty 8 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "bar_size": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "#5 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "#5 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "length": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "length 8-2 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "length 8-2 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "legs": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "B/C/H/K/O as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "B/C/H/K/O unchanged in R1",
+            "open_question": null
+          },
+          {
+            "kind": "UNRESOLVED",
+            "view_id": null,
+            "note": "rule that set B and C is not known; not derived",
+            "open_question": "Q7"
+          }
+        ],
+        "face": [
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "p3_plan_markup",
+            "note": "leader points at the left (outside) bar line at the lower kink",
+            "open_question": null
+          },
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "bl_r1",
+            "note": "truth-case consistency only: the outside-of-bend piece has the longer B (NOT a rule)",
+            "open_question": null
+          }
+        ],
+        "shape_code": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "no bend type number stated in the barlist text; left blank",
+            "open_question": null
+          }
+        ]
+      }
+    },
+    {
+      "piece_id": "pc_525",
+      "family_id": "fam_wall_horiz",
+      "mark": "525",
+      "bar_size": "#5",
+      "qty": 8,
+      "length": "7-10",
+      "legs": {
+        "B": "4-4",
+        "C": "3-6",
+        "H": "1-8",
+        "K": "3-1",
+        "O": "7-5"
+      },
+      "shape_code": null,
+      "bends": [
+        {
+          "at_kink": "k_lower",
+          "plane": "plan",
+          "angle_deg": null,
+          "offset_letters": [
+            "H",
+            "K"
+          ],
+          "evidence": {
+            "at_kink": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "p3_plan_markup",
+                "note": "MK 525 leader on the bent bar at the lower kink",
+                "open_question": null
+              }
+            ],
+            "offset_letters": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "bd_r1",
+                "note": "H drawn as the rise and K as the run beside leg C",
+                "open_question": null
+              }
+            ],
+            "angle": [
+              {
+                "kind": "UNRESOLVED",
+                "view_id": null,
+                "note": "plan says 30°; H/K imply ≈28.4°; not normalized",
+                "open_question": "Q7"
+              }
+            ]
+          }
+        }
+      ],
+      "face": "exposed",
+      "evidence": {
+        "mark": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "mark as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "mark unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "qty": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "qty 8 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "qty 8 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "bar_size": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "#5 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "#5 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "length": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "length 7-10 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "length 7-10 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "legs": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "B/C/H/K/O as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "B/C/H/K/O unchanged in R1",
+            "open_question": null
+          },
+          {
+            "kind": "UNRESOLVED",
+            "view_id": null,
+            "note": "rule that set B and C is not known; not derived",
+            "open_question": "Q7"
+          }
+        ],
+        "face": [
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "p3_plan_markup",
+            "note": "leader points at the right (inside) bar line at the lower kink",
+            "open_question": null
+          },
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "bl_r1",
+            "note": "truth-case consistency only: the outside-of-bend piece has the longer B (NOT a rule)",
+            "open_question": null
+          }
+        ],
+        "shape_code": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "no bend type number stated in the barlist text; left blank",
+            "open_question": null
+          }
+        ]
+      }
+    },
+    {
+      "piece_id": "pc_526",
+      "family_id": "fam_wall_horiz",
+      "mark": "526",
+      "bar_size": "#5",
+      "qty": 8,
+      "length": "7-7",
+      "legs": {
+        "B": "4-1",
+        "C": "3-6",
+        "H": "1-8",
+        "K": "3-1",
+        "O": "7-2"
+      },
+      "shape_code": null,
+      "bends": [
+        {
+          "at_kink": "k_upper",
+          "plane": "plan",
+          "angle_deg": null,
+          "offset_letters": [
+            "H",
+            "K"
+          ],
+          "evidence": {
+            "at_kink": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "p3_plan_markup",
+                "note": "MK 526 leader on the bent bar at the upper kink",
+                "open_question": null
+              }
+            ],
+            "offset_letters": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "bd_r1",
+                "note": "H drawn as the rise and K as the run beside leg C",
+                "open_question": null
+              }
+            ]
+          }
+        }
+      ],
+      "face": "soil",
+      "evidence": {
+        "mark": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "mark as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "mark unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "qty": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "qty 8 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "qty 8 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "bar_size": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "#5 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "#5 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "length": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "length 7-7 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "length 7-7 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "legs": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "B/C/H/K/O as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "B/C/H/K/O unchanged in R1",
+            "open_question": null
+          },
+          {
+            "kind": "UNRESOLVED",
+            "view_id": null,
+            "note": "rule that set B and C is not known; not derived",
+            "open_question": "Q7"
+          }
+        ],
+        "face": [
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "p3_plan_markup",
+            "note": "leader points at the left (outside) bar line at the upper kink",
+            "open_question": null
+          },
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "bl_r1",
+            "note": "truth-case consistency only: the outside-of-bend piece has the longer B (NOT a rule)",
+            "open_question": null
+          }
+        ],
+        "shape_code": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "no bend type number stated in the barlist text; left blank",
+            "open_question": null
+          }
+        ]
+      }
+    },
+    {
+      "piece_id": "pc_527",
+      "family_id": "fam_wall_horiz",
+      "mark": "527",
+      "bar_size": "#5",
+      "qty": 8,
+      "length": "7-5",
+      "legs": {
+        "B": "3-11",
+        "C": "3-6",
+        "H": "1-8",
+        "K": "3-1",
+        "O": "7-0"
+      },
+      "shape_code": null,
+      "bends": [
+        {
+          "at_kink": "k_upper",
+          "plane": "plan",
+          "angle_deg": null,
+          "offset_letters": [
+            "H",
+            "K"
+          ],
+          "evidence": {
+            "at_kink": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "p3_plan_markup",
+                "note": "MK 527 leader on the bent bar at the upper kink",
+                "open_question": null
+              }
+            ],
+            "offset_letters": [
+              {
+                "kind": "OBSERVED",
+                "view_id": "bd_r1",
+                "note": "H drawn as the rise and K as the run beside leg C",
+                "open_question": null
+              }
+            ]
+          }
+        }
+      ],
+      "face": "exposed",
+      "evidence": {
+        "mark": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "mark as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "mark unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "qty": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "qty 8 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "qty 8 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "bar_size": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "#5 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "#5 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "length": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "length 7-5 as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "length 7-5 unchanged in R1",
+            "open_question": null
+          }
+        ],
+        "legs": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_v0",
+            "note": "B/C/H/K/O as scheduled (v0)",
+            "open_question": null
+          },
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "B/C/H/K/O unchanged in R1",
+            "open_question": null
+          },
+          {
+            "kind": "UNRESOLVED",
+            "view_id": null,
+            "note": "rule that set B and C is not known; not derived",
+            "open_question": "Q7"
+          }
+        ],
+        "face": [
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "p3_plan_markup",
+            "note": "leader points at the right (inside) bar line at the upper kink",
+            "open_question": null
+          },
+          {
+            "kind": "CROSS_VIEW",
+            "view_id": "bl_r1",
+            "note": "truth-case consistency only: the outside-of-bend piece has the longer B (NOT a rule)",
+            "open_question": null
+          }
+        ],
+        "shape_code": [
+          {
+            "kind": "OBSERVED",
+            "view_id": "bl_r1",
+            "note": "no bend type number stated in the barlist text; left blank",
+            "open_question": null
+          }
+        ]
+      }
+    }
+  ],
+  "open_questions": [
+    {
+      "qid": "Q7",
+      "text": "524–527: how B and C are set (lap/extension vs 14-6 E.F. straights, why C = 3-6), and whether H 1-8 / K 3-1 (≈28.4°) on 524/525 is intentional when the lower kink is drawn as 30°.",
+      "status": "open"
+    },
+    {
+      "qid": "Q10",
+      "text": "S-7 plan dims 8'-0\" / 14'-0\" / 9'-0\": read as locating the ditch/return and lower kink along the footing; medium confidence. Main-run length not established.",
+      "status": "open"
+    }
+  ],
+  "schema_version": "rtl-0.1",
+  "_fixture_note": "Truth fixture for RTL slice 1. Values from claude/la4525_detailing_workflow_notes.md. Only 524–527 and what they need; openings, footing, verticals, revisions are out of scope."
+}
