@@ -35,7 +35,7 @@ Registered plan codes (aliases in parametric_dispatcher._PLAN_CODE_ALIASES):
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Type, cast
+from typing import Any, Callable, Dict, List, Optional, Type, cast
 
 from .parametric_plans import (
     StandardPlanSolver,
@@ -73,6 +73,39 @@ class _SilentReasoningLog:
     def done(self, summary: str, detail: str = "", source: str = "") -> None: self._log("DONE", summary)
     def clear(self) -> None: pass
     def get_lines(self) -> list: return []
+
+
+# ---------------------------------------------------------------------------
+# Read-only engine-row observers (instrumentation side-channel)
+# ---------------------------------------------------------------------------
+# Lets a caller see the engine's BarRow objects BEFORE _bar_row_to_callout()
+# narrows them. The list is empty by default, so production behavior is
+# identical unless a caller registers an observer. Observers receive the same
+# row objects production converts (the engine runs once), must not mutate them,
+# and cannot affect the result: their exceptions are caught and logged.
+# This module deliberately knows nothing about who observes.
+
+EngineRowObserver = Callable[[Dict[str, Any]], None]
+_ENGINE_ROW_OBSERVERS: List[EngineRowObserver] = []
+
+
+def add_engine_row_observer(fn: EngineRowObserver) -> EngineRowObserver:
+    """Register an observer called once per VistaTemplateSolver.solve()."""
+    _ENGINE_ROW_OBSERVERS.append(fn)
+    return fn
+
+
+def remove_engine_row_observer(fn: EngineRowObserver) -> None:
+    if fn in _ENGINE_ROW_OBSERVERS:
+        _ENGINE_ROW_OBSERVERS.remove(fn)
+
+
+def _notify_engine_rows(event: Dict[str, Any]) -> None:
+    for fn in list(_ENGINE_ROW_OBSERVERS):
+        try:
+            fn(event)
+        except Exception as exc:  # an observer must never affect production
+            logger.warning("vista_engine_adapter: engine-row observer failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +261,13 @@ class VistaTemplateSolver(StandardPlanSolver):
         template = self._template_cls()
         # _SilentReasoningLog is an intentional duck-typed ReasoningLogger stand-in.
         rows = generate_barlist(template, raw, cast(Any, _SilentReasoningLog()), call_ai=False)
+        if _ENGINE_ROW_OBSERVERS:
+            _notify_engine_rows({
+                "plan_code": self.plan_code,
+                "template": self._template_cls.__name__,
+                "inputs": dict(raw),
+                "rows": tuple(rows),
+            })
         return [_bar_row_to_callout(r, self.plan_code) for r in rows]
 
 
