@@ -59,6 +59,8 @@ TEMPLATE_FIELDS = (
 )
 
 _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "rule_cage_rack_braces"
+# Validator warnings about the transverse spacing (vistadetail cage_rules.rule_validate_cage).
+_SPACING_WARNINGS = ("Ring spacing", "Spiral pitch")
 
 # Missing field → (engine default used, provenance class, rows it affects, why).
 # Engine defaults are the template's own (cage.py); they are restated here only
@@ -198,6 +200,13 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         reasons.append(f"engine: {row.review_flag}")
     for a in affected:
         reasons.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
+    if row.source_rule == _RINGS:
+        # The engine's spacing check now validates the spacing(s) that placed
+        # these bars (transverse_spacings); a violation belongs on this row.
+        for w in warnings:
+            msg = w["message"].strip()
+            if w["source"] == "Validator" and msg.startswith(_SPACING_WARNINGS):
+                reasons.append(f"engine validator: {msg}")
     return {
         "row": raw,
         "fmt": {"length": fmt_inches(row.length_in), "legs": legs},

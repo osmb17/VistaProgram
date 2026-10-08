@@ -397,6 +397,34 @@ def _ring_dims(p: Params) -> tuple[float, float]:
 # V1 — vertical bars
 # ---------------------------------------------------------------------------
 
+def _read_ring_schedule(sched_txt: str) -> RingSchedule:
+    """Parse a typed ring schedule (terse or shop lingo)."""
+    return (parse_ring_lingo(sched_txt) if not _looks_terse(sched_txt)
+            else RingSchedule(parse_ring_schedule(sched_txt)))
+
+
+def transverse_spacings(p: Params) -> list[float]:
+    """The spacings that actually govern the transverse steel, top down.
+
+    Same facts rule_cage_hoops_standard generates from, so the validator can
+    never check a different spacing than the one that placed the bars:
+      Spiral         -> [pitch]
+      ring_schedule  -> every zone that places at least one ring
+      top zone       -> [tight zone spacing, balance spacing]
+      otherwise      -> [ring_spacing_in]
+    """
+    if str(getattr(p, "transverse_type", "T3 Rings")) == "Spiral":
+        return [float(p.ring_spacing_in)]
+    sched_txt = str(getattr(p, "ring_schedule", "") or "").strip()
+    if sched_txt:
+        placed = rings_from_schedule(_read_ring_schedule(sched_txt).zones, _vert_len_in(p))
+        return [float(sp) for n, sp in placed if n > 0]
+    zone = float(getattr(p, "top_zone_len_in", 0.0))
+    if zone > 0:
+        return [float(getattr(p, "top_zone_spacing_in", 3.0)), float(p.ring_spacing_in)]
+    return [float(p.ring_spacing_in)]
+
+
 def rule_cage_verticals(p: Params, log: ReasoningLogger) -> list[BarRow]:
     """Verticals run the hole depth minus the top and bottom clearances."""
     depth_in = p.cage_depth_ft * 12
@@ -514,8 +542,7 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
     if sched_txt:
         # Typed schedule wins over the legacy zone fields, so saved jobs that
         # have no schedule keep generating exactly what they always did.
-        spec   = parse_ring_lingo(sched_txt) if not _looks_terse(sched_txt) \
-                 else RingSchedule(parse_ring_schedule(sched_txt))
+        spec   = _read_ring_schedule(sched_txt)
         zones  = spec.zones
         placed = rings_from_schedule(zones, vert_len)
         qty    = sum(n for n, _ in placed)
@@ -574,7 +601,7 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
             source="CageRules",
         )
         log.result("H1", f"{ring_size} × {qty} @ {fmt_inches(length)} [T13 ring]",
-                   detail=f"hooked rings @{p.ring_spacing_in:g}oc", source="CageRules")
+                   detail=f"hooked rings {sched_note}", source="CageRules")
         return [BarRow(
             mark="H1",
             size=ring_size,
@@ -600,7 +627,7 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
         source="CageRules",
     )
     log.result("H1", f"{ring_size} × {qty} @ {fmt_inches(ring_len)} [T3 ring]",
-               detail=f"rings @{p.ring_spacing_in:g}oc", source="CageRules")
+               detail=f"rings {sched_note}", source="CageRules")
     return [BarRow(
         mark="H1",
         size=ring_size,
@@ -776,24 +803,31 @@ def rule_validate_cage(p: Params, log: ReasoningLogger) -> list[BarRow]:
             source="Validator",
         )
 
-    if str(getattr(p, "transverse_type", "")) == "Spiral" and p.ring_spacing_in > 3.0:
+    # Validate the spacing(s) that actually placed the bars (CAGE_SPACING_
+    # VALIDATION_STALE_DEFAULT: a typed schedule used to be checked against
+    # the unused ring_spacing_in default of 16").
+    spacings = transverse_spacings(p)
+    shown = " / ".join(f"{s:g}" for s in spacings) if spacings else "none"
+    widest = max(spacings) if spacings else 0.0
+    if str(getattr(p, "transverse_type", "")) == "Spiral" and widest > 3.0:
         # ACI 25.7.3.1: clear spiral pitch <= 3" — flag anything looser.
         log.warn(
-            f"Spiral pitch {p.ring_spacing_in:g} in > 3 in — check ACI §25.7.3.1 "
+            f"Spiral pitch {widest:g} in > 3 in — check ACI §25.7.3.1 "
             f"(max 3\" clear pitch)",
             detail="ACI 318-19 §25.7.3.1",
             source="Validator",
         )
-    elif p.ring_spacing_in > 18.0:
+    elif widest > 18.0:
         log.warn(
-            f"Ring spacing {p.ring_spacing_in} in > 18 in — check ACI §26.7.2",
+            f"Ring spacing {widest:g} in > 18 in — check ACI §26.7.2 "
+            f"(spacings used: {shown} in)",
             detail="ACI 318-19 §26.7.2 — stirrup/tie max spacing",
             source="Validator",
         )
     else:
         log.ok(
-            f"Transverse spacing {p.ring_spacing_in:g} in  [ACI §26.7.2]",
-            detail="ACI 318-19 §26.7.2",
+            f"Transverse spacing {shown} in  [ACI §26.7.2]",
+            detail="ACI 318-19 §26.7.2 — spacing(s) that placed the bars",
             source="Validator",
         )
 

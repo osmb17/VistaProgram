@@ -269,3 +269,71 @@ def test_top_or_bottom_note_is_not_read_as_side_cover():
     p = dict(_G06_PARAMS, cover_notes=["2\" CLEAR TOP"], ring_od="")
     dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
     assert "cover_in" not in dims and "top_clear_in" not in dims
+
+
+# ── Cage Fix #3: the spacing check validates the spacing that placed the bars ─
+
+_CRS = dict(hole_diameter_ft=3, cage_depth_ft=20, vert_bar_size="#5", vert_count=20, cover_in=3,
+            top_clear_in=3, bot_clear_in=3, ring_bar_size="#3", transverse_type="T3 Rings")
+
+
+def _validator_lines(inputs):
+    import contextlib, io
+    from vistadetail.engine.classic_parity import generate_barlist_classic
+    from vistadetail.engine.reasoning_logger import ReasoningLogger
+    from vistadetail.engine.templates.cage import CageTemplate
+    log = ReasoningLogger(None)
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows = generate_barlist_classic(CageTemplate(), dict(inputs), log)
+    lines = [(t.strip(), m.strip()) for (_, t, m, _d, s) in log.get_lines()
+             if s == "Validator" and ("spacing" in m.lower() or "pitch" in m.lower())]
+    return rows, lines
+
+
+def _params(inputs):
+    from vistadetail.engine.templates.cage import CageTemplate
+    return CageTemplate().parse_and_validate(dict(inputs))
+
+
+def test_validator_reads_the_schedule_not_the_16in_default():
+    from vistadetail.engine.rules.cage_rules import transverse_spacings
+    inp = dict(_CRS, ring_schedule="3 #3 ties in the top 5in, #3 ties @6in oc")
+    assert _params(inp).ring_spacing_in == 16.0              # the unused default is still there
+    assert transverse_spacings(_params(inp)) == pytest.approx([5 / 3, 6.0])
+    rows, lines = _validator_lines(inp)
+    assert lines == [("✓ OK", "Transverse spacing 1.66667 / 6 in  [ACI §26.7.2]")]
+    assert not any("16" in m for _, m in lines)
+    ring = [r for r in rows if r.source_rule == "rule_cage_hoops_standard"][0]
+    assert ring.qty == 41                                     # fabrication unchanged
+
+
+def test_supplied_spacing_over_limit_is_flagged_even_though_default_16_passes():
+    inp = dict(_CRS, ring_schedule="#3 ties @24in oc")
+    _, lines = _validator_lines(inp)
+    assert lines and lines[0][0] == "WARN" and lines[0][1].startswith("Ring spacing 24 in > 18 in")
+    # ... and the warning lands on the PRO ring row's review state.
+    from src.cage_engine import solve_circular_cage
+    ring = [c for c in solve_circular_cage(inp)
+            if c["classic_engine_row"]["row"]["source_rule"] == "rule_cage_hoops_standard"][0]
+    assert ring["needs_review"] and "Ring spacing 24 in > 18 in" in ring["needs_review_reason"]
+
+
+def test_valid_supplied_spacing_passes_and_reports_itself():
+    _, lines = _validator_lines(dict(_CRS, ring_schedule="#3 ties @6in oc"))
+    assert lines == [("✓ OK", "Transverse spacing 6 in  [ACI §26.7.2]")]
+
+
+def test_two_tier_top_zone_validates_both_spacings():
+    from vistadetail.engine.rules.cage_rules import transverse_spacings
+    inp = dict(_CRS, ring_spacing_in=12, top_zone_len_in=6, top_zone_spacing_in=3)
+    assert transverse_spacings(_params(inp)) == [3.0, 12.0]
+    _, lines = _validator_lines(inp)
+    assert lines == [("✓ OK", "Transverse spacing 3 / 12 in  [ACI §26.7.2]")]
+
+
+def test_spiral_pitch_check_uses_the_pitch():
+    inp = dict(_CRS, transverse_type="Spiral", ring_spacing_in=4, spiral_end_turns=1.5)
+    _, lines = _validator_lines(inp)
+    assert lines[0][0] == "WARN" and lines[0][1].startswith("Spiral pitch 4 in > 3 in")
+    _, ok = _validator_lines(dict(inp, ring_spacing_in=3))
+    assert ok == [("✓ OK", "Transverse spacing 3 in  [ACI §26.7.2]")]
