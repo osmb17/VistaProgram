@@ -200,3 +200,72 @@ def test_classic_barlist_export(tmp_path):
     assert abs(st["total_weight_lb"] - 296.7) < 0.1
     import pandas as pd
     assert list(pd.read_csv(tmp_path / "barlist.csv").columns)[:3] == ["JobID", "PageNumber", "StructureKey"]
+
+
+# ── Cage Fix #2: drawing clearances reach the engine through the bridge ─────
+
+_G06_PARAMS = {
+    "structure_label": "DRILLED PIER FOOTING-RBP",
+    "cage_depth": "10'-0\"", "hole_diameter": "2'-6\"",
+    "vertical_bars": [{"bar_size": "#4", "count": 18, "verbatim": "VERTICAL REBAR 18#4"}],
+    "rings": [{"bar_size": "#4", "spacing": "3\"", "verbatim": "SPIRAL #4 @ 3\" SPACING"}],
+    "ring_od": "2'-0\"", "lap": "", "cover_notes": ["3\" CLR"],
+    "notes": ["continuous spiral, 1 1/2 turns top and bottom"],
+}
+
+
+def _routed(params):
+    """Real dispatcher schema-param path (stub answers the extraction call) → calculator → BarRecord."""
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.parametric_dispatcher import apply_parametric_solvers
+    from src.rebar_calculator import generate_full_barlist
+    struct = {"structure_label": "Drilled pier footing - RBP", "structure_ref": "P", "page_number": 1,
+              "dimensions": {}, "rebar_callouts": []}
+    stub = lambda _s, _a: {"params": copy.deepcopy(params), "problems": [], "conflicts": [], "needs_review": False}
+    out = apply_parametric_solvers({"job_id": "t", "structures": [struct]}, None, param_extractor=stub)
+    barlist = generate_full_barlist(copy.deepcopy(out))
+    return {r.bar_mark: r for r in convert_barlist_to_records(copy.deepcopy(barlist), "t", 1)}
+
+
+def test_routed_g06_with_drawing_clearances_is_exact_9_7():
+    p = dict(_G06_PARAMS, top_clear="2\" CLEAR", bottom_clear="3\" MIN", side_cover="3\" CLR.")
+    by = _routed(p)
+    v = by["S400"]
+    assert (v.bar_size, v.quantity, v.cut_length_final, v.bar_shape) == ("#4", "18", "9-7", "straight")
+    assert v.classic_engine_row["row"]["length_in"] == 115.0
+    prov = v.classic_engine_row["provenance"]
+    assert prov["top_clear_in"]["class"] == "OBSERVED" and prov["top_clear_in"]["value"] == 2.0
+    assert prov["bot_clear_in"]["class"] == "OBSERVED" and prov["bot_clear_in"]["value"] == 3.0
+    assert prov["cover_in"]["class"] == "OBSERVED"
+    assert not v.needs_review                      # nothing it depends on is assumed any more
+    # Same rows as the Classic engine run on the same facts (marks, spiral, brace untouched).
+    engine = _vendored_rows(v.classic_engine_row["inputs"])
+    assert [r.classic_engine_row["row"] for r in by.values()] == engine
+    s, b = by["400"].classic_engine_row["row"], by["401"].classic_engine_row["row"]
+    assert (s["shape"], s["leg_a_in"], s["leg_b_in"], s["leg_c_in"]) == ("SPI", 115.0, 24.0, 3.0)
+    assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 12.0, 23.0, 12.0)
+
+
+def test_routed_g06_without_clearances_keeps_flagged_defaults():
+    by = _routed(_G06_PARAMS)
+    v = by["S400"]
+    assert v.cut_length_final == "9-6"            # 3"/3" engine defaults
+    prov = v.classic_engine_row["provenance"]
+    assert prov["top_clear_in"]["class"] == "COMPANY_STANDARD" and prov["top_clear_in"]["assumed"]
+    assert v.needs_review and "top_clear_in" in v.needs_review_reason and "bot_clear_in" in v.needs_review_reason
+
+
+def test_stated_clearance_outside_engine_range_is_unresolved_not_default():
+    by = _routed(dict(_G06_PARAMS, top_clear="1'-2\"", bottom_clear="3\""))
+    v = by["S400"]
+    prov = v.classic_engine_row["provenance"]
+    assert prov["top_clear_in"]["class"] == "UNRESOLVED"
+    assert prov["bot_clear_in"]["class"] == "OBSERVED"
+    assert "unresolved: top_clear_in" in v.needs_review_reason
+
+
+def test_top_or_bottom_note_is_not_read_as_side_cover():
+    from src.param_solver_bridge import params_to_solver_dims
+    p = dict(_G06_PARAMS, cover_notes=["2\" CLEAR TOP"], ring_od="")
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
+    assert "cover_in" not in dims and "top_clear_in" not in dims

@@ -249,12 +249,37 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             if turns is not None and turns > 0:
                 out["spiral_end_turns"] = turns
                 prov["spiral_end_turns"] = "OBSERVED"
-    for note in params.get("cover_notes") or []:
-        cov = normalize_dim(note)
-        if cov is not None and 0 < cov <= 12:
-            out["cover_in"] = round(cov, 2)
-            prov["cover_in"] = "INFERRED"   # a clear-cover note, face not always stated
-            break
+    # Explicit clearance fields (drawing dimensions) → OBSERVED. Engine field
+    # names: top_clear_in, bot_clear_in, cover_in. Values outside what the
+    # engine accepts are omitted (logged) so the contract flags the default.
+    for field, key, lo, hi in (("top_clear", "top_clear_in", 0.0, 12.0),
+                               ("bottom_clear", "bot_clear_in", 0.0, 12.0),
+                               ("side_cover", "cover_in", 1.5, 6.0)):
+        raw = params.get(field)
+        if raw in (None, ""):
+            continue
+        val = normalize_dim(raw)
+        if val is None or not (lo <= val <= hi):
+            logger.info(
+                "param_solver_bridge: cage %s=%r unparseable or outside the engine "
+                "range %s-%s in — omitted (engine default will be flagged)", field, raw, lo, hi,
+            )
+            # Stated on the drawing but not usable: UNRESOLVED, never "not stated".
+            prov[key] = "UNRESOLVED"
+            out.setdefault("_evidence", {})[key] = f"drawing states {field}={raw!r}; outside engine range {lo:g}-{hi:g} in"
+            continue
+        out[key] = round(val, 2)
+        prov[key] = "OBSERVED"
+    if "cover_in" not in out:
+        for note in params.get("cover_notes") or []:
+            # A note naming the top or bottom is a clearance, not side cover.
+            if re.search(r"\b(top|bot|bottom)\b", str(note), re.I):
+                continue
+            cov = normalize_dim(note)
+            if cov is not None and 0 < cov <= 12:
+                out["cover_in"] = round(cov, 2)
+                prov["cover_in"] = "INFERRED"   # a clear-cover note, face not always stated
+                break
     if "cover_in" not in out:
         od = normalize_dim(params.get("ring_od"))
         hole = normalize_dim(params.get("hole_diameter"))

@@ -128,6 +128,10 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 
     for field, (value, cls, affects, why) in _ASSUMABLE.items():
         if field not in inputs:
+            if str(prov_in.get(field) or "").upper() == UNRESOLVED:
+                # The drawing addressed it but no usable value reached the engine.
+                why = f"{evidence.get(field) or 'stated value unusable'}; engine default used"
+                cls = UNRESOLVED
             _assume(field, value, cls, affects, why)
 
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"

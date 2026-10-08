@@ -178,6 +178,13 @@ DRILLED_SHAFT_CAGE = _schema(
                   "description": "callouts like \"4 #5 Rings at 16in OC\""},
         "ring_od": {**DIM, "description": "ring outside diameter if stated, e.g. \"OD: 2ft-6in\""},
         "lap": {**DIM, "description": "ring lap if stated, e.g. \"Lap: 3ft\""},
+        "top_clear": {**DIM, "description": "clear distance from top of hole/pier (or the stated "
+                      "reference level) down to the top of the cage, only if dimensioned, e.g. 2\" CLEAR; "
+                      "leave empty if not shown"},
+        "bottom_clear": {**DIM, "description": "clear distance from bottom of hole up to the bottom of the "
+                         "cage, only if dimensioned, e.g. 3\" MIN; leave empty if not shown"},
+        "side_cover": {**DIM, "description": "clear cover from the hole side to the rings/spiral, only if "
+                       "dimensioned, e.g. 3\" CLR; leave empty if not shown"},
         "cover_notes": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "array", "items": {"type": "string"}},
     },
