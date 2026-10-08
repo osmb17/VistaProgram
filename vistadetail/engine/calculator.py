@@ -315,10 +315,10 @@ _REF_MAP: dict[str, str] = {
     # ── Flat Slab ────────────────────────────────────────────────────────
     "rule_slab_long_bars":      "Flat slab — longitudinal mat bars",
     "rule_slab_short_bars":     "Flat slab — transverse mat bars",
-    # ── Drilled Shaft Cage ───────────────────────────────────────────────
-    "rule_cage_verticals":      "Drilled shaft — longitudinal bars",
-    "rule_cage_hoops_standard": "Drilled shaft — standard hoops",
-    "rule_cage_hoops_confinement": "Drilled shaft — confinement zone hoops",
+    # ── Circular Cage (upstream RebarGenerator, re-vendored 2026-10-08) ────
+    "rule_cage_verticals":      "Circular cage — longitudinal bars",
+    "rule_cage_hoops_standard": "Circular cage — rings",
+    "rule_cage_rack_braces":    "Circular cage — rack braces",
     # ── Concrete Pipe Collar ─────────────────────────────────────────────
     "rule_collar_long_bars":    "Pipe collar — longitudinal bars",
     "rule_collar_short_bars":   "Pipe collar — transverse bars",

@@ -1,0 +1,26 @@
+{
+  "upstream": "RebarGenerator",
+  "upstream_commit": "2193179fcbcee9afe892fa625b8d0bd108405141",
+  "revendored": "2026-10-08",
+  "purpose": "Cage Phase 1: PRO routes CAGE_DRILLED_PIER to the validated Classic Circular Cage engine",
+  "byte_identical_files": {
+    "vistadetail/engine/templates/cage.py": "e020e1e1dd46e20facbcf4819e0b7d7e29fc91ebdac56c802fec32e1b25381dc",
+    "vistadetail/engine/rules/cage_rules.py": "c6cf933520f5ddbbd440326542b687b8cded997f9c93ddc504b7ce9f6736fdc3",
+    "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
+    "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b"
+  },
+  "partial_copies": {
+    "vistadetail/engine/classic_parity.py": [
+      "generate_barlist (call_ai=False, store=None)",
+      "_apply_structure_count",
+      "_apply_numeric_marks",
+      "_validate_stock_length",
+      "_merge_identical"
+    ]
+  },
+  "local_edits": {
+    "vistadetail/engine/rules/__init__.py": "registry: rule_cage_hoops_confinement -> rule_cage_rack_braces",
+    "vistadetail/engine/calculator.py": "_REF_MAP cage entries only"
+  },
+  "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them."
+}

@@ -192,15 +192,18 @@ DEFAULT_CASES: List[ArchetypeCase] = [
     ),
     ArchetypeCase(
         label="cage__5ft.tall.3ft.wide.rings16oc",
-        template_name="Drilled Shaft Cage",
+        template_name="Circular Cage",
         # Drawing: 5 ft deep, 3 ft wide hole; 4 #5 verts; rings #5 @ 16 o.c.
+        # (Upstream Circular Cage, re-vendored 2026-10-08; it replaced the old
+        # "Drilled Shaft Cage" template and takes the ring size explicitly.)
         params={
             "cage_depth_ft": 5.0,
             "hole_diameter_ft": 3.0,
             "vert_bar_size": "#5",
             "vert_count": 4.0,
+            "ring_bar_size": "#5",
             "ring_spacing_in": 16.0,
-            "has_confinement_zone": 0.0,
+            "transverse_type": "T3 Rings",
         },
         gold_pdf="data/gold/barlistexpected/cage.example.barlist.5ft.tall.3ft.wide.rings16oc.pdf",
     ),

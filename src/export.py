@@ -361,6 +361,53 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
 
     df = pd.DataFrame(rows, columns=BAR_COLUMNS)
     df.to_csv(out_dir/"barlist.csv", index=False)
+    export_classic_barlist(bars, out_dir)
+
+
+# Classic Cnstruct barlist columns (vistadetail BarRow.to_row / barlist_to_rows).
+CLASSIC_COLUMNS = ["Mark", "Size", "Qty", "Length", "Shape", "Bend #",
+                   "A", "B", "C", "D", "G", "J", "K", "O", "Notes", "Ref", "Review Flag"]
+
+
+def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Path]:
+    """
+    Additive output: classic_barlist.json — the Classic engine rows exactly as
+    the Classic app holds them, for every bar produced by the validated Classic
+    cage engine (src/cage_engine.py). Written only when such rows exist.
+    barlist.csv is unchanged.
+    """
+    classic = [b for b in bars if b.classic_engine_row]
+    if not classic:
+        return None
+    structures: dict = {}
+    for b in classic:
+        p = b.classic_engine_row or {}
+        r = p.get("row") or {}
+        f = p.get("fmt") or {}
+        legs = f.get("legs") or {}
+        key = f"{b.page_number}|{b.structure_ref or ''}|{b.structure_label or ''}"
+        s = structures.setdefault(key, {
+            "page_number": b.page_number, "structure_ref": b.structure_ref,
+            "structure_label": b.structure_label, "engine": p.get("engine"),
+            "contract_version": p.get("contract_version"), "inputs": p.get("inputs"),
+            "provenance": p.get("provenance"), "engine_warnings": p.get("engine_warnings"),
+            "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
+        })
+        s["rows"].append([
+            r.get("mark"), r.get("size"), r.get("qty"), f.get("length"), r.get("shape"), r.get("bend_type"),
+            *[(legs.get(L) or {}).get("fmt", "") for L in ("a", "b", "c", "d", "g", "j", "k", "o")],
+            r.get("notes"), r.get("ref"), r.get("review_flag"),
+        ])
+        s["bars"].append({
+            "row": r, "legs": legs, "length": f.get("length"), "weight_lb": p.get("weight_lb"),
+            "bend_dims_required": p.get("bend_dims_required"), "assumptions": p.get("assumptions"),
+            "needs_review": p.get("needs_review"), "review_reasons": p.get("review_reasons"),
+        })
+        s["total_weight_lb"] = round(s["total_weight_lb"] + float(p.get("weight_lb") or 0.0), 2)
+    path = out_dir / "classic_barlist.json"
+    path.write_text(json.dumps({"format": "classic_barlist.v1", "structures": list(structures.values())},
+                               indent=2, default=str), encoding="utf-8")
+    return path
 
 
 REVIEW_COLUMNS = [

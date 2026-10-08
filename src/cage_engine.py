@@ -1,0 +1,277 @@
+"""
+PRO cage contract → validated Classic Circular Cage engine.
+
+Single source of truth for circular drilled-pier cages in Vista PRO:
+
+    drawing → structured cage facts (this contract, with per-field provenance)
+            → re-vendored RebarGenerator "Circular Cage" template + rules
+              (vistadetail.engine.classic_parity, pinned in vistadetail/UPSTREAM_CAGE.json)
+            → Classic BarRow rows, carried LOSSLESSLY as ``classic_engine_row``
+            → rebar_calculator passthrough lane (no re-inference)
+            → BarRecord.classic_engine_row → export (barlist.csv + classic_barlist.json)
+
+This replaces the old divergent ``caltrans_cage.solve_cage`` arithmetic
+(verts = depth + 6", hard-coded #4 hoops, H1 = floor(depth/spacing)+1).
+
+Provenance classes (per field)
+------------------------------
+  OBSERVED          read from the drawing
+  INFERRED          derived from drawing facts (e.g. "no tighter zone shown" → 0)
+  COMPANY_STANDARD  engine / shop default used because the drawing is silent
+  UNRESOLVED        needed but not determinable; a default was used and every
+                    affected row is flagged for review
+
+Unknowns are never silently filled: any COMPANY_STANDARD or UNRESOLVED value
+that a bar depends on adds a review reason to that bar.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import io
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+PLAN_CODE = "CAGE_DRILLED_PIER"
+CONTRACT_VERSION = "cage_contract.v1"
+CLASSIC_ROW_KEY = "classic_engine_row"
+SOURCE_TAG = "classic_cage_engine"
+
+OBSERVED = "OBSERVED"
+INFERRED = "INFERRED"
+COMPANY_STANDARD = "COMPANY_STANDARD"
+UNRESOLVED = "UNRESOLVED"
+PROVENANCE_CLASSES = (OBSERVED, INFERRED, COMPANY_STANDARD, UNRESOLVED)
+
+# Fields the engine cannot run without. Missing → the solver refuses (matches
+# below MID_CONF) instead of inventing a value.
+REQUIRED_FIELDS = ("cage_depth_ft", "hole_diameter_ft", "vert_bar_size", "vert_count", "ring_bar_size")
+
+# Template input names (vistadetail/engine/templates/cage.py, upstream v3.0).
+TEMPLATE_FIELDS = (
+    "description", "cage_depth_ft", "hole_diameter_ft", "vert_bar_size", "vert_count",
+    "top_clear_in", "bot_clear_in", "cover_in", "transverse_type", "ring_bar_size",
+    "ring_schedule", "ring_spacing_in", "spiral_end_turns", "top_zone_len_in",
+    "top_zone_spacing_in", "brace_count", "brace_leg_in", "brace_type", "brace_step_factor",
+)
+
+_VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "rule_cage_rack_braces"
+
+# Missing field → (engine default used, provenance class, rows it affects, why).
+# Engine defaults are the template's own (cage.py); they are restated here only
+# to label them, never to compute with.
+_ASSUMABLE: Dict[str, Tuple[Any, str, Tuple[str, ...], str]] = {
+    "top_clear_in": (3.0, COMPANY_STANDARD, (_VERTS, _RINGS), "top clearance not stated; engine default 3\""),
+    "bot_clear_in": (3.0, COMPANY_STANDARD, (_VERTS, _RINGS), "bottom clearance not stated; engine default 3\""),
+    "cover_in": (3.0, COMPANY_STANDARD, (_RINGS, _BRACES), "side cover not stated; engine default 3\""),
+    "transverse_type": ("T3 Rings", COMPANY_STANDARD, (_RINGS,), "ring end type not stated; T3 plain lapped ring assumed"),
+    "brace_count": (2.0, COMPANY_STANDARD, (_BRACES,), "rack braces are a shop default, not a drawing item"),
+    "brace_leg_in": (12.0, COMPANY_STANDARD, (_BRACES,), "rack brace legs are a shop default"),
+    "brace_type": ("U-bar", COMPANY_STANDARD, (_BRACES,), "rack brace shape is a shop default"),
+}
+_SPIRAL_TURNS = ("spiral_end_turns", 2.0, COMPANY_STANDARD, (_RINGS,), "spiral finishing turns not stated; engine default 2 each end")
+
+# Bend-chart dims the Classic engine stores per leg column.
+_LEGS = ("a", "b", "c", "d", "e", "f", "g", "o", "k", "j", "r")
+
+# BarRecord / barlist.csv vocabulary for each Classic shape. Legacy fields only;
+# the exact Classic values travel in the payload.
+_SHAPE_MAP = {
+    "Str": {"shape_type": "straight", "bar_shape": "straight", "bend_type": "straight"},
+    "U": {"shape_type": "u_bar", "bar_shape": "u_bar", "bend_type": "u_bar"},
+    "SPI": {"shape_type": "continuous_spiral", "bar_shape": "spiral", "bend_type": "spiral"},
+    "Rng": {"shape_type": "circular_hoop", "bar_shape": "ring", "bend_type": "ring"},
+    "Z": {"shape_type": "z_bar", "bar_shape": "z_bar", "bend_type": "z_bar"},
+}
+
+
+# ---------------------------------------------------------------------------
+# Contract
+# ---------------------------------------------------------------------------
+
+def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Turn solver dims (+ optional ``_provenance`` / ``_evidence``) into the
+    cage contract: engine inputs, per-field provenance, assumptions and the
+    rows each assumption touches. Raises ValueError when a required fact is
+    missing (the caller refuses rather than inventing it).
+    """
+    dims = dict(dims or {})
+    prov_in = dict(dims.pop("_provenance", None) or {})
+    evidence = dict(dims.pop("_evidence", None) or {})
+    has_conf = bool(dims.pop("has_confinement_zone", False))
+
+    missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
+    if dims.get("ring_spacing_in") in (None, "") and not str(dims.get("ring_schedule") or "").strip():
+        missing.append("ring_spacing_in|ring_schedule")
+    if missing:
+        raise ValueError(f"cage contract: required facts missing: {missing}")
+
+    inputs: Dict[str, Any] = {}
+    provenance: Dict[str, Dict[str, Any]] = {}
+    assumptions: List[Dict[str, Any]] = []
+
+    for f in TEMPLATE_FIELDS:
+        if dims.get(f) not in (None, ""):
+            inputs[f] = dims[f]
+            cls = str(prov_in.get(f) or OBSERVED).upper()
+            if cls not in PROVENANCE_CLASSES:
+                cls = OBSERVED
+            provenance[f] = {"class": cls, "value": dims[f], "evidence": evidence.get(f)}
+
+    def _assume(field: str, value: Any, cls: str, affects: Tuple[str, ...], why: str) -> None:
+        provenance[field] = {"class": cls, "value": value, "evidence": None, "assumed": True}
+        assumptions.append({"field": field, "value": value, "class": cls, "affects": list(affects), "why": why})
+
+    for field, (value, cls, affects, why) in _ASSUMABLE.items():
+        if field not in inputs:
+            _assume(field, value, cls, affects, why)
+
+    is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
+    if is_spiral and "spiral_end_turns" not in inputs:
+        _assume(*_SPIRAL_TURNS)
+
+    if "top_zone_len_in" not in inputs and not str(inputs.get("ring_schedule") or "").strip():
+        if has_conf:
+            # A tighter zone is stated but not dimensioned: do not invent it.
+            inputs["top_zone_len_in"] = 0.0
+            _assume("top_zone_len_in", 0.0, UNRESOLVED, (_RINGS,),
+                    "confinement / tight top zone indicated but not dimensioned; run without it")
+        else:
+            inputs["top_zone_len_in"] = 0.0
+            provenance["top_zone_len_in"] = {"class": INFERRED, "value": 0.0,
+                                             "evidence": "no tighter top zone stated"}
+
+    # Values the contract assumed with a COMPANY_STANDARD default are left to
+    # the engine's own default (not passed), so the engine stays the authority.
+    return {
+        "contract_version": CONTRACT_VERSION,
+        "plan_code": PLAN_CODE,
+        "inputs": inputs,
+        "provenance": provenance,
+        "assumptions": assumptions,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Engine run
+# ---------------------------------------------------------------------------
+
+def run_classic_engine(inputs: Dict[str, Any]) -> Tuple[list, List[Dict[str, str]]]:
+    """Run the re-vendored Circular Cage through the upstream-parity pipeline."""
+    from vistadetail.engine.classic_parity import generate_barlist_classic
+    from vistadetail.engine.reasoning_logger import ReasoningLogger
+    from vistadetail.engine.templates.cage import CageTemplate
+
+    log = ReasoningLogger(None)
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows = generate_barlist_classic(CageTemplate(), dict(inputs), log)
+    warnings = [
+        {"message": str(msg), "detail": str(detail or ""), "source": str(src or "")}
+        for (_ts, tag, msg, detail, src) in log.get_lines()
+        if "WARN" in str(tag).upper()
+    ]
+    return rows, warnings
+
+
+def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, Any]:
+    """Lossless Classic row payload (+ Classic serializer-style formatted legs)."""
+    from vistadetail.engine.bend_types import dims_for
+    from vistadetail.engine.classic_parity import UPSTREAM_COMMIT
+    from vistadetail.engine.hooks import BAR_WEIGHT_LB_FT
+    from vistadetail.engine.schema import fmt_inches
+
+    raw = dataclasses.asdict(row)
+    legs = {L: {"in": raw[f"leg_{L}_in"],
+                "fmt": fmt_inches(raw[f"leg_{L}_in"]) if raw[f"leg_{L}_in"] is not None else ""}
+            for L in _LEGS}
+    affected = [a for a in contract["assumptions"] if row.source_rule in a["affects"]]
+    reasons: List[str] = []
+    if row.review_flag:
+        reasons.append(f"engine: {row.review_flag}")
+    for a in affected:
+        reasons.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
+    return {
+        "row": raw,
+        "fmt": {"length": fmt_inches(row.length_in), "legs": legs},
+        "weight_lb": round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2),
+        "bend_dims_required": list(dims_for(row.bend_type)) if row.bend_type else [],
+        "engine": {"template": "Circular Cage", "template_version": "3.0",
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT},
+        "contract_version": contract["contract_version"],
+        "inputs": dict(contract["inputs"]),
+        "provenance": contract["provenance"],
+        "assumptions": affected,
+        "engine_warnings": warnings,
+        "needs_review": bool(reasons),
+        "review_reasons": reasons,
+    }
+
+
+def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Contract → Classic engine → one PRO callout per Classic BarRow."""
+    contract = build_contract(dims)
+    rows, warnings = run_classic_engine(contract["inputs"])
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        payload = classic_payload(row, contract, warnings)
+        legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None, "bar_shape": row.shape.lower(), "bend_type": row.shape.lower()})
+        callout: Dict[str, Any] = {
+            "quantity": int(row.qty),
+            "bar_size": row.size,
+            "bar_type": "fixed_qty",
+            "bar_marks": [row.mark] if row.mark else [],
+            "location": row.ref,
+            "description": row.notes,
+            "shape_type": legacy["shape_type"],
+            "source": SOURCE_TAG,
+            "confidence": 1.0,
+            CLASSIC_ROW_KEY: payload,
+        }
+        if payload["needs_review"]:
+            callout["needs_review"] = True
+            callout["needs_review_reason"] = " | ".join(payload["review_reasons"])
+        out.append(callout)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# StandardPlanSolver
+# ---------------------------------------------------------------------------
+
+class CircularCageSolver:
+    """CAGE_DRILLED_PIER → validated Classic Circular Cage engine."""
+
+    plan_code = PLAN_CODE
+    plan_description = "Circular drilled-pier cage — Classic Circular Cage engine (RebarGenerator)"
+
+    _LABEL_KEYWORDS = [
+        "cage", "drilled pier", "drilled shaft", "caisson", "drilled pile",
+        "shaft cage", "pier cage", "caisson cage",
+    ]
+
+    def matches(self, structure_label: str, dimensions: Dict[str, Any]) -> float:
+        label_lower = (structure_label or "").lower()
+        has_label = any(kw in label_lower for kw in self._LABEL_KEYWORDS)
+        try:
+            build_contract(dimensions)
+            has_dims = True
+        except ValueError:
+            has_dims = False
+        if has_label and has_dims:
+            return 0.93
+        if has_label:
+            return 0.40   # right structure, required facts missing — never fired
+        if has_dims:
+            return 0.30
+        return 0.0
+
+    def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return solve_circular_cage(dimensions)
+
+    def __repr__(self) -> str:
+        return f"CircularCageSolver({self.plan_code})"

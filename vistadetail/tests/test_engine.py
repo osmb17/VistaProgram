@@ -620,14 +620,14 @@ class TestCorrectionStore:
 
 
 # ===========================================================================
-# 8. Drilled Shaft Cage rule tests
+# 8. Circular Cage rule tests
 # ===========================================================================
 
 import math as _math
 from vistadetail.engine.rules.cage_rules import (
     rule_cage_verticals,
     rule_cage_hoops_standard,
-    rule_cage_hoops_confinement,
+    rule_cage_rack_braces,
     rule_validate_cage,
 )
 from vistadetail.engine.templates.cage import TEMPLATE as CAGE_TEMPLATE
@@ -641,126 +641,132 @@ def _cage_params(**overrides):
 
 
 class TestCageVerticals:
-    def test_vert_length_includes_embed(self, log):
-        """V1 length = cage_depth_ft*12 + embed_in."""
-        p = _cage_params(cage_depth_ft=5.0, embed_in=6.0)
-        bars = rule_cage_verticals(p, log)
-        assert bars[0].length_in == pytest.approx(66.0)
+    """GOLD (2026-07-14): verts = hole depth − 6\" — 5ft→4'-6\", 6ft→5'-6\",
+    8ft→7'-6\" per the barlistexpected PDFs."""
+
+    @pytest.mark.parametrize("depth_ft,expect_in", [
+        (5.0, 54.0), (6.0, 66.0), (8.0, 90.0),
+    ])
+    def test_vert_length_gold(self, log, depth_ft, expect_in):
+        p = _cage_params(cage_depth_ft=depth_ft)
+        assert rule_cage_verticals(p, log)[0].length_in == pytest.approx(expect_in)
 
     def test_vert_qty_from_input(self, log):
-        """V1 qty should exactly equal vert_count."""
         p = _cage_params(vert_count=6.0)
-        bars = rule_cage_verticals(p, log)
-        assert bars[0].qty == 6
-
-    def test_vert_mark_is_V1(self, log):
-        p = _cage_params()
-        bars = rule_cage_verticals(p, log)
-        assert bars[0].mark == "V1"
+        assert rule_cage_verticals(p, log)[0].qty == 6
 
     def test_vert_shape_straight(self, log):
         p = _cage_params()
-        bars = rule_cage_verticals(p, log)
-        assert bars[0].shape == "Str"
+        assert rule_cage_verticals(p, log)[0].shape == "Str"
 
 
-class TestCageHoopsStandard:
+class TestCageRings:
+    """GOLD: OD = hole − 6\", stock = π·OD + 3'-0\" lap; uniform qty over the
+    VERT run (confinement removed 2026-07-14)."""
+
     def test_ring_qty_5ft_16oc(self, log):
-        """5ft cage @16oc: floor(60/16)+1 = 4 rings."""
+        """Gold rings16oc example: 5ft hole → verts 54\", floor(54/16)+1 = 4."""
         p = _cage_params(cage_depth_ft=5.0, ring_spacing_in=16.0)
-        bars = rule_cage_hoops_standard(p, log)
-        assert bars[0].qty == 4
-
-    def test_ring_qty_6ft_12oc(self, log):
-        """6ft cage @12oc: floor(72/12)+1 = 7 rings."""
-        p = _cage_params(cage_depth_ft=6.0, ring_spacing_in=12.0)
-        bars = rule_cage_hoops_standard(p, log)
-        assert bars[0].qty == 7
+        assert rule_cage_hoops_standard(p, log)[0].qty == 4
 
     def test_ring_OD_and_length(self, log):
-        """3ft hole, 3in cover → OD=30in; ring_len = π*30 + 36 = 130.25in."""
-        p = _cage_params(hole_diameter_ft=3.0, cover_in=3.0, lap_ft=3.0)
-        bars = rule_cage_hoops_standard(p, log)
-        expected = _math.pi * 30.0 + 36.0
-        assert bars[0].length_in == pytest.approx(expected, abs=0.01)
+        """3ft hole → OD 2'-6\", stock = π×30 + 36 = 130.25\" (gold)."""
+        p = _cage_params(hole_diameter_ft=3.0)
+        assert rule_cage_hoops_standard(p, log)[0].length_in == pytest.approx(
+            _math.pi * 30.0 + 36.0, abs=0.01)
+
+    def test_ring_size_input_gold_default(self, log):
+        """Gold rings are #5 (input, default #5 — was wrongly hardcoded #4)."""
+        p = _cage_params()
+        assert rule_cage_hoops_standard(p, log)[0].size == "#5"
 
     def test_ring_shape_is_Rng(self, log):
         p = _cage_params()
-        bars = rule_cage_hoops_standard(p, log)
-        assert bars[0].shape == "Rng"
-
-    def test_ring_mark_is_H1(self, log):
-        p = _cage_params()
-        bars = rule_cage_hoops_standard(p, log)
-        assert bars[0].mark == "H1"
+        assert rule_cage_hoops_standard(p, log)[0].shape == "Rng"
 
 
-class TestCageHoopsConfinement:
-    def test_no_confinement_returns_empty(self, log):
-        """has_confinement_zone=0 → H2 list is empty."""
-        p = _cage_params(has_confinement_zone=0.0)
-        bars = rule_cage_hoops_confinement(p, log)
-        assert bars == []
+class TestCageTransverseOptions:
+    """Waldo's hand bend chart (2026-07-14): T3 plain-lap ring (gold, default),
+    T13 hooked-lap ring, or one continuous SPI spiral. Plus split clearances."""
 
-    def test_confinement_qty_3oc_6in(self, log):
-        """Top 6in @3in oc: floor(6/3)+1 = 3 rings."""
-        p = _cage_params(has_confinement_zone=1.0,
-                         conf_spacing_in=3.0, confinement_depth_in=6.0)
-        bars = rule_cage_hoops_confinement(p, log)
-        assert bars[0].qty == 3
+    def test_split_clearances_drive_vert_length(self, log):
+        """Top 2\" + bottom 3\" -> verts = 60 − 5 = 55\" (was fixed 3+3)."""
+        p = _cage_params(cage_depth_ft=5.0, top_clear_in=2.0, bot_clear_in=3.0)
+        assert rule_cage_verticals(p, log)[0].length_in == pytest.approx(55.0)
 
-    def test_confinement_mark_is_H2(self, log):
-        p = _cage_params(has_confinement_zone=1.0)
-        bars = rule_cage_hoops_confinement(p, log)
-        assert bars[0].mark == "H2"
+    def test_t3_default_dims(self, log):
+        """T3 carries O = OD and K = 36\" lap per the chart; no hooks."""
+        p = _cage_params(hole_diameter_ft=3.0)
+        r = rule_cage_hoops_standard(p, log)[0]
+        assert r.bend_type == "T3"
+        assert r.leg_o_in == pytest.approx(30.0)
+        assert r.leg_k_in == pytest.approx(36.0)
+        assert r.leg_a_in is None and r.leg_g_in is None
 
-    def test_confinement_same_ring_length_as_H1(self, log):
-        """H2 ring length must equal H1 ring length (same OD, same lap)."""
-        p = _cage_params(has_confinement_zone=1.0)
-        h1 = rule_cage_hoops_standard(p, log)
-        h2 = rule_cage_hoops_confinement(p, log)
-        assert h1[0].length_in == pytest.approx(h2[0].length_in, abs=0.01)
+    def test_t13_hooked_ring(self, log):
+        """T13 = T3 stock + two 6db hooks (#5: 6×0.625 = 3.75\" each)."""
+        p = _cage_params(hole_diameter_ft=3.0, transverse_type="T13 Rings",
+                         ring_bar_size="#5")
+        r = rule_cage_hoops_standard(p, log)[0]
+        assert r.bend_type == "T13"
+        assert r.leg_c_in == pytest.approx(30.0)          # C = OD on T13 chart
+        assert r.leg_a_in == pytest.approx(3.75)
+        assert r.leg_g_in == pytest.approx(3.75)
+        assert r.length_in == pytest.approx(_math.pi * 30 + 36 + 2 * 3.75, abs=0.01)
+        assert r.review_flag                               # hooks pending Dane
+
+    def test_spiral(self, log):
+        """5ft hole @3\" pitch: run 54\", J = ceil(18 + 4) = 22 turns, one bar.
+
+        Finishing turns are 2 each end (Waldo 2026-08-15, matching the note on
+        all 13 school barlists); this read 21 while they were 1 1/2."""
+        p = _cage_params(cage_depth_ft=5.0, hole_diameter_ft=3.0,
+                         transverse_type="Spiral", ring_spacing_in=3.0)
+        s = rule_cage_hoops_standard(p, log)[0]
+        assert s.qty == 1
+        assert s.bend_type == "SPI"
+        assert s.leg_b_in == pytest.approx(30.0)           # B = OD
+        assert s.leg_c_in == pytest.approx(3.0)            # C = pitch
+        assert "22 turns" in s.notes                       # counts live in notes
+        assert "2 finishing each end" in s.notes
+        assert s.length_in == pytest.approx(22 * _math.pi * 30, abs=0.5)
+
+    def test_brace_count_input(self, log):
+        p3 = _cage_params(brace_count=3.0)
+        assert rule_cage_rack_braces(p3, log)[0].qty == 3
+        p0 = _cage_params(brace_count=0.0)
+        assert rule_cage_rack_braces(p0, log) == []
 
 
-class TestGenerateCageBarlist:
-    def test_standard_cage_returns_V1_H1(self, log):
-        """No confinement → 1 straight vert (mark='') + one #4 hoop (401)."""
-        bars = generate_barlist(CAGE_TEMPLATE, CAGE_TEMPLATE.input_defaults(),
-                                log, call_ai=False)
-        marks = {b.mark for b in bars}
-        assert marks == {"", "401"}
+class TestCageRackBraces:
+    """GOLD: every cage carries 2 × #4 U braces — 2'-5\" top + 1'-0\" legs on
+    the 3ft-hole examples (top = OD − 1\", review-flagged generalization)."""
 
-    def test_confinement_cage_returns_V1_H1_H2(self, log):
-        """With confinement → straight vert ('') + two #4 hoops (401, 402)."""
+    def test_brace_gold_3ft_hole(self, log):
+        p = _cage_params(hole_diameter_ft=3.0)
+        b = rule_cage_rack_braces(p, log)[0]
+        assert b.qty == 2
+        assert b.size == "#4"
+        assert b.leg_b_in == pytest.approx(29.0)          # 2'-5" top
+        assert b.leg_a_in == pytest.approx(12.0)          # 1'-0" legs
+        assert b.length_in == pytest.approx(29.0 + 24.0)  # sum of legs
+        assert b.review_flag                               # generalization pending Dane
+
+    def test_gold_5ft_3ft_cage_end_to_end(self, log):
+        """Full gold: rings16oc PDF — 4 verts 4'-6\", 4 rings, 2 braces."""
         params = CAGE_TEMPLATE.input_defaults()
-        params["has_confinement_zone"] = 1.0
-        bars = generate_barlist(CAGE_TEMPLATE, params, log, call_ai=False)
-        marks = {b.mark for b in bars}
-        assert marks == {"", "401", "402"}
-
-    def test_all_bars_have_ref(self, log):
-        """All cage bars must have a non-empty ref (ACI / SDC clause)."""
-        bars = generate_barlist(CAGE_TEMPLATE, CAGE_TEMPLATE.input_defaults(),
-                                log, call_ai=False)
-        for b in bars:
-            assert b.ref, f"{b.mark} missing ref"
-
-    def test_gold_5ft_3ft_cage(self, log):
-        """End-to-end gold check: 5ft×3ft cage → V1 66in × 4, H1 ~130.25in × 4."""
-        params = {
-            "cage_depth_ft": 5.0, "hole_diameter_ft": 3.0,
-            "vert_bar_size": "#5", "vert_count": 4.0, "embed_in": 6.0,
-            "ring_bar_size": "#5", "ring_spacing_in": 16.0,
-            "lap_ft": 3.0, "cover_in": 3.0,
-            "has_confinement_zone": 0.0, "conf_spacing_in": 3.0,
-            "confinement_depth_in": 6.0,
-        }
+        params.update({"cage_depth_ft": 5.0, "hole_diameter_ft": 3.0,
+                       "vert_count": 4.0, "ring_spacing_in": 16.0})
         bars = generate_barlist(CAGE_TEMPLATE, params, log, call_ai=False)
         rule_map = {b.source_rule: b for b in bars}
         assert rule_map["rule_cage_verticals"].qty == 4
-        assert rule_map["rule_cage_verticals"].length_in == pytest.approx(66.0)
+        assert rule_map["rule_cage_verticals"].length_in == pytest.approx(54.0)
         assert rule_map["rule_cage_hoops_standard"].qty == 4
-        assert rule_map["rule_cage_hoops_standard"].length_in == pytest.approx(_math.pi * 30 + 36, abs=0.01)
+        assert rule_map["rule_cage_hoops_standard"].length_in == pytest.approx(
+            _math.pi * 30 + 36, abs=0.01)
+        assert rule_map["rule_cage_rack_braces"].qty == 2
+        for b in bars:
+            assert b.ref, f"{b.mark} missing ref"
 
 
 # ===========================================================================

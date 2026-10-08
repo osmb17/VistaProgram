@@ -183,8 +183,10 @@ def test_g2_inlet_rows_declare_fixed_qty() -> None:
 def test_cage_rows_declare_fixed_qty() -> None:
     from src.caltrans_cage import solve_cage
 
+    # Classic Circular Cage engine (src/cage_engine.py): the ring bar size is a
+    # required drawing fact — the old solver's hard-coded #4 is gone.
     rows = solve_cage(cage_depth_ft=12, hole_diameter_ft=3.0, vert_count=21,
-                      vert_bar_size="#5", ring_spacing_in=3)
+                      vert_bar_size="#5", ring_bar_size="#4", ring_spacing_in=3)
     assert rows, "cage solver returned no rows for its own self-test case"
     for r in rows:
         assert r.get("bar_type") == "fixed_qty", f"missing fixed_qty on {r.get('location')}"

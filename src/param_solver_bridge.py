@@ -173,24 +173,48 @@ def _stated_count(entry: Dict[str, Any]) -> Optional[int]:
     return None
 
 
+_SPIRAL_RE = re.compile(r"\bspiral", re.I)
+_HOOK_RE = re.compile(r"\bhook", re.I)
+_TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
+
+
+def _turns_value(tok: str) -> Optional[float]:
+    tok = tok.strip()
+    try:
+        if " " in tok:
+            whole, frac = tok.split(None, 1)
+            n, d = frac.split("/")
+            return float(whole) + float(n) / float(d)
+        if "/" in tok:
+            n, d = tok.split("/")
+            return float(n) / float(d)
+        return float(tok)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Nested reads for the drilled-shaft cage.
+    Nested reads for the drilled-shaft cage → Classic Circular Cage contract
+    (src/cage_engine.py). Every fact carries a provenance class in
+    ``_provenance``; anything not read here is left out so the contract labels
+    it (COMPANY_STANDARD / UNRESOLVED) and flags the rows it affects.
 
-    The schema captures vertical_bars/rings as verbatim callout arrays, while
-    solve_cage() wants a longitudinal COUNT, a bar size and a ring spacing.
-    Size and spacing map straight across; the count is parsed from the callout
-    text when the drawing states it (cage sections normally do: "8 #5 VERT").
+    The vertical count is parsed from the callout text when the drawing states
+    it ("8 #5 VERT"); it is never derived from circumference / spacing.
     """
     out: Dict[str, Any] = {}
+    prov: Dict[str, str] = {"cage_depth_ft": "OBSERVED", "hole_diameter_ft": "OBSERVED"}
     verts = _first_mat(params.get("vertical_bars"))
     if verts:
         size = str(verts.get("bar_size") or "").strip()
         if size:
             out["vert_bar_size"] = size
+            prov["vert_bar_size"] = "OBSERVED"
         count = _stated_count(verts)
         if count is not None:
             out["vert_count"] = count
+            prov["vert_count"] = "OBSERVED"
         else:
             logger.info(
                 "param_solver_bridge: cage vertical count not stated in %r — "
@@ -198,14 +222,46 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 verts.get("verbatim"),
             )
     rings = _first_mat(params.get("rings"))
+    notes_txt = " ".join(str(n) for n in (params.get("notes") or []) if n)
     if rings:
         spacing = normalize_dim(rings.get("spacing"))
         if spacing is not None and spacing > 0:
             out["ring_spacing_in"] = round(spacing, 2)
-        # NOTE: the drawing's ring SIZE is read here but cannot be passed on —
-        # solve_cage() hardcodes #4 hoops and takes no ring-size argument.
-        # That mismatch is DANE_QUESTIONS C17 ("engine hardcodes #4; drawing
-        # and gold say #5"). When the solver gains the parameter, map it here.
+            prov["ring_spacing_in"] = "OBSERVED"
+        size = str(rings.get("bar_size") or "").strip()
+        if size:
+            out["ring_bar_size"] = size
+            prov["ring_bar_size"] = "OBSERVED"
+        verb = " ".join(str(rings.get(k) or "") for k in ("verbatim", "distribution"))
+        if _SPIRAL_RE.search(verb):
+            out["transverse_type"] = "Spiral"
+            prov["transverse_type"] = "OBSERVED"
+        elif _HOOK_RE.search(verb):
+            out["transverse_type"] = "T13 Rings"
+            prov["transverse_type"] = "OBSERVED"
+    if "transverse_type" not in out and _SPIRAL_RE.search(notes_txt):
+        out["transverse_type"] = "Spiral"
+        prov["transverse_type"] = "INFERRED"
+    if out.get("transverse_type") == "Spiral":
+        m = _TURNS_RE.search(notes_txt)
+        if m:
+            turns = _turns_value(m.group(1))
+            if turns is not None and turns > 0:
+                out["spiral_end_turns"] = turns
+                prov["spiral_end_turns"] = "OBSERVED"
+    for note in params.get("cover_notes") or []:
+        cov = normalize_dim(note)
+        if cov is not None and 0 < cov <= 12:
+            out["cover_in"] = round(cov, 2)
+            prov["cover_in"] = "INFERRED"   # a clear-cover note, face not always stated
+            break
+    if "cover_in" not in out:
+        od = normalize_dim(params.get("ring_od"))
+        hole = normalize_dim(params.get("hole_diameter"))
+        if od and hole and hole > od:
+            out["cover_in"] = round((hole - od) / 2.0, 2)
+            prov["cover_in"] = "INFERRED"   # (hole − stated ring OD) / 2
+    out["_provenance"] = prov
     return out
 
 

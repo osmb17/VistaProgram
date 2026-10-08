@@ -3309,6 +3309,112 @@ def _dedupe_collar_transverse_aliases(entries: List[Dict[str, Any]]) -> List[Dic
     return deduped_entries
 
 
+# ---------------------------------------------------------------------------
+# Classic cage engine passthrough lane (Cage Phase 1, 2026-10-08)
+# ---------------------------------------------------------------------------
+# Callouts produced by src/cage_engine.py carry the validated Classic engine's
+# BarRow under CLASSIC_ROW_KEY. Their geometry is FINAL: this lane only maps it
+# onto the legacy bar-row fields. It never re-infers shape/bend, recomputes
+# lengths or legs, merges hoop zones, dedups, or renumbers marks.
+CLASSIC_ROW_KEY = "classic_engine_row"
+
+
+def _is_classic_engine_callout(callout: Dict[str, Any]) -> bool:
+    return isinstance(callout, dict) and isinstance(callout.get(CLASSIC_ROW_KEY), dict)
+
+
+def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
+    """Legacy bar-row view of one Classic BarRow; the payload rides along unchanged."""
+    payload = callout[CLASSIC_ROW_KEY]
+    row = payload["row"]
+
+    def _f(v: Optional[float]) -> Optional[str]:
+        return _format_inches_with_step(v, step_in=0.25) if v is not None else None
+
+    shape = row.get("shape")
+    length_text = _f(row["length_in"])
+    bar: Dict[str, Any] = {
+        "quantity": int(row["qty"]),
+        "bar_size": row["size"],
+        "length": length_text,
+        "hook_left": "none",
+        "hook_right": "none",
+        "location": callout.get("location") or row.get("ref") or "",
+        "description": callout.get("description") or row.get("notes") or "",
+        "spacing": None,
+        "bar_mark": row.get("mark") or "",
+        "bar_type": "fixed_qty",
+        "shape_type": callout.get("shape_type"),
+        "bar_shape": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring"}.get(shape, str(shape or "").lower()),
+        "bend_type": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring"}.get(shape, str(shape or "").lower()),
+        # Classic bend-chart number verbatim ("" for straight → None).
+        "bend_chart_type": row.get("bend_type") or None,
+        # Legacy columns A/B/C/G = Classic legs A/B/C/G verbatim (same letters,
+        # same meaning). D/E/F/J/K/O/R live only in the payload.
+        "dim_a": _f(row.get("leg_a_in")),
+        "dim_b": _f(row.get("leg_b_in")) if shape != "Str" else length_text,
+        "dim_c": _f(row.get("leg_c_in")),
+        "dim_g": _f(row.get("leg_g_in")),
+        "hoop_od_in": None,
+        "lap_length_in": None,
+        # The engine's length is the fabrication cut length; no JIP re-deduction.
+        "jip_deduction": "0-0",
+        "estimated_cut_length": length_text,
+        "fabricator_cut_length": length_text,
+        "cut_length_raw": length_text,
+        "cut_length_final": length_text,
+        "cut_length": length_text,
+        "source": callout.get("source"),
+        "parametric_plan": callout.get("parametric_plan"),
+        CLASSIC_ROW_KEY: payload,
+    }
+    if shape == "SPI" and row.get("leg_c_in"):
+        bar["spacing"] = f"{row['leg_c_in']:g}in"
+    if callout.get("needs_review") or payload.get("needs_review"):
+        bar["needs_review"] = True
+        bar["needs_review_reason"] = (
+            callout.get("needs_review_reason") or " | ".join(payload.get("review_reasons") or [])
+        )
+    return bar
+
+
+def _classic_engine_entry(
+    structure_ref: Optional[str],
+    structure_label: Optional[str],
+    callouts: List[Dict[str, Any]],
+    trace: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    bars: List[Dict[str, Any]] = []
+    for callout in callouts:
+        bar = _classic_engine_bar(callout)
+        for k, v in trace.items():
+            if v:
+                bar.setdefault(k, v)
+        for k in ("row_bbox", "evidence_text", "source_evidence", "conflicts", "resolved_from_source"):
+            if callout.get(k):
+                bar.setdefault(k, callout.get(k))
+        if callout.get(TOPOLOGY_REFS_KEY):
+            bar[TOPOLOGY_REFS_KEY] = tuple(callout[TOPOLOGY_REFS_KEY])
+        bars.append(bar)
+    if not bars:
+        return None
+    inputs = (callouts[0][CLASSIC_ROW_KEY].get("inputs") or {})
+    try:
+        from vistadetail.engine.schema import fmt_inches
+        dims_display = (
+            f"hole {fmt_inches(float(inputs['hole_diameter_ft']) * 12)} dia x "
+            f"{fmt_inches(float(inputs['cage_depth_ft']) * 12)} deep"
+        )
+    except Exception:
+        dims_display = None
+    return {
+        "structure_ref": structure_ref,
+        "structure_label": structure_label,
+        "structure_dimensions": dims_display,
+        "bars": bars,
+    }
+
+
 def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Generate complete bar list from extracted structural data.
@@ -3357,6 +3463,9 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             for callout in (structure.get('rebar_callouts') or [])
             if isinstance(callout, dict)
         ]
+        # Classic-engine rows bypass every pre-processing / inference pass.
+        classic_callouts = [c for c in rebar_callouts if _is_classic_engine_callout(c)]
+        rebar_callouts = [c for c in rebar_callouts if not _is_classic_engine_callout(c)]
         structure_entries: List[Dict[str, Any]] = []
 
         # ── Pre-processing pass: normalize callouts before any dedup/compute ──
@@ -4279,6 +4388,19 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     _hentry2['bars'] = new_bars
                     _new_se.append(_hentry2)
             structure_entries = _new_se
+
+        if classic_callouts:
+            _classic_entry = _classic_engine_entry(
+                structure_ref, structure_label, classic_callouts,
+                {
+                    "plan_view_ref": structure.get('plan_view_ref'),
+                    "governing_detail_ref": structure.get('governing_detail_ref') or structure_ref,
+                    "section_ref": structure.get('section_ref'),
+                    "source_details": structure.get('source_details'),
+                },
+            )
+            if _classic_entry:
+                structure_entries.append(_classic_entry)
 
         barlist.extend(structure_entries)
 

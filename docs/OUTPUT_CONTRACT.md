@@ -1,6 +1,6 @@
 # Vista Rebar Estimator — Output Contract
 
-**Version:** 1.0
+**Version:** 1.1 (2026-10-08: additive `classic_barlist.json`; no existing column, type or path changed)
 **Status:** FROZEN — do not change column names, types, or file paths without bumping version and updating consumers (web app, regression scorer, review dashboard).
 
 This document defines every artifact the pipeline writes per job. The web app and any downstream tooling must consume these files exactly as specified here. prretty much a big legend of what you get
@@ -14,6 +14,7 @@ Each job writes its outputs to a single directory (referred to as `<job_dir>` be
 ```
 <job_dir>/
   barlist.csv               ← Primary estimating output (see §1)
+  classic_barlist.json      ← Classic engine rows, cage structures only (see §1a)
   review_dashboard.csv      ← Risk-prioritized review queue (see §2)
   review_queue.csv          ← Structure-level items needing review (see §3)
   structures.csv            ← All extracted structures (see §4)
@@ -92,6 +93,40 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `missing_location_and_description` — location field empty
 - `zero_quantity` — quantity computed as 0
 - `zero_length` — length computed as 0
+
+---
+
+## §1a classic_barlist.json — Classic Engine Rows (additive, v1.1)
+
+Written only when a structure was calculated by the validated Classic cage engine
+(`src/cage_engine.py`, plan `CAGE_DRILLED_PIER`). It carries the Classic
+Cnstruct/RebarGenerator barlist losslessly; `barlist.csv` keeps its v1.0 columns.
+
+```
+{"format": "classic_barlist.v1",
+ "structures": [{
+    "page_number", "structure_ref", "structure_label",
+    "engine": {"template", "template_version", "pipeline", "upstream", "upstream_commit"},
+    "contract_version", "inputs", "provenance": {field: {"class", "value", "evidence", "assumed"?}},
+    "engine_warnings": [...],
+    "columns": ["Mark","Size","Qty","Length","Shape","Bend #","A","B","C","D","G","J","K","O","Notes","Ref","Review Flag"],
+    "rows":   [[...Classic BarRow.to_row() values...]],
+    "bars":   [{"row": <BarRow fields, inches: mark,size,qty,length_in,shape,bend_type,leg_a_in..leg_r_in,
+                         notes,ref,source_rule,review_flag,rule_mark>,
+                "legs": {a..r: {"in","fmt"}}, "length", "weight_lb", "bend_dims_required",
+                "assumptions", "needs_review", "review_reasons"}],
+    "total_weight_lb"}]}
+```
+
+Provenance classes: `OBSERVED` (read from the drawing), `INFERRED` (derived from drawing
+facts), `COMPANY_STANDARD` (engine/shop default, drawing silent), `UNRESOLVED` (needed but
+not determinable; default used). Any bar depending on a COMPANY_STANDARD or UNRESOLVED
+value has `needs_review` true and a reason naming the field. The same payload rides on
+`BarRecord.classic_engine_row` for in-process consumers.
+
+In `barlist.csv`, Classic legs A/B/C/G map to DimA/DimB/DimC/DimG (same letters, same
+meaning); BendChartType is the Classic bend number (`2`, `SPI`, `T3`, `T13`; blank for
+straight); BarShape is `straight`/`u_bar`/`spiral`/`ring`. Legs D/E/F/J/K/O/R appear only here.
 
 ---
 

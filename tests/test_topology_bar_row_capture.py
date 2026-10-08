@@ -176,10 +176,13 @@ def test_raw_shape_tokens_preserved():
 
 def test_no_fabricated_fields(every_row):
     assert "leg_h_in" not in {f.name for f in dataclasses.fields(BarRow)}
-    for _, _, _, c in every_row:
+    for _, _, r, c in every_row:
         assert "H" not in c.piece.legs                     # source has no H → none invented
-        assert "rule_mark" not in c.raw                    # not invented
-        assert "rule_mark" in c.missing and "drift" in c.missing["rule_mark"]
+        # BarRow gained `rule_mark` with the upstream schema re-vendor (Cage
+        # Phase 1, 2026-10-08). The capture copies the source value verbatim —
+        # it never fills one in — and no longer reports engine drift for it.
+        assert c.raw["rule_mark"] == r.rule_mark
+        assert "rule_mark" not in c.missing
         assert "source_rule" not in c.missing
 
 

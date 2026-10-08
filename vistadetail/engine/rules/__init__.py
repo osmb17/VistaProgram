@@ -99,7 +99,7 @@ from vistadetail.engine.rules.flat_slab_rules import (
 from vistadetail.engine.rules.cage_rules import (
     rule_cage_verticals,
     rule_cage_hoops_standard,
-    rule_cage_hoops_confinement,
+    rule_cage_rack_braces,
     rule_validate_cage,
 )
 from vistadetail.engine.rules.collar_rules import (
@@ -336,10 +336,10 @@ RULE_REGISTRY: dict = {
     "rule_slab_long_bars":           rule_slab_long_bars,
     "rule_slab_short_bars":          rule_slab_short_bars,
     "rule_validate_flat_slab":       rule_validate_flat_slab,
-    # Drilled Shaft Cage
+    # Circular Cage (upstream RebarGenerator cage_rules, re-vendored 2026-10-08)
     "rule_cage_verticals":           rule_cage_verticals,
     "rule_cage_hoops_standard":      rule_cage_hoops_standard,
-    "rule_cage_hoops_confinement":   rule_cage_hoops_confinement,
+    "rule_cage_rack_braces":         rule_cage_rack_braces,
     "rule_validate_cage":            rule_validate_cage,
     # Concrete Pipe Collar
     "rule_collar_long_bars":         rule_collar_long_bars,

@@ -31,8 +31,9 @@ _CAGE_PARAMS = {
     "hole_diameter_ft": 3.0,
     "vert_bar_size": "#5",
     "vert_count": 4.0,
+    "ring_bar_size": "#5",
     "ring_spacing_in": 16.0,
-    "has_confinement_zone": 0.0,
+    "transverse_type": "T3 Rings",
 }
 
 
@@ -48,7 +49,7 @@ def test_harness_scores_perfect_on_self_consistent_gold(tmp_path):
     # Build a gold CSV directly from the engine's own output → the harness must
     # report F1 == 1.0. This proves scoring is correct independent of whether
     # the real golds happen to match the templates.
-    bars = _generate("Drilled Shaft Cage", _CAGE_PARAMS)
+    bars = _generate("Circular Cage", _CAGE_PARAMS)
     assert bars, "engine should produce cage bars"
 
     gold = tmp_path / "self.gold.csv"
@@ -60,7 +61,7 @@ def test_harness_scores_perfect_on_self_consistent_gold(tmp_path):
 
     case = ArchetypeCase(
         label="self_consistency",
-        template_name="Drilled Shaft Cage",
+        template_name="Circular Cage",
         params=_CAGE_PARAMS,
         gold_pdf=str(gold),
     )
@@ -72,7 +73,7 @@ def test_harness_scores_perfect_on_self_consistent_gold(tmp_path):
 
 
 def test_result_has_documented_keys(tmp_path):
-    bars = _generate("Drilled Shaft Cage", _CAGE_PARAMS)
+    bars = _generate("Circular Cage", _CAGE_PARAMS)
     gold = tmp_path / "g.gold.csv"
     with open(gold, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -81,7 +82,7 @@ def test_result_has_documented_keys(tmp_path):
             w.writerow([b.qty, b.size, b.mark])
 
     res = evaluate_archetype_case(
-        ArchetypeCase("k", "Drilled Shaft Cage", _CAGE_PARAMS, str(gold))
+        ArchetypeCase("k", "Circular Cage", _CAGE_PARAMS, str(gold))
     )
     for key in (
         "label", "template", "gold_pdf", "status", "gen_rows",
@@ -103,7 +104,7 @@ def test_unknown_template_is_reported_not_raised():
 def test_missing_gold_is_reported_not_raised():
     res = evaluate_archetype_case(
         ArchetypeCase(
-            "nogold", "Drilled Shaft Cage", _CAGE_PARAMS,
+            "nogold", "Circular Cage", _CAGE_PARAMS,
             "data/gold/barlistexpected/__does_not_exist__.pdf",
         )
     )
@@ -113,7 +114,7 @@ def test_missing_gold_is_reported_not_raised():
 
 
 def test_gen_signatures_counts_qty_size_multiset():
-    bars = _generate("Drilled Shaft Cage", _CAGE_PARAMS)
+    bars = _generate("Circular Cage", _CAGE_PARAMS)
     counter, _marks = _gen_signatures(bars)
     # Every signature key is a (qty:int, size:'#N') pair.
     for (qty, size), n in counter.items():

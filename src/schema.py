@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, Literal, Tuple, List
+from typing import Any, Dict, Optional, Literal, Tuple, List
 from pydantic import BaseModel, Field, ConfigDict
 
 # ── Step 1 element types ─────────────────────────────────────────────────────
@@ -250,3 +250,8 @@ class BarRecord(BaseModel):
     conflict_summary: Optional[str] = None
     source_evidence_json: Optional[str] = None
     field_conflicts_json: Optional[str] = None
+    # Lossless Classic engine row (src/cage_engine.py) for rows produced by the
+    # validated Classic Circular Cage engine: the raw BarRow (every leg A–R,
+    # bend type, shape, notes, review flag, marks), formatted legs, weight,
+    # provenance and assumptions. None for every other row.
+    classic_engine_row: Optional[Dict[str, Any]] = None

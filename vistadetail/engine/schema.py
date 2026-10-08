@@ -40,6 +40,19 @@ class InputField:
     group: str = ""                      # optional section header (shown when group changes)
     optional: bool = False               # if True, a blank/missing value is allowed (→ None)
 
+    def _describe(self, v: Any) -> str:
+        """Render a value the way the user typed it.
+
+        A dimension field reads back in feet-inches (1'-6", not 1.5) — the
+        message an estimator gets should speak their units.
+        """
+        if self.dtype == float and self.name.endswith("_ft"):
+            try:
+                return fmt_inches(float(v) * 12.0)
+            except (TypeError, ValueError):
+                pass
+        return str(v)
+
     def validate(self, value: Any) -> Any:
         """Cast and validate a raw value. Raises ValueError on failure."""
         if self.choices is not None and self.dtype == str:
@@ -58,10 +71,13 @@ class InputField:
         except (TypeError, ValueError):
             raise ValueError(f"{self.name}: cannot cast '{value}' to {self.dtype.__name__}")
 
+        who = self.label or self.name
         if self.min is not None and v < self.min:
-            raise ValueError(f"{self.name}: {v} < min {self.min}")
+            raise ValueError(f"{who}: {self._describe(v)} < min "
+                             f"{self._describe(self.min)}")
         if self.max is not None and v > self.max:
-            raise ValueError(f"{self.name}: {v} > max {self.max}")
+            raise ValueError(f"{who}: {self._describe(v)} > max "
+                             f"{self._describe(self.max)}")
 
         return v
 
@@ -101,17 +117,26 @@ class BarRow:
     leg_b_in: float | None = None       # bend chart B dimension
     leg_c_in: float | None = None       # bend chart C dimension
     leg_d_in: float | None = None       # bend chart D dimension
+    # "UI/PDF only" below means the dimension does NOT reach to_row(), so it is
+    # absent from the CSV/Excel export. to_row() carries A, B, C, D, G, J, K, O.
     leg_e_in: float | None = None       # bend chart E dimension (UI/PDF only)
     leg_f_in: float | None = None       # bend chart F dimension (UI/PDF only)
     leg_g_in: float | None = None       # bend chart G dimension
-    leg_o_in: float | None = None       # bend chart O dimension (UI/PDF only)
-    leg_k_in: float | None = None       # bend chart K dimension (UI/PDF only)
-    leg_j_in: float | None = None       # bend chart J dimension (UI/PDF only)
+    leg_o_in: float | None = None       # bend chart O dimension
+    leg_k_in: float | None = None       # bend chart K dimension
+    leg_j_in: float | None = None       # bend chart J dimension
     leg_r_in: float | None = None       # bend chart R dimension / inside radius (UI/PDF only)
     notes: str = ""
     ref: str = ""                       # Feature F: shop drawing reference pin (e.g. "Sht 3, Det 4/S3")
     source_rule: str = ""               # which rule produced this row
-    review_flag: str = ""               # non-empty = needs detailer review
+    review_flag: str = ""                # non-empty = needs detailer review
+    # The rule's OWN mark ("V1", "HP1", "BM1"), captured before
+    # _apply_numeric_marks overwrites `mark` with a sequential number. `mark` is
+    # positional (first #5 bent bar → "500") so it shifts whenever a bar above it
+    # changes size or order; `rule_mark` does not, which makes (source_rule,
+    # rule_mark) the only stable way for the view layer to name a bar.
+    # Deliberately absent from to_row(): this is view metadata, not barlist output.
+    rule_mark: str = ""
 
     # ── Formatted accessors ──────────────────────────────────────────────
 

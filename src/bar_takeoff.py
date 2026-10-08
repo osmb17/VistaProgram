@@ -1945,7 +1945,10 @@ def convert_barlist_to_records(
             if not _looks_like_cut_length(cut_length):
                 needs_review = True
                 review_reasons.append("missing_or_bad_cut_length")
-            if not _looks_like_shape(bar_shape):
+            # Classic cage engine rows carry their own validated shape identity
+            # (SPI, U/2, Str, Rng) — the legacy vocabulary does not apply.
+            classic_row = bar.get('classic_engine_row') if isinstance(bar.get('classic_engine_row'), dict) else None
+            if classic_row is None and not _looks_like_shape(bar_shape):
                 needs_review = True
                 review_reasons.append("missing_or_bad_bar_shape")
             if _is_blank(bend_type):
@@ -1965,6 +1968,10 @@ def convert_barlist_to_records(
 
             # Keep reasons stable + deduplicated for cleaner downstream analysis.
             review_reasons = sorted(set(review_reasons))
+            # Classic engine rows: keep the bar's own review reasons (engine
+            # flag + assumed inputs) verbatim after the local tokens.
+            if classic_row is not None and str(bar.get('needs_review_reason') or '').strip():
+                review_reasons.append(str(bar.get('needs_review_reason')).strip())
 
             # ── Confidence scoring ────────────────────────────────────────────
             # Compute a numeric confidence score (0.0–1.0) rather than a crude
@@ -2068,6 +2075,7 @@ def convert_barlist_to_records(
                 conflict_summary=conflict_summary,
                 source_evidence_json=json.dumps(source_evidence, sort_keys=True) if source_evidence else None,
                 field_conflicts_json=json.dumps(field_conflicts, sort_keys=True) if field_conflicts else None,
+                classic_engine_row=classic_row,
             )
             records.append(record)
 

@@ -1,0 +1,202 @@
+"""
+Cage Phase 1 — PRO routes CAGE_DRILLED_PIER to the validated Classic Circular
+Cage engine and preserves the Classic barlist losslessly through the final rows.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = Path(os.environ.get("REBARGENERATOR_DIR", ROOT.parent / "RebarGenerator"))
+PIN = json.loads((ROOT / "vistadetail" / "UPSTREAM_CAGE.json").read_text())
+
+G06 = dict(cage_depth_ft=10, hole_diameter_ft=2.5, vert_bar_size="#4", vert_count=18,
+           top_clear_in=2, bot_clear_in=3, cover_in=3, transverse_type="Spiral",
+           ring_bar_size="#4", ring_spacing_in=3, spiral_end_turns=1.5, top_zone_len_in=0)
+
+
+def _pro(dims, label="Drilled pier cage"):
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.parametric_dispatcher import apply_parametric_solvers
+    from src.rebar_calculator import generate_full_barlist
+    struct = {"structure_label": label, "structure_ref": "P", "page_number": 1,
+              "caltrans_params": {"plan_code": "CAGE_DRILLED_PIER", **dims},
+              "dimensions": {}, "rebar_callouts": []}
+    out = apply_parametric_solvers({"job_id": "t", "structures": [struct]}, None)
+    barlist = generate_full_barlist(copy.deepcopy(out))
+    return out, barlist, convert_barlist_to_records(copy.deepcopy(barlist), "t", 1)
+
+
+def _vendored_rows(inputs):
+    from src.cage_engine import run_classic_engine
+    import dataclasses
+    rows, _ = run_classic_engine(inputs)
+    return [dataclasses.asdict(r) for r in rows]
+
+
+# ── pin / single source of truth ────────────────────────────────────────────
+
+def test_vendored_cage_files_match_pin():
+    for rel, sha in PIN["byte_identical_files"].items():
+        assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() == sha, rel
+
+
+def test_cage_route_is_the_classic_engine_only():
+    from src.cage_engine import CircularCageSolver
+    from src.parametric_plans import _REGISTRY, _ensure_solvers_loaded
+    _ensure_solvers_loaded()
+    cage = [s for s in _REGISTRY if s.plan_code == "CAGE_DRILLED_PIER"]
+    assert len(cage) == 1 and isinstance(cage[0], CircularCageSolver)
+    import src.caltrans_cage as cc
+    assert not hasattr(cc, "DrilledShaftCageSolver")   # old divergent solver removed
+
+
+def _upstream_rows(cases):
+    script = (
+        "import io,contextlib,dataclasses,json,sys\n"
+        "from vistadetail.engine.calculator import generate_barlist\n"
+        "from vistadetail.engine.reasoning_logger import ReasoningLogger\n"
+        "from vistadetail.engine.templates.cage import CageTemplate\n"
+        "out=[]\n"
+        "for p in json.load(sys.stdin):\n"
+        "    with contextlib.redirect_stdout(io.StringIO()):\n"
+        "        rows=generate_barlist(CageTemplate(),p,ReasoningLogger(None),call_ai=False)\n"
+        "    out.append([dataclasses.asdict(r) for r in rows])\n"
+        "print(json.dumps(out))\n"
+    )
+    env = dict(os.environ, PYTHONPATH=str(UPSTREAM))
+    r = subprocess.run([sys.executable, "-c", script], input=json.dumps(cases), cwd=str(UPSTREAM),
+                       capture_output=True, text=True, env=env, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def _random_cases(n, seed=7):
+    rnd = random.Random(seed)
+    cases = [dict(G06)]
+    for _ in range(n):
+        tt = rnd.choice(["T3 Rings", "T13 Rings", "Spiral"])
+        c = dict(cage_depth_ft=rnd.choice([4, 4.5, 6.5, 10, 12, 20, 35]),
+                 hole_diameter_ft=rnd.choice([1.5, 2, 2.5, 3, 4]),
+                 vert_bar_size=rnd.choice(["#4", "#5", "#6", "#8"]), vert_count=rnd.choice([4, 6, 8, 12, 18, 20]),
+                 top_clear_in=rnd.choice([2, 3]), bot_clear_in=rnd.choice([3, 4]), cover_in=rnd.choice([2, 3]),
+                 transverse_type=tt, ring_bar_size=rnd.choice(["#3", "#4", "#5"]),
+                 ring_spacing_in=rnd.choice([3, 6, 12]), top_zone_len_in=rnd.choice([0, 0, 5, 6]))
+        if tt == "Spiral":
+            c["spiral_end_turns"] = rnd.choice([1.5, 2])
+        if rnd.random() < 0.25:
+            c["ring_schedule"] = rnd.choice(["3 #3 ties in the top 5in, #3 ties @12in oc",
+                                             "3 #3 ties in the top 5in, #3 ties @6in oc"])
+        cases.append(c)
+    return cases
+
+
+@pytest.mark.skipif(not (UPSTREAM / "vistadetail" / "engine" / "templates" / "cage.py").exists(),
+                    reason="sibling RebarGenerator checkout not present")
+def test_pro_engine_rows_identical_to_upstream_classic():
+    cases = _random_cases(40)
+    up = _upstream_rows(cases)
+    for c, u in zip(cases, up):
+        assert _vendored_rows(c) == u, c
+
+
+# ── G06 lossless survival through PRO's final rows ──────────────────────────
+
+def test_g06_final_rows_keep_classic_geometry():
+    _, barlist, recs = _pro(G06)
+    assert len(recs) == 3 == len(_vendored_rows(G06))          # no extra / duplicate rows
+    by = {r.bar_mark: r for r in recs}
+    v, s, b = by["S400"], by["400"], by["401"]
+    # vertical stays straight
+    assert (v.bar_size, v.quantity, v.cut_length_final, v.bar_shape) == ("#4", "18", "9-7", "straight")
+    assert v.classic_engine_row["row"]["shape"] == "Str" and v.classic_engine_row["row"]["length_in"] == 115.0
+    # spiral stays a spiral (one continuous bar), not hoops
+    assert (s.quantity, s.bar_shape, s.bend_chart_type) == ("1", "spiral", "SPI")
+    sr = s.classic_engine_row["row"]
+    assert (sr["shape"], sr["bend_type"], sr["leg_a_in"], sr["leg_b_in"], sr["leg_c_in"]) == ("SPI", "SPI", 115.0, 24.0, 3.0)
+    assert (s.dim_a, s.dim_b, s.dim_c) == ("9-7", "2-0", "0-3")
+    # rack brace: two separate 1'-0" legs + 1'-11" middle, Classic bend type 2
+    br = b.classic_engine_row["row"]
+    assert (b.quantity, b.bend_chart_type, br["shape"], br["bend_type"]) == ("2", "2", "U", "2")
+    assert (br["leg_a_in"], br["leg_b_in"], br["leg_g_in"]) == (12.0, 23.0, 12.0)
+    assert (b.dim_a, b.dim_b, b.dim_g) == ("1-0", "1-11", "1-0")
+    assert br["length_in"] == 47.0
+    # bend sketch inputs: every dimension the bend chart needs is populated
+    for rec in (s, b):
+        p = rec.classic_engine_row
+        for L in p["bend_dims_required"]:
+            if L in ("D", "E", "J"):          # SPI turn counts live in notes, as in Classic
+                continue
+            assert p["row"][f"leg_{L.lower()}_in"] is not None, (rec.bar_mark, L)
+
+
+def test_g06_review_state_survives():
+    _, _, recs = _pro(G06)
+    by = {r.bar_mark: r for r in recs}
+    assert by["400"].needs_review and "60'-0\" mill stock" in by["400"].needs_review_reason
+    assert by["401"].needs_review and "rack brace" in by["401"].needs_review_reason
+    assert "COMPANY_STANDARD".lower() in by["401"].needs_review_reason
+    assert not by["S400"].needs_review   # every input the verticals depend on was supplied
+
+
+def test_unknowns_are_labelled_and_flag_affected_rows():
+    dims = {k: v for k, v in G06.items() if k not in ("top_clear_in", "bot_clear_in", "cover_in")}
+    _, _, recs = _pro(dims)
+    by = {r.bar_mark: r for r in recs}
+    prov = by["S400"].classic_engine_row["provenance"]
+    assert prov["top_clear_in"]["class"] == "COMPANY_STANDARD" and prov["top_clear_in"]["assumed"]
+    assert prov["vert_count"]["class"] == "OBSERVED"
+    assert by["S400"].needs_review and "top_clear_in" in by["S400"].needs_review_reason
+    assert "cover_in" in by["400"].needs_review_reason
+
+
+def test_confinement_without_dimensions_is_unresolved_not_invented():
+    dims = {k: v for k, v in G06.items() if k != "top_zone_len_in"}
+    dims["has_confinement_zone"] = True
+    _, _, recs = _pro(dims)
+    s = {r.bar_mark: r for r in recs}["400"]
+    assert s.classic_engine_row["provenance"]["top_zone_len_in"]["class"] == "UNRESOLVED"
+    assert "unresolved: top_zone_len_in" in s.needs_review_reason
+
+
+def test_missing_ring_size_refuses_rather_than_inventing():
+    from src.parametric_plans import solve_by_code
+    dims = {k: v for k, v in G06.items() if k != "ring_bar_size"}
+    assert solve_by_code("CAGE_DRILLED_PIER", dims) is None
+
+
+def test_multi_zone_rings_are_not_merged_or_recomputed():
+    dims = dict(cage_depth_ft=20, hole_diameter_ft=3, vert_bar_size="#5", vert_count=20, cover_in=3,
+                top_clear_in=3, bot_clear_in=3, transverse_type="T3 Rings", ring_bar_size="#3",
+                ring_schedule="3 #3 ties in the top 5in, #3 ties @6in oc")
+    engine = _vendored_rows(dims)
+    _, _, recs = _pro(dims)
+    got = sorted((r.classic_engine_row["row"]["mark"], r.classic_engine_row["row"]["qty"],
+                  r.classic_engine_row["row"]["length_in"]) for r in recs)
+    assert got == sorted((e["mark"], e["qty"], e["length_in"]) for e in engine)
+    assert [int(r.quantity) for r in sorted(recs, key=lambda r: r.bar_mark)] == \
+           [e["qty"] for e in sorted(engine, key=lambda e: e["mark"])]
+
+
+def test_classic_barlist_export(tmp_path):
+    from src.export import export_bar_takeoff
+    _, _, recs = _pro(G06)
+    export_bar_takeoff(recs, tmp_path)
+    doc = json.loads((tmp_path / "classic_barlist.json").read_text())
+    st = doc["structures"][0]
+    rows = {r[0]: r for r in st["rows"]}
+    assert rows["401"][:6] == ["401", "#4", 2, "3'-11\"", "U", "2"]
+    assert rows["401"][6:9] == ["1'-0\"", "1'-11\"", ""] and rows["401"][10] == "1'-0\""   # A, B, C .. G
+    assert rows["400"][4:6] == ["SPI", "SPI"]
+    assert abs(st["total_weight_lb"] - 296.7) < 0.1
+    import pandas as pd
+    assert list(pd.read_csv(tmp_path / "barlist.csv").columns)[:3] == ["JobID", "PageNumber", "StructureKey"]

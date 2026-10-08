@@ -195,14 +195,34 @@ def _cage_params(**over):
 
 def test_cage_bridge_reads_nested_count_size_and_spacing():
     dims = params_to_solver_dims("CAGE_DRILLED_PIER", _cage_params())
+    prov = dims.pop("_provenance")
     assert dims == {
         "cage_depth_ft": 5.0,
         "hole_diameter_ft": 3.0,
         "vert_bar_size": "#5",
         "vert_count": 8,
         "ring_spacing_in": 16.0,
+        "ring_bar_size": "#4",          # now passed on: the Classic engine takes it
     }
+    assert all(prov[k] == "OBSERVED" for k in dims)
     assert archetype_for_plan("CAGE_DRILLED_PIER") == "drilled_shaft_cage"
+
+
+def test_cage_bridge_reads_spiral_turns_cover_with_provenance():
+    p = _cage_params(rings=[{"bar_size": "#4", "spacing": '3"', "verbatim": 'SPIRAL #4 @ 3" SPACING'}],
+                     cover_notes=['3" CLR'], notes=["continuous spiral, 1 1/2 turns top and bottom"])
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
+    assert dims["transverse_type"] == "Spiral" and dims["spiral_end_turns"] == 1.5
+    assert dims["cover_in"] == 3.0
+    assert dims["_provenance"]["transverse_type"] == "OBSERVED"
+    assert dims["_provenance"]["cover_in"] == "INFERRED"
+
+
+def test_cage_bridge_hooked_rings_are_t13_and_plain_rings_stay_unstated():
+    hooked = _cage_params(rings=[{"bar_size": "#4", "spacing": '6"', "verbatim": '#4 HOOKED HOOPS @ 6"'}])
+    assert params_to_solver_dims("CAGE_DRILLED_PIER", hooked)["transverse_type"] == "T13 Rings"
+    # Plain rings: end type not stated → left to the contract (COMPANY_STANDARD T3, flagged).
+    assert "transverse_type" not in params_to_solver_dims("CAGE_DRILLED_PIER", _cage_params())
 
 
 @pytest.mark.parametrize("verbatim,expected", [
@@ -241,4 +261,5 @@ def test_cage_solver_runs_from_bridged_dims():
     rows = result.bar_rows
     qty_size = {(int(r["quantity"]), r["bar_size"]) for r in rows}
     assert (8, "#5") in qty_size                      # 8 stated verticals
-    assert (4, "#4") in qty_size                      # floor(60/16)+1 hoops
+    assert (4, "#4") in qty_size                      # Classic engine ring count (5ft hole, @16")
+    assert all(r.get("classic_engine_row") for r in rows)
