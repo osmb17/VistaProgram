@@ -9,9 +9,12 @@ Three independent concepts (never merged):
 
 Rules (a value "governs" when it may drive fabrication without review):
   * DESIGN governs. Two different DESIGN values -> CONFLICT.
-  * APPROVED_REVISION governs only with a cited approval_ref; it then outranks
-    DESIGN. Without approval_ref it is just a claim: provisional, like a markup.
-    Approval is never inferred from handwriting, colour, a cloud or recency.
+  * APPROVED_REVISION governs only when its approval is VERIFIED: the cited
+    approval_ref matches an entry in _verified_approvals (supplied by an
+    authorized reviewer through the application, never by drawing
+    extraction). A model-extracted approval_ref is a claim, not verification:
+    provisional, like a markup. Approval is never inferred from handwriting,
+    colour, a cloud or recency.
   * MARKUP never overrides DESIGN. With no governing source a single markup
     value is kept as a PROVISIONAL candidate (resolution UNRESOLVED) until a
     detailer explicitly accepts it.
@@ -24,6 +27,11 @@ Inputs, all optional and backward compatible, carried in solver dims:
   _authority  {field: {"authority", "source_ref", "approval_ref", "verbatim"}}   the dims value's source
   _candidates {field: [{"value", "authority", "source_ref", "approval_ref", "verbatim"}, ...]}  competing values
   _accepted   {field: {"value", "accepted_by", "note"}}   explicit detailer acceptance of one candidate
+  _verified_approvals {field: {"approval_ref", "verified_by"}}   reviewer-verified revision approvals
+
+_accepted and _verified_approvals are reviewer decisions. The dispatcher strips
+them from anything a model produced and injects them only from the caller's
+reviewer_decisions argument.
 """
 
 from __future__ import annotations
@@ -48,7 +56,8 @@ def _num(v: Any) -> Any:
         return v
 
 
-def _candidate(value: Any, meta: Optional[Dict[str, Any]], origin: str) -> Dict[str, Any]:
+def _candidate(value: Any, meta: Optional[Dict[str, Any]], origin: str,
+               verified: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     meta = dict(meta or {})
     auth = str(meta.get("authority") or UNKNOWN).upper()
     if auth not in AUTHORITIES:
@@ -56,8 +65,16 @@ def _candidate(value: Any, meta: Optional[Dict[str, Any]], origin: str) -> Dict[
     c = {"value": value, "verbatim": meta.get("verbatim"), "authority": auth,
          "source_ref": meta.get("source_ref"), "approval_ref": meta.get("approval_ref") or None,
          "origin": origin}
+    c["approval_verified"] = bool(
+        auth == APPROVED_REVISION and c["approval_ref"] and verified and verified.get("verified_by")
+        and str(verified.get("approval_ref") or "").strip() == str(c["approval_ref"]).strip())
     if auth == APPROVED_REVISION and not c["approval_ref"]:
         c["note"] = "revision claimed without a cited approval; treated as provisional"
+    elif auth == APPROVED_REVISION and not c["approval_verified"]:
+        c["note"] = (f"approval '{c['approval_ref']}' is cited but not verified by an authorized "
+                     f"reviewer; treated as provisional")
+    elif c["approval_verified"]:
+        c["verified_by"] = verified.get("verified_by")
     return c
 
 
@@ -83,9 +100,9 @@ def resolve_field(field: str, cands: List[Dict[str, Any]],
                    governing=governing, provisional=provisional, why=why)
         return res
 
-    approved = [c for c in cands if c["authority"] == APPROVED_REVISION and c["approval_ref"]]
+    approved = [c for c in cands if c["authority"] == APPROVED_REVISION and c.get("approval_verified")]
     design = [c for c in cands if c["authority"] == DESIGN]
-    for tier, label in ((approved, "approved revision"), (design, "design dimension")):
+    for tier, label in ((approved, "verified approved revision"), (design, "design dimension")):
         if not tier:
             continue
         vals = _distinct(tier)
@@ -135,14 +152,15 @@ def apply_authority(dims: Dict[str, Any], fields: Sequence[str],
     meta = dict(dims.pop("_authority", None) or {})
     extra = dict(dims.pop("_candidates", None) or {})
     accepted = dict(dims.pop("_accepted", None) or {})
+    verified = dict(dims.pop("_verified_approvals", None) or {})
     report: Dict[str, Dict[str, Any]] = {}
     for f in fields:
         cands: List[Dict[str, Any]] = []
         if dims.get(f) not in (None, ""):
-            cands.append(_candidate(dims[f], meta.get(f), "dims"))
+            cands.append(_candidate(dims[f], meta.get(f), "dims", verified.get(f)))
         for c in extra.get(f) or []:
             if isinstance(c, dict) and c.get("value") not in (None, ""):
-                cands.append(_candidate(c["value"], c, "candidate"))
+                cands.append(_candidate(c["value"], c, "candidate", verified.get(f)))
         if not cands:
             continue
         r = resolve_field(f, cands, accepted.get(f))
@@ -171,5 +189,14 @@ def provenance_extras(r: Dict[str, Any]) -> Dict[str, Any]:
     return {"authority": r["authority"], "resolution": r["resolution"], "source_ref": r["source_ref"],
             "approval_ref": r["approval_ref"], "verbatim": r["verbatim"], "provisional": r["provisional"],
             "accepted_by": r["accepted_by"],
-            "candidates": [{k: c.get(k) for k in ("value", "authority", "source_ref", "approval_ref", "verbatim", "note")}
+            "candidates": [{k: c.get(k) for k in ("value", "authority", "source_ref", "approval_ref",
+                                                  "approval_verified", "verbatim", "note")}
                            for c in r["candidates"]]}
+
+
+REVIEWER_KEYS = ("_accepted", "_verified_approvals")
+
+
+def strip_reviewer_keys(d: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove reviewer-decision keys from model-produced data (they grant governance)."""
+    return {k: v for k, v in d.items() if k not in REVIEWER_KEYS}

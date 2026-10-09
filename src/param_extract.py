@@ -108,6 +108,22 @@ def validate_params_instance(archetype: str, instance: Dict[str, Any]) -> List[s
                         problems.extend(
                             _check_object(items_schema, el, f"{path}.{name}[{i}]")
                         )
+            elif "anyOf" in child_schema:
+                # Authority-capable dimension: a verbatim string or the object form.
+                if isinstance(child, str):
+                    continue
+                obj = next((o for o in child_schema["anyOf"] if o.get("type") == "object"), None)
+                if obj is None or not isinstance(child, dict):
+                    problems.append(f"{path}.{name}: expected a string or an object")
+                    continue
+                problems.extend(_check_object(obj, child, f"{path}.{name}"))
+                auth = obj["properties"].get("authority", {})
+                if "enum" in auth and child.get("authority") not in auth["enum"]:
+                    problems.append(f"{path}.{name}.authority: '{child.get('authority')}' not in {auth['enum']}")
+                for i, c in enumerate(child.get("candidates") or []):
+                    if isinstance(c, dict) and "enum" in auth and c.get("authority") not in auth["enum"]:
+                        problems.append(f"{path}.{name}.candidates[{i}].authority: '{c.get('authority')}' "
+                                        f"not in {auth['enum']}")
             elif "enum" in child_schema and child not in child_schema["enum"]:
                 problems.append(
                     f"{path}.{name}: '{child}' not in {child_schema['enum']}"
@@ -170,6 +186,32 @@ def detect_conflicts(archetype: str, instance: Dict[str, Any]) -> List[str]:
 
 # ── prompt + extraction call ────────────────────────────────────────────────
 
+AUTHORITY_RULES = """5b. DIMENSION AUTHORITY. Dimension fields that accept an object say WHO set
+   the dimension. Give {"verbatim", "authority", "source_ref"} (plus
+   "approval_ref" / "candidates" when they apply):
+   - DESIGN: a dimension printed as part of the issued engineering drawing.
+   - MARKUP: handwritten or added after issue (estimator, shop or field
+     notes) that is not part of the printed design.
+   - APPROVED_REVISION: a revision annotation that itself cites an approval
+     reference; copy that reference into "approval_ref" exactly as written.
+   - UNKNOWN: you cannot tell. When in doubt, use UNKNOWN.
+   Never assume red means approved, handwriting means authoritative, a
+   revision cloud proves approval, or the newer-looking value governs.
+   If the same dimension appears with DIFFERENT values, give one as the value
+   and every other one under "candidates" with its own authority and
+   source_ref. Do not pick one. "source_ref" says where and how it appears
+   (sheet / view / "red handwritten arrow"). A plain string is still allowed
+   but records no authority.
+"""
+
+
+def _authority_rules(schema: Dict[str, Any]) -> str:
+    """Authority instructions, only for schemas with authority-capable dimensions."""
+    if any("anyOf" in v for v in (schema.get("properties") or {}).values()):
+        return AUTHORITY_RULES
+    return ""
+
+
 def build_extraction_prompt(archetype: str, *, schema_version: int = 2) -> str:
     """Schema-constrained parameter-extraction prompt for one archetype."""
     if schema_version not in (1, 2):
@@ -210,7 +252,7 @@ Rules (all mandatory):
    flanges, sleeves-as-hardware, grating, and ladders are NOT rebar (list
    pipe openings under `penetrations`, since concrete trim bars depend on
    them).
-6. Output ONLY a single JSON object conforming exactly to this schema
+{_authority_rules(schema)}6. Output ONLY a single JSON object conforming exactly to this schema
    (no prose, no markdown fences):
 
 {json.dumps({k: v for k, v in schema.items() if not k.startswith('$')}, indent=2)}

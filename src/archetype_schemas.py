@@ -70,6 +70,39 @@ DIM = {
     "description": "Dimension verbatim from the drawing in ft-in or in notation",
 }
 
+# A dimension that may also carry who set it (dimension authority, src/dimension_authority.py).
+# Plain strings stay valid; the object form adds the source and its authority.
+AUTHORITY_LEVELS = ["DESIGN", "MARKUP", "APPROVED_REVISION", "UNKNOWN"]
+_AUTH_OBJ_PROPS = {
+    "verbatim": {"type": "string", "description": "the dimension exactly as written"},
+    "authority": {"type": "string", "enum": AUTHORITY_LEVELS,
+                  "description": "DESIGN = printed engineering dimension on the issued drawing; "
+                                 "MARKUP = handwritten / added estimator annotation; "
+                                 "APPROVED_REVISION = revision annotation that cites an approval reference; "
+                                 "UNKNOWN = cannot tell"},
+    "source_ref": {"type": "string", "description": "where it is: sheet / view / how it appears, "
+                                                    "e.g. \"ELEVATION, red handwritten arrow\""},
+    "approval_ref": {"type": "string", "description": "approval reference exactly as written "
+                                                      "(revision number, RFI, date); empty if none"},
+}
+AUTH_DIM_OBJECT = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        **_AUTH_OBJ_PROPS,
+        "candidates": {"type": "array", "description": "other, different values for the SAME dimension",
+                       "items": {"type": "object", "additionalProperties": False,
+                                 "properties": dict(_AUTH_OBJ_PROPS), "required": ["verbatim", "authority"]}},
+    },
+    "required": ["verbatim", "authority"],
+}
+
+
+def AUTH_DIM(description: str) -> Dict[str, Any]:
+    """Dimension field: a verbatim string, or the object form carrying its authority."""
+    return {"anyOf": [{**DIM, "description": description}, AUTH_DIM_OBJECT], "description": description}
+
+
 PENETRATION = {
     "type": "object",
     "additionalProperties": False,
@@ -170,21 +203,21 @@ DRILLED_SHAFT_CAGE = _schema(
     "(e.g. rack brace).",
     {
         "structure_label": {"type": "string"},
-        "cage_depth": {**DIM, "description": "depth/height of cage or hole, e.g. \"5ft\""},
-        "hole_diameter": {**DIM, "description": "drilled hole diameter, e.g. \"3ft\""},
+        "cage_depth": AUTH_DIM("depth/height of cage or hole, e.g. \"5ft\""),
+        "hole_diameter": AUTH_DIM("drilled hole diameter, e.g. \"3ft\""),
         "vertical_bars": {"type": "array", "items": REBAR_CALLOUT,
                           "description": "callouts like \"4 #5 Verts\""},
         "rings": {"type": "array", "items": REBAR_CALLOUT,
                   "description": "callouts like \"4 #5 Rings at 16in OC\""},
         "ring_od": {**DIM, "description": "ring outside diameter if stated, e.g. \"OD: 2ft-6in\""},
         "lap": {**DIM, "description": "ring lap if stated, e.g. \"Lap: 3ft\""},
-        "top_clear": {**DIM, "description": "clear distance from top of hole/pier (or the stated "
+        "top_clear": AUTH_DIM("clear distance from top of hole/pier (or the stated "
                       "reference level) down to the top of the cage, only if dimensioned, e.g. 2\" CLEAR; "
-                      "leave empty if not shown"},
-        "bottom_clear": {**DIM, "description": "clear distance from bottom of hole up to the bottom of the "
-                         "cage, only if dimensioned, e.g. 3\" MIN; leave empty if not shown"},
-        "side_cover": {**DIM, "description": "clear cover from the hole side to the rings/spiral, only if "
-                       "dimensioned, e.g. 3\" CLR; leave empty if not shown"},
+                      "leave empty if not shown"),
+        "bottom_clear": AUTH_DIM("clear distance from bottom of hole up to the bottom of the "
+                         "cage, only if dimensioned, e.g. 3\" MIN; leave empty if not shown"),
+        "side_cover": AUTH_DIM("clear cover from the hole side to the rings/spiral, only if "
+                       "dimensioned, e.g. 3\" CLR; leave empty if not shown"),
         "cover_notes": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "array", "items": {"type": "string"}},
     },
@@ -204,17 +237,17 @@ RECTANGULAR_CAGE = _schema(
     "section and cover, tie count from spacing over the cage, and shop extras.",
     {
         "structure_label": {"type": "string"},
-        "section_width": {**DIM, "description": "section width, e.g. \"2'-6\\\"\""},
-        "section_depth": {**DIM, "description": "section depth, e.g. \"2'-6\\\"\""},
-        "cage_length": {**DIM, "description": "cage / pier length if dimensioned; leave empty if not shown"},
+        "section_width": AUTH_DIM("section width, e.g. \"2'-6\\\"\""),
+        "section_depth": AUTH_DIM("section depth, e.g. \"2'-6\\\"\""),
+        "cage_length": AUTH_DIM("cage / pier length if dimensioned; leave empty if not shown"),
         "longitudinal_bars": {"type": "array", "items": REBAR_CALLOUT,
                               "description": "callouts like \"(12) #6 VERT\""},
         "ties": {"type": "array", "items": REBAR_CALLOUT,
                  "description": "tie/stirrup callouts, verbatim, e.g. \"#4 CLOSED STIRRUPS @ 12\\\" O.C.\""},
-        "top_clear": {**DIM, "description": "clear from top of pier to the ends of the longitudinal bars, only if dimensioned"},
-        "bottom_clear": {**DIM, "description": "clear from bottom of pier to the ends of the longitudinal bars, only if dimensioned"},
-        "side_cover": {**DIM, "description": "clear cover to the ties, only if dimensioned"},
-        "tie_ear": {**DIM, "description": "tie hook / ear length, only if dimensioned"},
+        "top_clear": AUTH_DIM("clear from top of pier to the ends of the longitudinal bars, only if dimensioned"),
+        "bottom_clear": AUTH_DIM("clear from bottom of pier to the ends of the longitudinal bars, only if dimensioned"),
+        "side_cover": AUTH_DIM("clear cover to the ties, only if dimensioned"),
+        "tie_ear": AUTH_DIM("tie hook / ear length, only if dimensioned"),
         "cover_notes": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "array", "items": {"type": "string"}},
     },

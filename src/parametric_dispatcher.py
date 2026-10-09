@@ -320,6 +320,7 @@ def apply_parametric_solvers(
     extracted_data: Dict[str, Any],
     page_map: Optional[Dict[str, Any]] = None,
     param_extractor: Optional[Any] = None,
+    reviewer_decisions: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Attempt to match each structure in extracted_data against a parametric
@@ -336,6 +337,11 @@ def apply_parametric_solvers(
                         uses this to run the dedicated schema extraction and
                         derive solver dims from its params. The dispatcher
                         itself stays LLM-free — the caller owns the model call.
+        reviewer_decisions: Optional {structure_ref: {"accepted": {field: {value,
+                        accepted_by, note}}, "verified_approvals": {field:
+                        {approval_ref, verified_by}}}} from an authorized
+                        reviewer (src/dimension_authority.py). The only way a
+                        markup is accepted or a revision approval is verified.
 
     Returns:
         A (possibly mutated) copy of extracted_data with updated rebar_callouts
@@ -532,6 +538,19 @@ def apply_parametric_solvers(
             )
             out_structures.append(struct)
             continue
+
+        # ── Reviewer decisions (dimension authority) ──────────────────────
+        # Acceptance of a markup and verification of a revision approval may
+        # only come from the caller (an authorized reviewer via the app), keyed
+        # by structure_ref — never from model output, which is stripped here.
+        if isinstance(solver_dims, dict):
+            from .dimension_authority import REVIEWER_KEYS, strip_reviewer_keys
+            solver_dims = strip_reviewer_keys(solver_dims)
+            dec = (reviewer_decisions or {}).get(str(struct.get("structure_ref") or ""))
+            if dec:
+                for key in REVIEWER_KEYS:
+                    if dec.get(key.lstrip("_")):
+                        solver_dims[key] = dict(dec[key.lstrip("_")])
 
         # ── Try parametric match ──────────────────────────────────────────
         # If caltrans_params provided plan_code, use solve_by_code directly

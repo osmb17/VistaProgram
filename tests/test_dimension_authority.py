@@ -39,9 +39,18 @@ def test_markup_never_overrides_design():
     assert "differing candidates kept" in r["why"] and len(r["candidates"]) == 2
 
 
-def test_approved_revision_with_cited_approval_governs_over_design():
-    r = _r((5.0, {"authority": DESIGN}),
-           (5.25, {"authority": APPROVED_REVISION, "approval_ref": "RFI-012 response 2026-09-30"}))
+def test_approved_revision_governs_over_design_only_when_verified():
+    rev = {"authority": APPROVED_REVISION, "approval_ref": "RFI-012 response 2026-09-30"}
+    # A cited approval_ref alone is a claim (slice 2): design still governs.
+    r = _r((5.0, {"authority": DESIGN}), (5.25, rev))
+    assert (r["value"], r["authority"]) == (5.0, DESIGN)
+    # Verified by an authorized reviewer → the revision governs.
+    out, rep = apply_authority({"cage_length_ft": 5.0, "_authority": {"cage_length_ft": {"authority": DESIGN}},
+                                "_candidates": {"cage_length_ft": [{"value": 5.25, **rev}]},
+                                "_verified_approvals": {"cage_length_ft": {"approval_ref": "RFI-012 response 2026-09-30",
+                                                                           "verified_by": "PM J.D."}}},
+                               ["cage_length_ft"], [])
+    r = rep["cage_length_ft"]
     assert (r["resolution"], r["value"], r["approval_ref"]) == (RESOLVED, 5.25, "RFI-012 response 2026-09-30")
 
 
