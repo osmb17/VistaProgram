@@ -342,11 +342,66 @@ Wrong output: hoop_od_in=36 (hole diameter) instead of 30 (printed OD of 2ft-6in
 """
 
 
+
+def _cage_params_fields(archetype: str) -> str:
+    """Field list for one cage schema, generated from src/archetype_schemas.py (single contract)."""
+    from .archetype_schemas import get_schema
+    schema = get_schema(archetype)
+    req = set(schema.get("required") or [])
+    out = []
+    for name, node in (schema.get("properties") or {}).items():
+        kind = ("dimension: string or authority object" if "anyOf" in node
+                else "array of {bar_size, spacing, distribution, verbatim, evidence_view}"
+                if node.get("type") == "array" and (node.get("items") or {}).get("type") == "object"
+                else "array of strings" if node.get("type") == "array" else "string")
+        out.append(f"    {name}{' (required)' if name in req else ''}: {kind}")
+    return "\n".join(out)
+
+
+CAGE_AUTHORITY_PROMPT = """
+CAGE PARAMETERS AND DIMENSION AUTHORITY — for every cage structure, ALSO add a
+"cage_params" field directly inside the structure dict (NOT inside rebar_callouts):
+  "cage_params": {"archetype": "drilled_shaft_cage" | "rectangular_cage", ...fields below}
+Use "drilled_shaft_cage" for round drilled piers / caissons, "rectangular_cage" for
+square or rectangular piers, columns and pedestals. Use only these fields, verbatim
+from the drawing; leave an optional field out when it is not shown.
+  drilled_shaft_cage:
+""" + _cage_params_fields("drilled_shaft_cage") + """
+  rectangular_cage:
+""" + _cage_params_fields("rectangular_cage") + """
+A dimension is either a plain verbatim string (records NO authority) or the object
+  {"verbatim": "5'-3\"", "authority": "DESIGN" | "MARKUP" | "APPROVED_REVISION" | "UNKNOWN",
+   "source_ref": "sheet / view / how it appears", "approval_ref": "", "candidates": [...]}
+Authority is WHO set the dimension — never whether it is right:
+- DESIGN: printed as part of the issued engineering drawing. Printed design is
+  evidence of the design, NOT proof that anything was approved.
+- MARKUP: handwritten or added after issue (estimator, shop or field notes). Treat
+  every handwritten addition as MARKUP unless the drawing itself shows stronger
+  evidence of who set it.
+- APPROVED_REVISION: only a revision annotation that itself cites an approval
+  reference; copy that reference into "approval_ref" exactly as written. Citing a
+  reference does not make it verified — a reviewer verifies it later.
+- UNKNOWN: you cannot tell. Whenever authority is uncertain, use UNKNOWN.
+Red ink is NOT approval. A revision cloud is NOT proof of approval. A newer-looking
+or handwritten value does NOT govern. If the same dimension appears with DIFFERENT
+values, put one in the field and EVERY other one under "candidates", each with its
+own authority and source_ref — never pick a winner and never drop one.
+NEVER output reviewer decisions: no "accepted", "accepted_by", "verified",
+"verified_by", "approval_verified", "verified_approvals" or similar fields. Only a
+human reviewer accepts a markup or verifies an approval.
+Example (G07-style red handwritten length over a pier with no printed length):
+  "cage_params": {"archetype": "rectangular_cage", "section_width": "2'-6\"",
+    "section_depth": "2'-6\"", "cage_length": {"verbatim": "5'-3\"", "authority": "MARKUP",
+    "source_ref": "ELEVATION, red handwritten dimension"}, "longitudinal_bars": [...],
+    "ties": [...]}
+"""
+
+
 ARCHETYPE_PROMPTS = {
     "general": GENERAL_DETAIL_PROMPT,
     "schedule_page": SCHEDULE_PAGE_PROMPT,
     "headwall": HEADWALL_PROMPT,
     "collar": COLLAR_PROMPT,
     "pad": PAD_PROMPT,
-    "cage": CAGE_PROMPT,
+    "cage": CAGE_PROMPT + CAGE_AUTHORITY_PROMPT,
 }

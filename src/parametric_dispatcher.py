@@ -288,6 +288,87 @@ def _extract_solver_dims(
     return result
 
 
+
+# ---------------------------------------------------------------------------
+# Main-Vision cage parameters
+# ---------------------------------------------------------------------------
+
+# Cage extraction schema (src/archetype_schemas.py) → cage solver plan code.
+_CAGE_ARCHETYPE_PLANS: Dict[str, str] = {
+    "drilled_shaft_cage": "CAGE_DRILLED_PIER",
+    "rectangular_cage": "CAGE_RECTANGULAR",
+}
+
+# Reviewer-only decisions. The model may cite an approval reference as
+# evidence, but it never accepts a markup or verifies an approval.
+_MODEL_FORBIDDEN_KEYS = frozenset({
+    "_accepted", "accepted", "accepted_by", "_verified_approvals", "verified_approvals",
+    "verified_by", "approval_verified", "verified", "reviewer_decision", "reviewer_decisions",
+})
+
+
+def _strip_model_reviewer_keys(node: Any, path: str, rejected: List[str]) -> Any:
+    """Copy of `node` with reviewer-decision keys removed (recorded in `rejected`)."""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if str(k) in _MODEL_FORBIDDEN_KEYS:
+                rejected.append(f"{path}.{k}")
+                continue
+            out[k] = _strip_model_reviewer_keys(v, f"{path}.{k}", rejected)
+        return out
+    if isinstance(node, list):
+        return [_strip_model_reviewer_keys(v, f"{path}[{i}]", rejected) for i, v in enumerate(node)]
+    return node
+
+
+def _cage_refusal_reason(plan_code: str, solver_dims: Dict[str, Any]) -> str:
+    """Why the cage contract rejected these dims (the solver's own message)."""
+    try:
+        if plan_code == "CAGE_RECTANGULAR":
+            from .rect_cage_engine import build_rect_contract as build
+        else:
+            from .cage_engine import build_contract as build
+        build(dict(solver_dims))
+    except Exception as exc:  # the contract's ValueError carries the reason
+        return str(exc)
+    return "solver returned no result"
+
+
+def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str], Dict[str, Any]]:
+    """
+    Main-Vision ``cage_params`` → (solver dims, plan code, extraction info).
+
+    ``cage_params`` is ``{"archetype": "drilled_shaft_cage" | "rectangular_cage",
+    **<an instance of that extraction schema>}``. It is validated against the
+    existing schema and converted by the existing bridge
+    (``params_to_solver_dims`` → ``_record_authority``), exactly as schema
+    extraction output is — one contract, one resolver. Model-generated reviewer
+    decisions are removed and flagged.
+    """
+    from .param_extract import detect_conflicts, validate_params_instance
+    from .param_solver_bridge import params_to_solver_dims
+
+    archetype = str(cage_params.get("archetype") or "")
+    plan = _CAGE_ARCHETYPE_PLANS.get(archetype)
+    info: Dict[str, Any] = {"archetype": archetype or None, "plan_hint": plan, "source": "main_vision",
+                            "problems": [], "conflicts": [], "rejected_reviewer_keys": [],
+                            "needs_review": False}
+    if plan is None:
+        info["problems"].append(f"cage_params.archetype {archetype!r} not in {sorted(_CAGE_ARCHETYPE_PLANS)}")
+        info["needs_review"] = True
+        return {}, None, info
+    rejected: List[str] = []
+    params = _strip_model_reviewer_keys(
+        {k: v for k, v in cage_params.items() if k != "archetype"}, archetype, rejected)
+    info["rejected_reviewer_keys"] = rejected
+    info["problems"] = ([f"{r}: reviewer decision in model output rejected" for r in rejected]
+                        + validate_params_instance(archetype, params))
+    info["conflicts"] = detect_conflicts(archetype, params)
+    info["needs_review"] = bool(info["problems"] or info["conflicts"])
+    dims = params_to_solver_dims(plan, params)
+    return dims, (plan if dims else None), info
+
 # ---------------------------------------------------------------------------
 # Vision coverage check
 # ---------------------------------------------------------------------------
@@ -387,6 +468,7 @@ def apply_parametric_solvers(
         # we use it directly — no dimension string parsing needed.
         caltrans_params = struct.get("caltrans_params")
         direct_plan_code: Optional[str] = None
+        schema_review_reason = ""
         if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
             direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
             # Most params are numeric dimensions, but some templates take
@@ -445,6 +527,22 @@ def apply_parametric_solvers(
                     synth[name] = f"{v}{unit}"
                 if synth:
                     struct["dimensions"] = synth
+        elif isinstance(struct.get("cage_params"), dict):
+            # ── Main-Vision cage parameters (dimension authority) ─────────────
+            # The main Vision pass emits cage facts as an instance of the same
+            # cage extraction schema the schema fallback uses, so both feed the
+            # same bridge → dimension_authority resolver. Without this, cage
+            # dims were reduced to headwall keys (D_in/H_in/L_ft) and their
+            # verbatim text and authority were dropped here.
+            solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(struct["cage_params"])
+            struct["cage_params_extraction"] = cage_info
+            if cage_info["needs_review"]:
+                struct["needs_review"] = True
+                schema_review_reason = (
+                    "cage params from main Vision with "
+                    f"{len(cage_info['problems'])} problem(s)/"
+                    f"{len(cage_info['conflicts'])} conflict(s) — verify"
+                )
         else:
             # ── Parse dimensions from string / dict ───────────────────────────
             raw_dims = struct.get("structure_dimensions") or struct.get("dimensions")
@@ -456,7 +554,6 @@ def apply_parametric_solvers(
         # validated schema) and derive solver dims from its params. This is
         # the path that lets the deterministic engine fire on structures the
         # general pass under-read — the core of the takeoff architecture.
-        schema_review_reason = ""
         if not solver_dims and param_extractor is not None and direct_plan_code is None:
             try:
                 from .parametric_plans import best_label_match
@@ -573,6 +670,18 @@ def apply_parametric_solvers(
                 "parametric_dispatcher: no solver match for %r (dims=%s)",
                 structure_label, solver_dims,
             )
+            if struct.get("cage_params_extraction") and direct_plan_code:
+                # The cage engine refused (e.g. a required dimension in
+                # authority CONFLICT). Keep the refusal and its competing
+                # values visible instead of silently using Vision callouts.
+                reason = _cage_refusal_reason(direct_plan_code, solver_dims)
+                struct["cage_params_extraction"]["solver_refused"] = reason
+                struct["needs_review"] = True
+                struct["rebar_callouts"] = [
+                    {**c, "needs_review": True,
+                     "needs_review_reason": f"cage engine refused: {reason}"}
+                    for c in (struct.get("rebar_callouts") or [])
+                ]
             out_structures.append(struct)
             continue
 
