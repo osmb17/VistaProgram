@@ -374,8 +374,15 @@ def rings_from_schedule(zones, run_in: float) -> list[tuple[int, float]]:
 
 
 _T13_REVIEW    = "T13 hook dims (6db seismic hook) pending the drawn bend chart"
-_SPIRAL_REVIEW = ("spiral length = J x pi x OD pending the drawn chart "
-                  "(finishing turns settled at 2 each end)")
+def _spiral_review(end_turns: float) -> str:
+    """Spiral review flag naming the finishing turns this run actually used.
+
+    The 1 1/2 vs 2 finishing-turn convention is not confirmed, so the flag
+    reports the value used rather than claiming a settled convention.
+    """
+    return ("spiral length = J x pi x OD pending the drawn chart "
+            f"(finishing turns: {end_turns:g} each end as run; "
+            "1 1/2 vs 2 convention pending confirmation)")
 
 
 def _vert_len_in(p: Params) -> float:
@@ -531,7 +538,7 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
             notes=f"Spiral @{pitch:g}\" pitch, {J} turns "
                   f"({end_turns:g} finishing each end)",
             source_rule="rule_cage_hoops_standard",
-            review_flag=_SPIRAL_REVIEW,
+            review_flag=_spiral_review(end_turns),
         )]
 
     # Rings — T3 (plain lap, gold) or T13 (hooked lap)

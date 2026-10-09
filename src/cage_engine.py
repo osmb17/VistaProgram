@@ -200,6 +200,11 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         reasons.append(f"engine: {row.review_flag}")
     for a in affected:
         reasons.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
+    if row.shape == "SPI" and "spiral_end_turns" in contract["provenance"]:
+        # Name the finishing turns this spiral was built with and where that
+        # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
+        pv = contract["provenance"]["spiral_end_turns"]
+        reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
     if row.source_rule == _RINGS:
         # The engine's spacing check now validates the spacing(s) that placed
         # these bars (transverse_spacings); a violation belongs on this row.

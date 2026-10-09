@@ -5,7 +5,7 @@
   "purpose": "Cage Phase 1: PRO routes CAGE_DRILLED_PIER to the validated Classic Circular Cage engine",
   "byte_identical_files": {
     "vistadetail/engine/templates/cage.py": "e020e1e1dd46e20facbcf4819e0b7d7e29fc91ebdac56c802fec32e1b25381dc",
-    "vistadetail/engine/rules/cage_rules.py": "8647abc893a89b0401bf7319e60b23b078104d7c51bd31cd2a827cf8624b1e45",
+    "vistadetail/engine/rules/cage_rules.py": "115de5dc431e0e827dee076f1ae1dadb7268f9ed9660c3e490e83fd27f3c9147",
     "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
     "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b"
   },
@@ -25,7 +25,7 @@
   "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them.",
   "file_commits": {
     "vistadetail/engine/templates/cage.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
-    "vistadetail/engine/rules/cage_rules.py": "c5451eff8f5a2563b05b82a014bc7d797a6f9fe6",
+    "vistadetail/engine/rules/cage_rules.py": "46c3158ea7325b4b7d70989dca00a8a722c17e74",
     "vistadetail/engine/schema.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
     "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141"
   },
@@ -34,6 +34,15 @@
       "date": "2026-10-08",
       "fix": "Cage Fix #3 \u2014 validate effective spacing",
       "upstream_commit": "c5451eff8f5a2563b05b82a014bc7d797a6f9fe6",
+      "upstream_branch": "cage/effective-spacing-validation (RebarGenerator; not merged into main)",
+      "files": [
+        "vistadetail/engine/rules/cage_rules.py"
+      ]
+    },
+    {
+      "date": "2026-10-09",
+      "fix": "Cage Fix #4 \u2014 report actual spiral finishing turns",
+      "upstream_commit": "46c3158ea7325b4b7d70989dca00a8a722c17e74",
       "upstream_branch": "cage/effective-spacing-validation (RebarGenerator; not merged into main)",
       "files": [
         "vistadetail/engine/rules/cage_rules.py"
