@@ -5,9 +5,10 @@
   "purpose": "Cage Phase 1: PRO routes CAGE_DRILLED_PIER to the validated Classic Circular Cage engine",
   "byte_identical_files": {
     "vistadetail/engine/templates/cage.py": "e020e1e1dd46e20facbcf4819e0b7d7e29fc91ebdac56c802fec32e1b25381dc",
-    "vistadetail/engine/rules/cage_rules.py": "115de5dc431e0e827dee076f1ae1dadb7268f9ed9660c3e490e83fd27f3c9147",
+    "vistadetail/engine/rules/cage_rules.py": "441172dc141022399fc5efb7677179a883d52589404d073f69552eee8dcee278",
     "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
-    "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b"
+    "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b",
+    "vistadetail/engine/rules/cage_lingo.py": "ce92504e677812bf99fc08acaf2a1607da7277463f35cbd086b67390287e3179"
   },
   "partial_copies": {
     "vistadetail/engine/classic_parity.py": [
@@ -25,9 +26,10 @@
   "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them.",
   "file_commits": {
     "vistadetail/engine/templates/cage.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
-    "vistadetail/engine/rules/cage_rules.py": "46c3158ea7325b4b7d70989dca00a8a722c17e74",
+    "vistadetail/engine/rules/cage_rules.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
     "vistadetail/engine/schema.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
-    "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141"
+    "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
+    "vistadetail/engine/rules/cage_lingo.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1"
   },
   "history": [
     {
@@ -46,6 +48,16 @@
       "upstream_branch": "cage/effective-spacing-validation (RebarGenerator; not merged into main)",
       "files": [
         "vistadetail/engine/rules/cage_rules.py"
+      ]
+    },
+    {
+      "date": "2026-10-09",
+      "fix": "Cage Phase A \u2014 read real plan tie notes (CAGE_LINGO_REAL_CALLOUT_MISS)",
+      "upstream_commit": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
+      "upstream_branch": "cage/effective-spacing-validation (RebarGenerator; not merged into main)",
+      "files": [
+        "vistadetail/engine/rules/cage_rules.py",
+        "vistadetail/engine/rules/cage_lingo.py (newly vendored)"
       ]
     }
   ]

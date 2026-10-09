@@ -136,6 +136,16 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                 cls = UNRESOLVED
             _assume(field, value, cls, affects, why)
 
+    # Ambiguities the drawing reader could not settle (e.g. a tie note with no
+    # spacing for the remainder): carried as review reasons on the rows they touch.
+    for amb in dims.pop("_ambiguities", None) or []:
+        cls = str(amb.get("class") or UNRESOLVED).upper()
+        assumptions.append({"field": amb.get("field"), "value": inputs.get(amb.get("field")),
+                            "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
+                            "affects": [_RINGS], "why": amb.get("why")})
+        if amb.get("field") in provenance and cls == UNRESOLVED:
+            provenance[amb["field"]]["class"] = UNRESOLVED
+
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
     if is_spiral and "spiral_end_turns" not in inputs:
         _assume(*_SPIRAL_TURNS)

@@ -193,6 +193,18 @@ def _turns_value(tok: str) -> Optional[float]:
         return None
 
 
+_MIXED_IN_RE = re.compile(r"^\s*(\d+)[\s-]+(\d+)\s*/\s*(\d+)\s*(?:\"|in\b|inch)", re.I)
+
+
+def _dim_in(raw: Any) -> Optional[float]:
+    """Inches, reading a mixed fraction ("2 1/2\" CLR", "2-1/2\"") that
+    normalize_dim would truncate to the whole number."""
+    m = _MIXED_IN_RE.match(str(raw or ""))
+    if m:
+        return int(m.group(1)) + int(m.group(2)) / int(m.group(3))
+    return normalize_dim(raw)
+
+
 def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nested reads for the drilled-shaft cage → Classic Circular Cage contract
@@ -242,6 +254,34 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     if "transverse_type" not in out and _SPIRAL_RE.search(notes_txt):
         out["transverse_type"] = "Spiral"
         prov["transverse_type"] = "INFERRED"
+    if out.get("transverse_type") != "Spiral":
+        # Real tie/ring notes → the Classic engine's ring_schedule (one reader,
+        # shared with Classic). Ambiguities are carried, never resolved here.
+        from .cage_tie_schedule import normalize_tie_callouts
+        tie = normalize_tie_callouts(params)
+        if tie is not None:
+            ev = out.setdefault("_evidence", {})
+            if tie["ring_schedule"]:
+                out["ring_schedule"] = tie["ring_schedule"]
+                prov["ring_schedule"] = "OBSERVED"
+                ev["ring_schedule"] = " | ".join(tie["sources"])
+                # The schedule governs ring placement; a single structured
+                # spacing alongside it would be a second, competing fact.
+                out.pop("ring_spacing_in", None)
+                prov.pop("ring_spacing_in", None)
+                if tie["ring_bar_size"] and "ring_bar_size" not in out:
+                    out["ring_bar_size"] = tie["ring_bar_size"]
+                    prov["ring_bar_size"] = "OBSERVED"
+            elif len([e for e in (params.get("rings") or []) if isinstance(e, dict)]) > 1:
+                # Several tie notes and no safe reading: do not let the first
+                # entry's spacing stand in for all of them.
+                out.pop("ring_spacing_in", None)
+                prov.pop("ring_spacing_in", None)
+            if tie["ambiguities"] or tie["notes"]:
+                out["_ambiguities"] = [{"field": "ring_schedule", "why": w, "class": "UNRESOLVED"}
+                                       for w in tie["ambiguities"]] + \
+                                      [{"field": "ring_schedule", "why": w, "class": "INFERRED"}
+                                       for w in tie["notes"]]
     if out.get("transverse_type") == "Spiral":
         m = _TURNS_RE.search(notes_txt)
         if m:
@@ -258,7 +298,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         raw = params.get(field)
         if raw in (None, ""):
             continue
-        val = normalize_dim(raw)
+        val = _dim_in(raw)
         if val is None or not (lo <= val <= hi):
             logger.info(
                 "param_solver_bridge: cage %s=%r unparseable or outside the engine "
@@ -275,7 +315,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             # A note naming the top or bottom is a clearance, not side cover.
             if re.search(r"\b(top|bot|bottom)\b", str(note), re.I):
                 continue
-            cov = normalize_dim(note)
+            cov = _dim_in(note)
             if cov is not None and 0 < cov <= 12:
                 out["cover_in"] = round(cov, 2)
                 prov["cover_in"] = "INFERRED"   # a clear-cover note, face not always stated

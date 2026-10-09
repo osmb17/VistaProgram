@@ -103,6 +103,10 @@ _FILLER_WORDS = {
     "the", "in", "on", "at", "for", "of", "top", "bottom", "bot", "and", "then",
     "after", "that", "extra", "each", "end", "oc", "o.c.", "within", "over",
     "w", "with", "first", "up", "to", "thru", "through",
+    # Plan-note descriptors that name the bar, not a count (real callouts:
+    # "#3 CLOSED TIES SPACED @ 6\" O.C.", "#3 CIRCULAR TIES @ 12\" O.C. MAX",
+    # "#3 REBAR HOOPS 6\" OC").
+    "closed", "circular", "rebar", "spaced", "bar", "bars", "max", "maximum",
 }
 _LEN_RE  = re.compile(r"([\d.]+)\s*(?:\'|ft|feet|foot)|([\d.]+)\s*(?:\"|in\b|inch(?:es)?)?")
 _SIZE_RE = re.compile(r"#\s*(\d{1,2})")
@@ -111,8 +115,11 @@ _EXTRA_RE = re.compile(
     rf"top\s*(?:and|&|/)\s*bot)", re.I)
 _SPACING_RE = re.compile(r"@\s*([\d.]+)\s*(?:\"|in\b|inch(?:es)?)?\s*(?:oc|o\.c\.?)?", re.I)
 _AT_SPACING_RE = re.compile(r"\bat\s+([\d.]+)\s*(?:\"|in\b|inch(?:es)?)?\s*(?:oc|o\.c\.?)", re.I)
+# "#3 REBAR HOOPS 6\" OC" -- a spacing written without "@" or "at": the number
+# must carry an inch unit and be followed by OC.
+_OC_SPACING_RE = re.compile(r"(?<![\d./])([\d.]+)\s*(?:\"|in\b|inch(?:es)?)\s*(?:oc|o\.c\.?)", re.I)
 _DEPTH_RE = re.compile(
-    r"(?:in|for|within|over)\s+(?:the\s+)?top\s+([\d.]+)\s*"
+    r"(?:in|for|within|over|at)\s+(?:the\s+)?(?:top|first)\s+([\d.]+)\s*"
     r"(\'|ft|feet|foot|\"|in\b|inch(?:es)?)?", re.I)
 _LEAD_COUNT_RE = re.compile(r"^\s*(\d+)\s*(?=#|\s|[a-z@])", re.I)
 # A run-on clause boundary: the connective, then the start of a new zone (a
@@ -172,7 +179,8 @@ def _parse_clause(tok: str, i: int) -> tuple[int | None, float] | None:
             raise RingScheduleError(f"zone {i}: '{w}' is not a ring count")
 
     depth_m   = _DEPTH_RE.search(tok)
-    spacing_m = _SPACING_RE.search(tok) or _AT_SPACING_RE.search(tok)
+    spacing_m = (_SPACING_RE.search(tok) or _AT_SPACING_RE.search(tok)
+                 or _OC_SPACING_RE.search(tok))
     count_m   = _LEAD_COUNT_RE.match(tok)
 
     depth   = _to_inches(depth_m.group(1), depth_m.group(2)) if depth_m else None

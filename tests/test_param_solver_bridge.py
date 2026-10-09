@@ -196,14 +196,18 @@ def _cage_params(**over):
 def test_cage_bridge_reads_nested_count_size_and_spacing():
     dims = params_to_solver_dims("CAGE_DRILLED_PIER", _cage_params())
     prov = dims.pop("_provenance")
+    evidence = dims.pop("_evidence")
     assert dims == {
         "cage_depth_ft": 5.0,
         "hole_diameter_ft": 3.0,
         "vert_bar_size": "#5",
         "vert_count": 8,
-        "ring_spacing_in": 16.0,
+        # The ring note is read by the Classic engine's own callout reader
+        # into its ring_schedule (it replaces the single structured spacing).
+        "ring_schedule": "bal@16",
         "ring_bar_size": "#4",          # now passed on: the Classic engine takes it
     }
+    assert evidence == {"ring_schedule": '#4 RINGS @ 16" O.C.'}
     assert all(prov[k] == "OBSERVED" for k in dims)
     assert archetype_for_plan("CAGE_DRILLED_PIER") == "drilled_shaft_cage"
 
