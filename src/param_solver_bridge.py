@@ -199,7 +199,10 @@ _MIXED_IN_RE = re.compile(r"^\s*(\d+)[\s-]+(\d+)\s*/\s*(\d+)\s*(?:\"|in\b|inch)"
 
 def _dim_in(raw: Any) -> Optional[float]:
     """Inches, reading a mixed fraction ("2 1/2\" CLR", "2-1/2\"") that
-    normalize_dim would truncate to the whole number."""
+    normalize_dim would truncate to the whole number. Accepts the optional
+    object form {"verbatim", "authority", "source_ref", ...} too."""
+    if isinstance(raw, dict):
+        raw = raw.get("verbatim") or raw.get("value")
     m = _MIXED_IN_RE.match(str(raw or ""))
     if m:
         return int(m.group(1)) + int(m.group(2)) / int(m.group(3))
@@ -311,6 +314,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             continue
         out[key] = round(val, 2)
         prov[key] = "OBSERVED"
+        _record_authority(out, key, raw)
     if "cover_in" not in out:
         for note in params.get("cover_notes") or []:
             # A note naming the top or bottom is a clearance, not side cover.
@@ -352,6 +356,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         if v is not None and v > 0:
             out[key] = round(v / 12.0, 4) if unit == "ft" else round(v, 2)
             prov[key] = "OBSERVED"
+        _record_authority(out, key, params.get(field), unit)   # also when only candidates exist
     longs = _first_mat(params.get("longitudinal_bars"))
     if longs:
         size = str(longs.get("bar_size") or "").strip()
@@ -394,6 +399,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             out.setdefault("_evidence", {})[key] = f"drawing states {field}={raw!r}; outside engine range {lo:g}-{hi:g} in"
             continue
         out[key], prov[key] = round(val, 2), "OBSERVED"
+        _record_authority(out, key, raw)
     if "cover_in" not in out and prov.get("cover_in") != "UNRESOLVED":
         for note in params.get("cover_notes") or []:
             if re.search(r"\b(top|bot|bottom)\b", str(note), re.I):
@@ -419,6 +425,35 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         out["_ambiguities"] = ambig
     out["_provenance"] = prov
     return out
+
+
+_AUTH_KEYS = ("authority", "source_ref", "approval_ref", "candidates")
+
+
+def _record_authority(out: Dict[str, Any], key: str, raw: Any, unit: str = "in") -> None:
+    """
+    Optional dimension-authority metadata (src/dimension_authority.py). A
+    dimension may arrive as {"verbatim", "authority", "source_ref",
+    "approval_ref", "candidates": [...]}; plain strings carry none (UNKNOWN).
+    """
+    if not isinstance(raw, dict) or not any(k in raw for k in _AUTH_KEYS):
+        return
+    if any(k in raw for k in ("authority", "source_ref", "approval_ref")):
+        out.setdefault("_authority", {})[key] = {
+            "authority": raw.get("authority"), "source_ref": raw.get("source_ref"),
+            "approval_ref": raw.get("approval_ref"), "verbatim": raw.get("verbatim")}
+    cands = []
+    for c in raw.get("candidates") or []:
+        if not isinstance(c, dict):
+            continue
+        v = _dim_in(c.get("verbatim") if c.get("verbatim") is not None else c.get("value"))
+        if v is None:
+            continue
+        cands.append({"value": round(v / 12.0, 4) if unit == "ft" else round(v, 2),
+                      "verbatim": c.get("verbatim"), "authority": c.get("authority"),
+                      "source_ref": c.get("source_ref"), "approval_ref": c.get("approval_ref")})
+    if cands:
+        out.setdefault("_candidates", {})[key] = cands
 
 
 # Per-plan builders for inputs beyond the flat alias map (nested schema reads).
@@ -462,7 +497,13 @@ def params_to_solver_dims(plan_code: str, params: Dict[str, Any]) -> Dict[str, A
                 )
             continue
         dims[solver_key] = round(inches / 12.0, 4) if unit == "ft" else round(inches, 2)
+    for solver_key, (param_name, unit) in mapping.items():
+        _record_authority(dims, solver_key, params.get(param_name), unit)
     extras = _EXTRA_BUILDERS.get(plan_code)
     if extras:
-        dims.update(extras(params))
+        more = extras(params)
+        for k in ("_authority", "_candidates"):
+            if k in more and k in dims:
+                dims[k].update(more.pop(k))
+        dims.update(more)
     return dims

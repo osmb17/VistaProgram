@@ -391,6 +391,7 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "structure_label": b.structure_label, "engine": p.get("engine"),
             "contract_version": p.get("contract_version"), "inputs": p.get("inputs"),
             "provenance": p.get("provenance"), "engine_warnings": p.get("engine_warnings"),
+            "dimension_authority": p.get("dimension_authority"),
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
         })
         s["rows"].append([

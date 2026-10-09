@@ -45,6 +45,9 @@ TEMPLATE_FIELDS = (
     "pedestal_link_source", "brace_count", "brace_type", "brace_step_factor", "has_confinement_zone",
 )
 
+DIMENSION_FIELDS = ("section_width_in", "section_depth_in", "cage_length_ft", "top_clear_in", "bot_clear_in",
+                    "cover_in", "tie_spacing_in", "tie_ear_in")
+
 _LONGS, _TIES, _BRACES = "rule_rect_cage_longs", "rule_rect_cage_ties", "rule_rect_cage_braces"
 
 # Missing field → (engine default, class, rows affected, why). Labels only; the
@@ -66,6 +69,11 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     dims = dict(dims or {})
     prov_in = dict(dims.pop("_provenance", None) or {})
     evidence = dict(dims.pop("_evidence", None) or {})
+    # Dimension authority (DESIGN / MARKUP / APPROVED_REVISION / UNKNOWN): who
+    # set each dimension, and whether it may govern. CONFLICT values are
+    # dropped here (a required one refuses); provisional markups run flagged.
+    from src.dimension_authority import apply_authority
+    dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     if missing:
         raise ValueError(f"rect cage contract: required facts missing: {missing}")
@@ -115,7 +123,19 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                             "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
                             "affects": list(amb.get("affects") or [_TIES]), "why": amb.get("why")})
 
-    return {"contract_version": CONTRACT_VERSION, "plan_code": PLAN_CODE,
+    from src.dimension_authority import RESOLVED as _AUTH_RESOLVED, provenance_extras, summarize
+    for f, r in authority.items():
+        pv = provenance.setdefault(f, {"class": UNRESOLVED, "value": None, "evidence": None})
+        pv.update(provenance_extras(r))
+        if r["resolution"] != _AUTH_RESOLVED:
+            pv["class"] = UNRESOLVED if r["resolution"] == "CONFLICT" else pv["class"]
+            assumptions.append({"field": f, "value": r["value"], "class": UNRESOLVED,
+                                "affects": list((_LONGS, _TIES, _BRACES)),
+                                "why": f"{r['resolution'].lower()} dimension ({r['authority']}"
+                                       + (f", {r['source_ref']}" if r["source_ref"] else "")
+                                       + f"): {r['why']}"})
+
+    return {"contract_version": CONTRACT_VERSION, "dimension_authority": summarize(authority), "plan_code": PLAN_CODE,
             "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
             "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
 

@@ -49,6 +49,9 @@ PROVENANCE_CLASSES = (OBSERVED, INFERRED, COMPANY_STANDARD, UNRESOLVED)
 # Fields the engine cannot run without. Missing → the solver refuses (matches
 # below MID_CONF) instead of inventing a value.
 REQUIRED_FIELDS = ("cage_depth_ft", "hole_diameter_ft", "vert_bar_size", "vert_count", "ring_bar_size")
+# Dimension-bearing fields that carry source authority (src/dimension_authority.py).
+DIMENSION_FIELDS = ("cage_depth_ft", "hole_diameter_ft", "top_clear_in", "bot_clear_in", "cover_in",
+                    "ring_spacing_in")
 
 # Template input names (vistadetail/engine/templates/cage.py, upstream v3.0).
 TEMPLATE_FIELDS = (
@@ -108,6 +111,11 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     dims = dict(dims or {})
     prov_in = dict(dims.pop("_provenance", None) or {})
     evidence = dict(dims.pop("_evidence", None) or {})
+    # Dimension authority (DESIGN / MARKUP / APPROVED_REVISION / UNKNOWN): who
+    # set each dimension, and whether it may govern. CONFLICT values are
+    # dropped here (a required one refuses); provisional markups run flagged.
+    from src.dimension_authority import apply_authority
+    dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     has_conf = bool(dims.pop("has_confinement_zone", False))
 
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
@@ -174,8 +182,20 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 
     # Values the contract assumed with a COMPANY_STANDARD default are left to
     # the engine's own default (not passed), so the engine stays the authority.
+    from src.dimension_authority import RESOLVED as _AUTH_RESOLVED, provenance_extras, summarize
+    for f, r in authority.items():
+        pv = provenance.setdefault(f, {"class": UNRESOLVED, "value": None, "evidence": None})
+        pv.update(provenance_extras(r))
+        if r["resolution"] != _AUTH_RESOLVED:
+            pv["class"] = UNRESOLVED if r["resolution"] == "CONFLICT" else pv["class"]
+            assumptions.append({"field": f, "value": r["value"], "class": UNRESOLVED,
+                                "affects": list((_VERTS, _RINGS, _BRACES)),
+                                "why": f"{r['resolution'].lower()} dimension ({r['authority']}"
+                                       + (f", {r['source_ref']}" if r["source_ref"] else "")
+                                       + f"): {r['why']}"})
+
     return {
-        "contract_version": CONTRACT_VERSION,
+        "contract_version": CONTRACT_VERSION, "dimension_authority": summarize(authority),
         "plan_code": PLAN_CODE,
         "inputs": inputs,
         "provenance": provenance,
@@ -246,6 +266,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
                    "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
                    "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT},
         "contract_version": contract["contract_version"],
+        "dimension_authority": contract.get("dimension_authority"),
         "inputs": dict(contract["inputs"]),
         "provenance": contract["provenance"],
         "assumptions": affected,

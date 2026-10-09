@@ -1,0 +1,175 @@
+"""
+Dimension authority — who set a dimension, and whether it may govern fabrication.
+
+Three independent concepts (never merged):
+
+  provenance   OBSERVED | INFERRED | COMPANY_STANDARD | UNRESOLVED   (how we know it; existing)
+  authority    DESIGN | MARKUP | APPROVED_REVISION | UNKNOWN          (who set it)
+  resolution   RESOLVED | CONFLICT | UNRESOLVED                       (can one value govern?)
+
+Rules (a value "governs" when it may drive fabrication without review):
+  * DESIGN governs. Two different DESIGN values -> CONFLICT.
+  * APPROVED_REVISION governs only with a cited approval_ref; it then outranks
+    DESIGN. Without approval_ref it is just a claim: provisional, like a markup.
+    Approval is never inferred from handwriting, colour, a cloud or recency.
+  * MARKUP never overrides DESIGN. With no governing source a single markup
+    value is kept as a PROVISIONAL candidate (resolution UNRESOLVED) until a
+    detailer explicitly accepts it.
+  * Different candidate values with nothing governing -> CONFLICT; no value is
+    chosen and every candidate is preserved.
+  * UNKNOWN (legacy inputs with no authority metadata) keeps working as before
+    but is never promoted: the result reports approval_ready = False.
+
+Inputs, all optional and backward compatible, carried in solver dims:
+  _authority  {field: {"authority", "source_ref", "approval_ref", "verbatim"}}   the dims value's source
+  _candidates {field: [{"value", "authority", "source_ref", "approval_ref", "verbatim"}, ...]}  competing values
+  _accepted   {field: {"value", "accepted_by", "note"}}   explicit detailer acceptance of one candidate
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+DESIGN = "DESIGN"
+MARKUP = "MARKUP"
+APPROVED_REVISION = "APPROVED_REVISION"
+UNKNOWN = "UNKNOWN"
+AUTHORITIES = (DESIGN, MARKUP, APPROVED_REVISION, UNKNOWN)
+
+RESOLVED = "RESOLVED"
+CONFLICT = "CONFLICT"
+UNRESOLVED = "UNRESOLVED"
+
+
+def _num(v: Any) -> Any:
+    try:
+        return round(float(v), 4)
+    except (TypeError, ValueError):
+        return v
+
+
+def _candidate(value: Any, meta: Optional[Dict[str, Any]], origin: str) -> Dict[str, Any]:
+    meta = dict(meta or {})
+    auth = str(meta.get("authority") or UNKNOWN).upper()
+    if auth not in AUTHORITIES:
+        auth = UNKNOWN
+    c = {"value": value, "verbatim": meta.get("verbatim"), "authority": auth,
+         "source_ref": meta.get("source_ref"), "approval_ref": meta.get("approval_ref") or None,
+         "origin": origin}
+    if auth == APPROVED_REVISION and not c["approval_ref"]:
+        c["note"] = "revision claimed without a cited approval; treated as provisional"
+    return c
+
+
+def _distinct(cands: Sequence[Dict[str, Any]]) -> List[Any]:
+    out: List[Any] = []
+    for c in cands:
+        if _num(c["value"]) not in [_num(v) for v in out]:
+            out.append(c["value"])
+    return out
+
+
+def resolve_field(field: str, cands: List[Dict[str, Any]],
+                  accepted: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Decide what (if anything) governs `field` from its candidates."""
+    res: Dict[str, Any] = {"field": field, "candidates": cands, "value": None, "authority": UNKNOWN,
+                           "source_ref": None, "approval_ref": None, "verbatim": None,
+                           "resolution": UNRESOLVED, "governing": False, "provisional": False,
+                           "accepted_by": None, "why": ""}
+
+    def _take(c, resolution, governing, provisional, why):
+        res.update(value=c["value"], authority=c["authority"], source_ref=c["source_ref"],
+                   approval_ref=c["approval_ref"], verbatim=c["verbatim"], resolution=resolution,
+                   governing=governing, provisional=provisional, why=why)
+        return res
+
+    approved = [c for c in cands if c["authority"] == APPROVED_REVISION and c["approval_ref"]]
+    design = [c for c in cands if c["authority"] == DESIGN]
+    for tier, label in ((approved, "approved revision"), (design, "design dimension")):
+        if not tier:
+            continue
+        vals = _distinct(tier)
+        if len(vals) > 1:
+            res.update(resolution=CONFLICT, why=f"{len(vals)} different {label} values: {vals}")
+            return res
+        others = [c for c in cands if c not in tier and _num(c["value"]) != _num(vals[0])]
+        why = f"{label} governs" + (f"; differing candidates kept for review: "
+                                     f"{[(c['authority'], c['value']) for c in others]}" if others else "")
+        return _take(tier[0], RESOLVED, True, False, why)
+
+    # Nothing governing: markups, unapproved revisions, unknown-authority values.
+    vals = _distinct(cands)
+    if accepted is not None:
+        hit = next((c for c in cands if _num(c["value"]) == _num(accepted.get("value"))), None)
+        if hit is not None and accepted.get("accepted_by"):
+            r = _take(hit, RESOLVED, True, False,
+                      f"{hit['authority']} value accepted by {accepted['accepted_by']}"
+                      + (f" ({accepted['note']})" if accepted.get("note") else ""))
+            r["accepted_by"] = accepted["accepted_by"]
+            return r
+    if len(vals) > 1:
+        res.update(resolution=CONFLICT,
+                   why=f"competing values with no governing source: "
+                       f"{[(c['authority'], c['value'], c['source_ref']) for c in cands]}")
+        return res
+    if not cands:
+        return res
+    if all(c["authority"] == UNKNOWN for c in cands):
+        # Legacy input: runs as before, never promoted to design authority.
+        return _take(cands[0], RESOLVED, True, False, "authority not recorded (legacy input)")
+    c = next(c for c in cands if c["authority"] != UNKNOWN)
+    return _take(c, UNRESOLVED, False, True,
+                 f"{c['authority'].lower().replace('_', ' ')} value is evidence, not approval; "
+                 f"provisional until a detailer accepts it")
+
+
+def apply_authority(dims: Dict[str, Any], fields: Sequence[str],
+                    required: Sequence[str]) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """
+    Resolve every dimension field in `fields`. Returns (dims, report):
+    dims carries the value to run with (governing or provisional) and loses
+    CONFLICT values; report maps field -> resolution. A CONFLICT on a required
+    field raises ValueError listing every candidate (nothing is chosen).
+    """
+    dims = dict(dims)
+    meta = dict(dims.pop("_authority", None) or {})
+    extra = dict(dims.pop("_candidates", None) or {})
+    accepted = dict(dims.pop("_accepted", None) or {})
+    report: Dict[str, Dict[str, Any]] = {}
+    for f in fields:
+        cands: List[Dict[str, Any]] = []
+        if dims.get(f) not in (None, ""):
+            cands.append(_candidate(dims[f], meta.get(f), "dims"))
+        for c in extra.get(f) or []:
+            if isinstance(c, dict) and c.get("value") not in (None, ""):
+                cands.append(_candidate(c["value"], c, "candidate"))
+        if not cands:
+            continue
+        r = resolve_field(f, cands, accepted.get(f))
+        report[f] = r
+        if r["resolution"] == CONFLICT:
+            dims.pop(f, None)
+            if f in required:
+                raise ValueError(f"dimension authority: {f} is in CONFLICT ({r['why']}); "
+                                 f"no value chosen")
+        else:
+            dims[f] = r["value"]
+    return dims, report
+
+
+def summarize(report: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    blocking = [f for f, r in report.items() if r["resolution"] != RESOLVED]
+    unknown = [f for f, r in report.items() if r["resolution"] == RESOLVED and r["authority"] == UNKNOWN]
+    return {"approval_ready": not blocking and not unknown, "blocking": blocking, "unknown_authority": unknown,
+            "fields": {f: {k: r[k] for k in ("value", "authority", "resolution", "source_ref", "approval_ref",
+                                             "provisional", "accepted_by", "why")}
+                       for f, r in report.items()}}
+
+
+def provenance_extras(r: Dict[str, Any]) -> Dict[str, Any]:
+    """Keys added to a contract provenance entry for a dimension field."""
+    return {"authority": r["authority"], "resolution": r["resolution"], "source_ref": r["source_ref"],
+            "approval_ref": r["approval_ref"], "verbatim": r["verbatim"], "provisional": r["provisional"],
+            "accepted_by": r["accepted_by"],
+            "candidates": [{k: c.get(k) for k in ("value", "authority", "source_ref", "approval_ref", "verbatim", "note")}
+                           for c in r["candidates"]]}
