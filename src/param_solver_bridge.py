@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .param_extract import normalize_dim
 
@@ -81,6 +81,7 @@ _PLAN_PARAM_MAP: Dict[str, Tuple[str, Dict[str, Tuple[str, str]]]] = {
             "T_in": ("wall_thickness", "in"),
         },
     ),
+    "CAGE_RECTANGULAR": ("rectangular_cage", {}),   # all reads in _rect_cage_extras
     "CAGE_DRILLED_PIER": (
         "drilled_shaft_cage",
         {
@@ -330,10 +331,101 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+_PAREN_COUNT_RE = re.compile(r"\((\d{1,3})\)(?!\s*[\"'])")
+_TOP_BAND_RE = re.compile(r"\(?(\d+)\)?\s*(?:extra\s+)?(?:#\s*\d+\s*)?(?:ties?|stirrups?|hoops?)?\s*"
+                          r"(?:within|in|at)\s+(?:the\s+)?top\s+([\d.]+)\s*(?:\"|in\b)", re.I)
+
+
+def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Nested reads for the rectangular cage → Classic Rectangular Cage contract
+    (src/rect_cage_engine.py). Same rules as the circular cage: counts only when
+    stated, clearances only when dimensioned, provenance on every fact, and the
+    engine's T1/T2 tie chart never inferred here (left UNRESOLVED by the contract).
+    """
+    out: Dict[str, Any] = {}
+    prov: Dict[str, str] = {}
+    ambig: List[Dict[str, Any]] = []
+    for key, field, unit in (("section_width_in", "section_width", "in"), ("section_depth_in", "section_depth", "in"),
+                             ("cage_length_ft", "cage_length", "ft")):
+        v = _dim_in(params.get(field))
+        if v is not None and v > 0:
+            out[key] = round(v / 12.0, 4) if unit == "ft" else round(v, 2)
+            prov[key] = "OBSERVED"
+    longs = _first_mat(params.get("longitudinal_bars"))
+    if longs:
+        size = str(longs.get("bar_size") or "").strip()
+        if size:
+            out["long_bar_size"], prov["long_bar_size"] = size, "OBSERVED"
+        count = _stated_count(longs)
+        if count is None:
+            m = _PAREN_COUNT_RE.search(str(longs.get("verbatim") or ""))   # "#6 VERT, TYP OF (12)"
+            count = int(m.group(1)) if m else None
+        if count is not None:
+            out["long_count"], prov["long_count"] = count, "OBSERVED"
+    ties = _first_mat(params.get("ties"))
+    if ties:
+        size = str(ties.get("bar_size") or "").strip()
+        if size:
+            out["tie_bar_size"], prov["tie_bar_size"] = size, "OBSERVED"
+        spacing = normalize_dim(ties.get("spacing"))
+        if spacing is not None and spacing > 0:
+            out["tie_spacing_in"], prov["tie_spacing_in"] = round(spacing, 2), "OBSERVED"
+        text = " ".join(str(t.get(k) or "") for t in (params.get("ties") or []) if isinstance(t, dict)
+                        for k in ("verbatim", "distribution"))
+        m = _TOP_BAND_RE.search(text)
+        if m and int(m.group(1)) == 2 and abs(float(m.group(2)) - 5.0) < 1e-6:
+            out["has_confinement_zone"], prov["has_confinement_zone"] = 1, "OBSERVED"
+        elif m:
+            # The engine only models "2 extra ties within the top 5\"".
+            ambig.append({"field": "has_confinement_zone", "class": "UNRESOLVED",
+                          "why": f"top tie band \"{m.group(0).strip()}\" is not the engine's 2-in-top-5\" pattern; not modelled"})
+            out["has_confinement_zone"], prov["has_confinement_zone"] = 0, "UNRESOLVED"
+        else:
+            out["has_confinement_zone"], prov["has_confinement_zone"] = 0, "INFERRED"   # no top band stated
+    for field, key, lo, hi in (("top_clear", "top_clear_in", 0.0, 12.0), ("bottom_clear", "bot_clear_in", 0.0, 12.0),
+                               ("side_cover", "cover_in", 1.5, 4.0), ("tie_ear", "tie_ear_in", 0.0, 8.0)):
+        raw = params.get(field)
+        if raw in (None, ""):
+            continue
+        val = _dim_in(raw)
+        if val is None or not (lo <= val <= hi):
+            prov[key] = "UNRESOLVED"
+            out.setdefault("_evidence", {})[key] = f"drawing states {field}={raw!r}; outside engine range {lo:g}-{hi:g} in"
+            continue
+        out[key], prov[key] = round(val, 2), "OBSERVED"
+    if "cover_in" not in out and prov.get("cover_in") != "UNRESOLVED":
+        for note in params.get("cover_notes") or []:
+            if re.search(r"\b(top|bot|bottom)\b", str(note), re.I):
+                continue
+            cov = _dim_in(note)
+            if cov is not None and 1.5 <= cov <= 4.0:
+                out["cover_in"], prov["cover_in"] = round(cov, 2), "INFERRED"
+                break
+    # "FOR ... HOOKS, LAPS, AND COVER, SEE (1/S3.1)": the facts live on a
+    # referenced detail. Anything it governs that was not dimensioned here is
+    # UNRESOLVED (missing referenced detail), not a silent company default.
+    for note in params.get("notes") or []:
+        t = str(note or "")
+        if re.search(r"\bsee\b", t, re.I) and re.search(r"\b(cover|hooks?|bends?|laps?)\b", t, re.I):
+            governed = ["cover_in", "top_clear_in", "bot_clear_in"] if re.search(r"\bcover\b", t, re.I) else []
+            if re.search(r"\b(hooks?|bends?)\b", t, re.I):
+                governed.append("tie_ear_in")
+            for key in governed:
+                if key not in out and key not in prov:
+                    prov[key] = "UNRESOLVED"
+                    out.setdefault("_evidence", {})[key] = f"deferred to a referenced detail: \"{t.strip()}\""
+    if ambig:
+        out["_ambiguities"] = ambig
+    out["_provenance"] = prov
+    return out
+
+
 # Per-plan builders for inputs beyond the flat alias map (nested schema reads).
 _EXTRA_BUILDERS = {
     "VISTA_RECT_VAULT": _rect_vault_extras,
     "CAGE_DRILLED_PIER": _cage_extras,
+    "CAGE_RECTANGULAR": _rect_cage_extras,
 }
 
 

@@ -35,6 +35,8 @@ def _register() -> None:
     try:
         from src.parametric_plans import register_solver
         register_solver(CircularCageSolver())
+        from src.rect_cage_engine import RectangularCageSolver
+        register_solver(RectangularCageSolver())
     except ImportError:
         pass  # parametric_plans not available (e.g. standalone test)
 

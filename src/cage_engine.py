@@ -86,6 +86,10 @@ _SHAPE_MAP = {
     "U": {"shape_type": "u_bar", "bar_shape": "u_bar", "bend_type": "u_bar"},
     "SPI": {"shape_type": "continuous_spiral", "bar_shape": "spiral", "bend_type": "spiral"},
     "Rng": {"shape_type": "circular_hoop", "bar_shape": "ring", "bend_type": "ring"},
+    # A Classic "Rect" is a closed tie with hook ears (T1/T2 chart). PRO's
+    # "rectangular_hoop" routing key means a LAPPED hoop (2(A+B)+lap), which this
+    # is not, so no legacy routing key is claimed; the payload carries the truth.
+    "Rect": {"shape_type": None, "bar_shape": "closed_tie", "bend_type": "closed_tie"},
     "Z": {"shape_type": "z_bar", "bar_shape": "z_bar", "bend_type": "z_bar"},
 }
 
@@ -129,6 +133,13 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         assumptions.append({"field": field, "value": value, "class": cls, "affects": list(affects), "why": why})
 
     for field, (value, cls, affects, why) in _ASSUMABLE.items():
+        if field in inputs and provenance[field]["class"] in (UNRESOLVED, COMPANY_STANDARD):
+            pv = provenance[field]
+            assumptions.append({"field": field, "value": pv["value"], "class": pv["class"],
+                                "affects": list(affects),
+                                "why": f"{field}={pv['value']!r} supplied as {pv['class']}"
+                                       + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
+            continue
         if field not in inputs:
             if str(prov_in.get(field) or "").upper() == UNRESOLVED:
                 # The drawing addressed it but no usable value reached the engine.
@@ -176,15 +187,18 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 # Engine run
 # ---------------------------------------------------------------------------
 
-def run_classic_engine(inputs: Dict[str, Any]) -> Tuple[list, List[Dict[str, str]]]:
-    """Run the re-vendored Circular Cage through the upstream-parity pipeline."""
+def run_classic_engine(inputs: Dict[str, Any], template: Any = None) -> Tuple[list, List[Dict[str, str]]]:
+    """Run a re-vendored Classic cage template (Circular by default) through the
+    upstream-parity pipeline."""
     from vistadetail.engine.classic_parity import generate_barlist_classic
     from vistadetail.engine.reasoning_logger import ReasoningLogger
-    from vistadetail.engine.templates.cage import CageTemplate
+    if template is None:
+        from vistadetail.engine.templates.cage import CageTemplate
+        template = CageTemplate()
 
     log = ReasoningLogger(None)
     with contextlib.redirect_stdout(io.StringIO()):
-        rows = generate_barlist_classic(CageTemplate(), dict(inputs), log)
+        rows = generate_barlist_classic(template, dict(inputs), log)
     warnings = [
         {"message": str(msg), "detail": str(detail or ""), "source": str(src or "")}
         for (_ts, tag, msg, detail, src) in log.get_lines()
@@ -227,7 +241,8 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         "fmt": {"length": fmt_inches(row.length_in), "legs": legs},
         "weight_lb": round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2),
         "bend_dims_required": list(dims_for(row.bend_type)) if row.bend_type else [],
-        "engine": {"template": "Circular Cage", "template_version": "3.0",
+        "engine": {"template": contract.get("template", "Circular Cage"),
+                   "template_version": contract.get("template_version", "3.0"),
                    "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
                    "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT},
         "contract_version": contract["contract_version"],

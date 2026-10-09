@@ -8,7 +8,12 @@
     "vistadetail/engine/rules/cage_rules.py": "441172dc141022399fc5efb7677179a883d52589404d073f69552eee8dcee278",
     "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
     "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b",
-    "vistadetail/engine/rules/cage_lingo.py": "ce92504e677812bf99fc08acaf2a1607da7277463f35cbd086b67390287e3179"
+    "vistadetail/engine/rules/cage_lingo.py": "ce92504e677812bf99fc08acaf2a1607da7277463f35cbd086b67390287e3179",
+    "vistadetail/engine/templates/rectangular_cage.py": "8bf0a75896b4ab48350ee63f27edfac9ab1994d97bb22262da11569aef70e31b",
+    "vistadetail/engine/rules/rectangular_cage_rules.py": "0133f9c89309d99b76d60d13fd72b21750fbb9d5e48821f9d37e090f8ce3cfbb",
+    "vistadetail/engine/pedestal_link.py": "30e405b3029de450644227c33094d1598c5bf3bd5dc68c76119f694d81fdb041",
+    "vistadetail/engine/mat_hooks.py": "af09398ce7066cc704bbf60163ace09eac9f11f1a45449be00d161aab8dd85df",
+    "vistadetail/engine/estimator_policy.py": "b3bdeb92472519a30da0bcdbeec51a4be3f4990c9d1d22c67ab7cead0ecbf374"
   },
   "partial_copies": {
     "vistadetail/engine/classic_parity.py": [
@@ -20,8 +25,9 @@
     ]
   },
   "local_edits": {
-    "vistadetail/engine/rules/__init__.py": "registry: rule_cage_hoops_confinement -> rule_cage_rack_braces",
-    "vistadetail/engine/calculator.py": "_REF_MAP cage entries only"
+    "vistadetail/engine/rules/__init__.py": "registry: rule_cage_hoops_confinement -> rule_cage_rack_braces; + rectangular cage rules",
+    "vistadetail/engine/calculator.py": "_REF_MAP cage entries only; + Rect cage _REF_MAP entries",
+    "vistadetail/engine/classic_parity.py": "UPSTREAM_PARITY_TEMPLATES += Rectangular Cage"
   },
   "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them.",
   "file_commits": {
@@ -29,7 +35,12 @@
     "vistadetail/engine/rules/cage_rules.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
     "vistadetail/engine/schema.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
     "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
-    "vistadetail/engine/rules/cage_lingo.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1"
+    "vistadetail/engine/rules/cage_lingo.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
+    "vistadetail/engine/templates/rectangular_cage.py": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9",
+    "vistadetail/engine/rules/rectangular_cage_rules.py": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9",
+    "vistadetail/engine/pedestal_link.py": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9",
+    "vistadetail/engine/mat_hooks.py": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9",
+    "vistadetail/engine/estimator_policy.py": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9"
   },
   "history": [
     {
@@ -58,6 +69,19 @@
       "files": [
         "vistadetail/engine/rules/cage_rules.py",
         "vistadetail/engine/rules/cage_lingo.py (newly vendored)"
+      ]
+    },
+    {
+      "date": "2026-10-09",
+      "fix": "Cage Phase B \u2014 rectangular cage route; end clears as inputs",
+      "upstream_commit": "d6d2c41b0009c4b9cd56dc03b4c1b6aa1bf5aaf9",
+      "upstream_branch": "cage/effective-spacing-validation (RebarGenerator; not merged into main)",
+      "files": [
+        "templates/rectangular_cage.py",
+        "rules/rectangular_cage_rules.py",
+        "pedestal_link.py",
+        "mat_hooks.py (all newly vendored)",
+        "estimator_policy.py (newly vendored; needed by mat_hooks for hooked longs)"
       ]
     }
   ]

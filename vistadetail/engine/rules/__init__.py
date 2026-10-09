@@ -102,6 +102,13 @@ from vistadetail.engine.rules.cage_rules import (
     rule_cage_rack_braces,
     rule_validate_cage,
 )
+# Rectangular Cage (upstream RebarGenerator, vendored 2026-10-09)
+from vistadetail.engine.rules.rectangular_cage_rules import (
+    rule_rect_cage_longs,
+    rule_rect_cage_ties,
+    rule_rect_cage_braces,
+    rule_validate_rect_cage,
+)
 from vistadetail.engine.rules.collar_rules import (
     rule_collar_long_bars,
     rule_collar_short_bars,
@@ -340,6 +347,10 @@ RULE_REGISTRY: dict = {
     "rule_cage_verticals":           rule_cage_verticals,
     "rule_cage_hoops_standard":      rule_cage_hoops_standard,
     "rule_cage_rack_braces":         rule_cage_rack_braces,
+    "rule_rect_cage_longs":          rule_rect_cage_longs,
+    "rule_rect_cage_ties":           rule_rect_cage_ties,
+    "rule_rect_cage_braces":         rule_rect_cage_braces,
+    "rule_validate_rect_cage":       rule_validate_rect_cage,
     "rule_validate_cage":            rule_validate_cage,
     # Concrete Pipe Collar
     "rule_collar_long_bars":         rule_collar_long_bars,

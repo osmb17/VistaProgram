@@ -3345,8 +3345,8 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
         "bar_mark": row.get("mark") or "",
         "bar_type": "fixed_qty",
         "shape_type": callout.get("shape_type"),
-        "bar_shape": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring"}.get(shape, str(shape or "").lower()),
-        "bend_type": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring"}.get(shape, str(shape or "").lower()),
+        "bar_shape": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring", "Rect": "closed_tie"}.get(shape, str(shape or "").lower()),
+        "bend_type": {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring", "Rect": "closed_tie"}.get(shape, str(shape or "").lower()),
         # Classic bend-chart number verbatim ("" for straight → None).
         "bend_chart_type": row.get("bend_type") or None,
         # Legacy columns A/B/C/G = Classic legs A/B/C/G verbatim (same letters,
@@ -3401,10 +3401,17 @@ def _classic_engine_entry(
     inputs = (callouts[0][CLASSIC_ROW_KEY].get("inputs") or {})
     try:
         from vistadetail.engine.schema import fmt_inches
-        dims_display = (
-            f"hole {fmt_inches(float(inputs['hole_diameter_ft']) * 12)} dia x "
-            f"{fmt_inches(float(inputs['cage_depth_ft']) * 12)} deep"
-        )
+        if "section_width_in" in inputs:          # rectangular cage
+            dims_display = (
+                f"section {fmt_inches(float(inputs['section_width_in']))} x "
+                f"{fmt_inches(float(inputs['section_depth_in']))} x "
+                f"{fmt_inches(float(inputs['cage_length_ft']) * 12)} long"
+            )
+        else:
+            dims_display = (
+                f"hole {fmt_inches(float(inputs['hole_diameter_ft']) * 12)} dia x "
+                f"{fmt_inches(float(inputs['cage_depth_ft']) * 12)} deep"
+            )
     except Exception:
         dims_display = None
     return {

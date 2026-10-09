@@ -192,6 +192,36 @@ DRILLED_SHAFT_CAGE = _schema(
 )
 
 
+# ── rectangular_cage ───────────────────────────────────────────────────────
+# Mirrors vistadetail RectangularCageTemplate inputs (square/rect pier, column,
+# pedestal cage), with verbatim evidence. The engine's T1/T2 tie chart is not a
+# drawing label, so it is deliberately not asked for.
+
+RECTANGULAR_CAGE = _schema(
+    "rectangular_cage",
+    "Rectangular or square cage for a pier, column or pedestal: longitudinal "
+    "bars plus closed ties/stirrups. The solver computes tie legs from the "
+    "section and cover, tie count from spacing over the cage, and shop extras.",
+    {
+        "structure_label": {"type": "string"},
+        "section_width": {**DIM, "description": "section width, e.g. \"2'-6\\\"\""},
+        "section_depth": {**DIM, "description": "section depth, e.g. \"2'-6\\\"\""},
+        "cage_length": {**DIM, "description": "cage / pier length if dimensioned; leave empty if not shown"},
+        "longitudinal_bars": {"type": "array", "items": REBAR_CALLOUT,
+                              "description": "callouts like \"(12) #6 VERT\""},
+        "ties": {"type": "array", "items": REBAR_CALLOUT,
+                 "description": "tie/stirrup callouts, verbatim, e.g. \"#4 CLOSED STIRRUPS @ 12\\\" O.C.\""},
+        "top_clear": {**DIM, "description": "clear from top of pier to the ends of the longitudinal bars, only if dimensioned"},
+        "bottom_clear": {**DIM, "description": "clear from bottom of pier to the ends of the longitudinal bars, only if dimensioned"},
+        "side_cover": {**DIM, "description": "clear cover to the ties, only if dimensioned"},
+        "tie_ear": {**DIM, "description": "tie hook / ear length, only if dimensioned"},
+        "cover_notes": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}},
+    },
+    ["section_width", "section_depth", "longitudinal_bars", "ties"],
+)
+
+
 # ── equipment_pad ──────────────────────────────────────────────────────────
 # Mirrors vistadetail EquipmentPadTemplate inputs, with verbatim evidence.
 
@@ -228,6 +258,7 @@ EQUIPMENT_PAD = _schema(
 ARCHETYPE_PARAM_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "rect_vault": RECT_VAULT,
     "drilled_shaft_cage": DRILLED_SHAFT_CAGE,
+    "rectangular_cage": RECTANGULAR_CAGE,
     "equipment_pad": EQUIPMENT_PAD,
 }
 

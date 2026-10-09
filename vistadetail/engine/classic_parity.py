@@ -33,8 +33,8 @@ from vistadetail.engine.rules import RULE_REGISTRY
 from vistadetail.engine.schema import BarRow
 from vistadetail.engine.templates.base import BaseTemplate
 
-UPSTREAM_COMMIT = "2193179fcbcee9afe892fa625b8d0bd108405141"
-UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage"})
+UPSTREAM_COMMIT = "d6d2c41"  # latest cage-file commit; per-file commits in vistadetail/UPSTREAM_CAGE.json
+UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage", "Rectangular Cage"})
 
 
 def generate_barlist_classic(

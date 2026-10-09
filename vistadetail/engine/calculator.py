@@ -319,6 +319,10 @@ _REF_MAP: dict[str, str] = {
     "rule_cage_verticals":      "Circular cage — longitudinal bars",
     "rule_cage_hoops_standard": "Circular cage — rings",
     "rule_cage_rack_braces":    "Circular cage — rack braces",
+    # ── Rectangular Cage (upstream RebarGenerator, vendored 2026-10-09) ──
+    "rule_rect_cage_longs":            "Rect cage — longitudinal bars",
+    "rule_rect_cage_ties":             "Rect cage — closed ties",
+    "rule_rect_cage_braces":           "Rect cage — rack braces",
     # ── Concrete Pipe Collar ─────────────────────────────────────────────
     "rule_collar_long_bars":    "Pipe collar — longitudinal bars",
     "rule_collar_short_bars":   "Pipe collar — transverse bars",

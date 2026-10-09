@@ -1,0 +1,178 @@
+"""
+PRO rectangular cage contract → validated Classic Rectangular Cage engine.
+
+Same architecture as src/cage_engine.py (circular):
+
+    drawing facts → contract (OBSERVED / INFERRED / COMPANY_STANDARD / UNRESOLVED)
+                  → re-vendored RebarGenerator "Rectangular Cage" template + rules
+                    (vistadetail.engine.classic_parity, pinned in vistadetail/UPSTREAM_CAGE.json)
+                  → classic_engine_row (lossless) → calculator passthrough → BarRecord
+
+Rules for this contract:
+  * The drawing never names the engine's T1/T2 tie charts. tie_bend_type is
+    therefore never OBSERVED: a supplied value keeps the class it came with
+    (capped at INFERRED) and every tie row is flagged; a missing value runs
+    the engine default T1 as UNRESOLVED.
+  * End clears (top_clear_in / bot_clear_in) are inputs (upstream d6d2c41);
+    the old fixed 6" is only the labelled default (3" + 3").
+  * The 2 extra ties within the top 5" are added only when the drawing says
+    so; when the drawing is silent the engine default (add them) is labelled
+    UNRESOLVED and flagged rather than run as fact.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Tuple
+
+from src.cage_engine import (
+    CLASSIC_ROW_KEY, COMPANY_STANDARD, INFERRED, OBSERVED, PROVENANCE_CLASSES,
+    SOURCE_TAG, UNRESOLVED, _SHAPE_MAP, classic_payload, run_classic_engine,
+)
+
+PLAN_CODE = "CAGE_RECTANGULAR"
+CONTRACT_VERSION = "rect_cage_contract.v1"
+TEMPLATE_NAME, TEMPLATE_VERSION = "Rectangular Cage", "1.1"
+
+REQUIRED_FIELDS = ("section_width_in", "section_depth_in", "cage_length_ft", "long_bar_size",
+                   "long_count", "tie_bar_size", "tie_spacing_in")
+
+TEMPLATE_FIELDS = (
+    "section_width_in", "section_depth_in", "cage_length_ft", "long_bar_size", "long_count",
+    "long_hook_in", "tie_bar_size", "tie_spacing_in", "cover_in", "top_clear_in", "bot_clear_in",
+    "tie_ear_in", "tie_bend_type", "supporting_footing", "pedestal_top_above_grade_in",
+    "footing_bottom_below_grade_in", "footing_top_below_grade_in", "footing_thickness_in",
+    "footing_bottom_cover_in", "pedestal_top_cover_in", "footing_bottom_basis",
+    "pedestal_link_source", "brace_count", "brace_type", "brace_step_factor", "has_confinement_zone",
+)
+
+_LONGS, _TIES, _BRACES = "rule_rect_cage_longs", "rule_rect_cage_ties", "rule_rect_cage_braces"
+
+# Missing field → (engine default, class, rows affected, why). Labels only; the
+# engine's own defaults (templates/rectangular_cage.py) are what run.
+_ASSUMABLE: Dict[str, Tuple[Any, str, Tuple[str, ...], str]] = {
+    "cover_in": (3.0, COMPANY_STANDARD, (_TIES, _BRACES), "cover not stated; engine default 3\""),
+    "top_clear_in": (3.0, COMPANY_STANDARD, (_LONGS, _TIES), "top clear to longs not stated; engine default 3\""),
+    "bot_clear_in": (3.0, COMPANY_STANDARD, (_LONGS, _TIES), "bottom clear to longs not stated; engine default 3\""),
+    "tie_ear_in": (4.0, COMPANY_STANDARD, (_TIES,), "tie hook ears not stated; engine default 4\""),
+    "long_hook_in": (0.0, COMPANY_STANDARD, (_LONGS,), "long bar end hooks not stated; run straight"),
+    "tie_bend_type": ("T1", UNRESOLVED, (_TIES,), "closed-tie chart (T1/T2) not established by the drawing; engine default T1"),
+    "has_confinement_zone": (1.0, UNRESOLVED, (_TIES,), "extra ties in the top 5\" not stated; engine default adds 2"),
+    "brace_count": (2.0, COMPANY_STANDARD, (_BRACES,), "rack braces are a shop default, not a drawing item"),
+    "brace_type": ("U-bar", COMPANY_STANDARD, (_BRACES,), "rack brace shape is a shop default"),
+}
+
+
+def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
+    dims = dict(dims or {})
+    prov_in = dict(dims.pop("_provenance", None) or {})
+    evidence = dict(dims.pop("_evidence", None) or {})
+    missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
+    if missing:
+        raise ValueError(f"rect cage contract: required facts missing: {missing}")
+
+    inputs: Dict[str, Any] = {}
+    provenance: Dict[str, Dict[str, Any]] = {}
+    assumptions: List[Dict[str, Any]] = []
+    for f in TEMPLATE_FIELDS:
+        if dims.get(f) not in (None, ""):
+            inputs[f] = dims[f]
+            cls = str(prov_in.get(f) or OBSERVED).upper()
+            provenance[f] = {"class": cls if cls in PROVENANCE_CLASSES else OBSERVED,
+                             "value": dims[f], "evidence": evidence.get(f)}
+
+    def _assume(field, value, cls, affects, why):
+        provenance[field] = {"class": cls, "value": value, "evidence": None, "assumed": True}
+        assumptions.append({"field": field, "value": value, "class": cls, "affects": list(affects), "why": why})
+
+    for field, (value, cls, affects, why) in _ASSUMABLE.items():
+        if field in inputs and provenance[field]["class"] in (UNRESOLVED, COMPANY_STANDARD):
+            # Supplied, but as an assumption (e.g. cover deferred to a missing
+            # referenced detail): it runs, and the rows it drives are flagged.
+            pv = provenance[field]
+            assumptions.append({"field": field, "value": pv["value"], "class": pv["class"],
+                                "affects": list(affects),
+                                "why": f"{field}={pv['value']!r} supplied as {pv['class']}"
+                                       + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
+            continue
+        if field not in inputs:
+            if str(prov_in.get(field) or "").upper() == UNRESOLVED:
+                why, cls = f"{evidence.get(field) or 'stated value unusable'}; engine default used", UNRESOLVED
+            _assume(field, value, cls, affects, why)
+
+    # T1/T2 is an engine chart label, never a drawing fact.
+    if "tie_bend_type" in inputs:
+        pv = provenance["tie_bend_type"]
+        if pv["class"] == OBSERVED:
+            pv["class"] = INFERRED
+        assumptions.append({"field": "tie_bend_type", "value": inputs["tie_bend_type"], "class": UNRESOLVED,
+                            "affects": [_TIES],
+                            "why": f"tie emitted as {inputs['tie_bend_type']} ({pv['class']}); mapping of the drawn "
+                                   f"closed tie to the T1/T2 chart is unconfirmed"})
+
+    for amb in dims.pop("_ambiguities", None) or []:
+        cls = str(amb.get("class") or UNRESOLVED).upper()
+        assumptions.append({"field": amb.get("field"), "value": inputs.get(amb.get("field")),
+                            "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
+                            "affects": list(amb.get("affects") or [_TIES]), "why": amb.get("why")})
+
+    return {"contract_version": CONTRACT_VERSION, "plan_code": PLAN_CODE,
+            "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
+            "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
+
+
+def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Contract → Classic Rectangular Cage → one PRO callout per Classic BarRow."""
+    from vistadetail.engine.templates.rectangular_cage import RectangularCageTemplate
+    contract = build_rect_contract(dims)
+    rows, warnings = run_classic_engine(contract["inputs"], RectangularCageTemplate())
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        payload = classic_payload(row, contract, warnings)
+        legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None})
+        callout: Dict[str, Any] = {
+            "quantity": int(row.qty), "bar_size": row.size, "bar_type": "fixed_qty",
+            "bar_marks": [row.mark] if row.mark else [], "location": row.ref,
+            "description": row.notes, "shape_type": legacy["shape_type"],
+            "source": SOURCE_TAG, "confidence": 1.0, CLASSIC_ROW_KEY: payload,
+        }
+        if payload["needs_review"]:
+            callout["needs_review"] = True
+            callout["needs_review_reason"] = " | ".join(payload["review_reasons"])
+        out.append(callout)
+    return out
+
+
+class RectangularCageSolver:
+    """CAGE_RECTANGULAR → validated Classic Rectangular Cage engine."""
+
+    plan_code = PLAN_CODE
+    plan_description = "Rectangular / square pier cage — Classic Rectangular Cage engine (RebarGenerator)"
+
+    _LABEL_KEYWORDS = ["square pier", "rectangular pier", "square cage", "rectangular cage", "rect cage",
+                       "square column", "rectangular column", "pedestal", "pilaster", "pier cage", "cage"]
+    _RECT_WORDS = ("square", "rectangular", "rect ", "pedestal", "pilaster", "column")
+
+    def matches(self, structure_label: str, dimensions: Dict[str, Any]) -> float:
+        label = (structure_label or "").lower()
+        has_label = (any(kw in label for kw in self._LABEL_KEYWORDS)
+                     or ("pier" in label and any(k in label for k in self._RECT_WORDS)))
+        try:
+            build_rect_contract(dimensions)
+            has_dims = True
+        except ValueError:
+            has_dims = False
+        if has_label and has_dims:
+            return 0.93
+        if has_label:
+            # A square/rectangular label outranks the circular solver's label-only
+            # 0.40 so the router asks for the rectangular schema; still < MID_CONF.
+            return 0.45 if any(k in label for k in self._RECT_WORDS) else 0.30
+        if has_dims:
+            return 0.30
+        return 0.0
+
+    def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return solve_rectangular_cage(dimensions)
+
+    def __repr__(self) -> str:
+        return f"RectangularCageSolver({self.plan_code})"

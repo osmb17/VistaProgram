@@ -27,7 +27,7 @@ def test_all_schemas_structurally_clean():
 
 
 def test_registry_and_lookup():
-    assert set(list_archetypes()) == {"rect_vault", "drilled_shaft_cage", "equipment_pad"}
+    assert set(list_archetypes()) == {"rect_vault", "drilled_shaft_cage", "equipment_pad", "rectangular_cage"}
     assert get_schema("rect_vault")["name"] == "rect_vault"
 
 
