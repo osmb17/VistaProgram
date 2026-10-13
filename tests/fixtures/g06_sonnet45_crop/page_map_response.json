@@ -1,0 +1,41 @@
+{
+  "page_type": "mixed",
+  "structures": [
+    {
+      "name": "Drilled Pier Footing - RBP",
+      "dims_location": "section view center - dimensions on left side (1'-0\", 10'-0\", 1'-0\", 1'-4\") and bottom (2'-5\", 3\" CLR), top view shows spiral spacing",
+      "rebar_location": "section view center and top view - vertical rebar 18#4, spiral #4 @2'-0\", seismic hooks 135\u00b0, anchor rods with hardware details",
+      "governing_detail": null,
+      "detail_on_page": true,
+      "bbox": [
+        85,
+        25,
+        735,
+        1125
+      ]
+    }
+  ],
+  "detail_refs": [
+    {
+      "marker": "PJP 5/S15",
+      "sheet": "S15",
+      "found_on_page": false,
+      "location": "referenced in top view near base plate notation"
+    }
+  ],
+  "cross_refs": [
+    "Top view shows base plate detail with seismic hooks and spiral configuration that corresponds to section view below",
+    "Section view shows column (8FR8) placement and anchor rod details that relate to top view base plate",
+    "Spiral #4 @2'-0\" spacing shown in section must correlate with 1 1/2 turns top and bottom notation and 135\u00b0 seismic hooks at end"
+  ],
+  "special_notations": [
+    "VERTICAL REBAR 18#4 (TYP.) - typical designation applies to all vertical bars",
+    "NOTE: BASE AT BASE PLATE - special condition for embedment measurement",
+    "2\" MIN. EMBEDMENT FROM TOP OF PJP - minimum cover requirement",
+    "PROVIDE TAPER SLOPE 2% MAX - geometric constraint on concrete pourback",
+    "PROVIDE TAPE WITH 10\" LENGTH OF ANCHOR FROM BOTTOM OF NUT - anchor rod projection requirement",
+    "EIGHT \u00d81 1/4\" x 35\" ANCHOR RODS HVY. HEX NUTS (3) FLAT WASHERS (2) LOCK WASHER - hardware assembly specification",
+    "RBP DESIGNATION (USE FOR NON-CONSTRAINED CABLES) - application constraint note"
+  ],
+  "notes": "Single drilled pier detail with top plan view and section view on same page; rebar callouts integrated within views; anchor rod hardware and base plate details require coordination between views."
+}

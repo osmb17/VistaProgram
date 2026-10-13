@@ -1,0 +1,72 @@
+{
+  "legend_rows": [
+    {
+      "structure_label_hint": "DRILLED PIER FOOTING-RBP",
+      "structure_ref_hint": null,
+      "bar_size": "#4",
+      "quantity": null,
+      "spacing": "3in",
+      "spacing_direction": "vertical",
+      "location": "spiral",
+      "bar_type": "grid",
+      "bar_marks": [],
+      "dim_a": null,
+      "dim_b": null,
+      "dim_g": null,
+      "notes": "Spiral rebar at end of spiral, 3 inch pitch",
+      "evidence_text": "1 1/2 SEISMIC HOOKS AT END OF SPIRAL, VERTICAL REBAR 1584, 02'-7 SPIRAL #4",
+      "row_bbox": [
+        315,
+        250,
+        320,
+        90
+      ]
+    },
+    {
+      "structure_label_hint": "DRILLED PIER FOOTING-RBP",
+      "structure_ref_hint": null,
+      "bar_size": "#4",
+      "quantity": 8,
+      "spacing": null,
+      "spacing_direction": null,
+      "location": "vertical rebar cage",
+      "bar_type": "fixed_qty",
+      "bar_marks": [
+        "1584"
+      ],
+      "dim_a": null,
+      "dim_b": null,
+      "dim_g": null,
+      "notes": "Eight vertical rebar in cage configuration",
+      "evidence_text": "VERTICAL REBAR 1584",
+      "row_bbox": [
+        520,
+        285,
+        115,
+        30
+      ]
+    },
+    {
+      "structure_label_hint": "DRILLED PIER FOOTING-RBP",
+      "structure_ref_hint": null,
+      "bar_size": null,
+      "quantity": 8,
+      "spacing": null,
+      "spacing_direction": null,
+      "location": "anchor rods",
+      "bar_type": "fixed_qty",
+      "bar_marks": [],
+      "dim_a": "1-1/4",
+      "dim_b": "32",
+      "dim_g": null,
+      "notes": "EIGHT (8) 1 1/4 x 32 ANCHOR RODS, HVY HEX NUTS (3), FLAT WASHERS (2), LOCK WASHER",
+      "evidence_text": "EIGHT (8) 1 1/4 x 32 ANCHOR RODS, HVY HEX NUTS (3) FLAT WASHERS (2) LOCK WASHER",
+      "row_bbox": [
+        318,
+        405,
+        180,
+        45
+      ]
+    }
+  ]
+}

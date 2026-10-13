@@ -1,0 +1,35 @@
+{
+  "page_type": "detail_drawing",
+  "structures": [
+    {
+      "name": "Drilled Pier Footing - RBP",
+      "dims_location": "section view center - dimensions on left (1'-0\", 1'-6\", 1'-12\"), bottom (3' CLR, 7'-6\"), and top view (spiral spacing)",
+      "rebar_location": "section view and top view - vertical rebar, spiral rebar, anchor rods, base plate details",
+      "governing_detail": null,
+      "detail_on_page": true,
+      "bbox": [
+        280,
+        240,
+        440,
+        575
+      ]
+    }
+  ],
+  "detail_refs": [],
+  "cross_refs": [
+    "Top view shows base plate bolt pattern and spiral rebar configuration that corresponds to section view below",
+    "Section view dimensions (1'-12\" height, 7'-6\" width, 3' CLR) govern the vertical rebar and spiral placement shown in elevation",
+    "Note references base plate detail for anchor rod configuration"
+  ],
+  "special_notations": [
+    "EIGHT (8) 1 1/4\" x 32\" ANCHOR RODS, HVY HEX NUTS (3), FLAT WASHERS (2), LOCK WASHER - specific hardware callout",
+    "PROVIDE TAPER 2% MAX CONCRETE POURBACK - concrete finishing requirement",
+    "PROVIDE TAPER WITH 10\" LENGTH OF ANCHOR FROM BOTTOM OF NUT - anchor embedment detail",
+    "1 1/2 CLR TOP AND BOTTOM OF SPIRAL - cover requirement",
+    "13\" SEISMIC HOOKS AT END OF SPIRAL - seismic detailing",
+    "NOTE: BASE PLATE, BASE PLATE NOTCH - reference to separate base plate detail",
+    "TYP - appears multiple times for typical conditions",
+    "USE FOR NON-CONTAINERIZED CASES - application note at bottom"
+  ],
+  "notes": "Single detail drawing showing drilled pier footing with integrated top view (base plate/spiral pattern) and section view (rebar/anchor configuration). All dimensions and rebar callouts are on same page, no external detail references required."
+}

@@ -1,0 +1,48 @@
+{
+  "legend_rows": [
+    {
+      "structure_label_hint": "DRILLED PIER FOOTING-RBP (RECESSED BASE PLATE, RBP) - Arrellanes ES",
+      "structure_ref_hint": null,
+      "bar_size": "#4",
+      "quantity": 18,
+      "spacing": null,
+      "spacing_direction": null,
+      "location": "pier vertical cage bars",
+      "bar_type": "fixed_qty",
+      "bar_marks": [],
+      "dim_a": null,
+      "dim_b": null,
+      "dim_g": null,
+      "notes": "Explicit counted callout in the top view, repeated as (TYP.) in the section. Length is not stated. The 10'-0\" dimension below the base plate has a 3\" min clear at the bottom.",
+      "evidence_text": "VERTICAL REBAR 18#4 / VERTICAL REBAR 18#4 (TYP.)",
+      "row_bbox": [
+        926,
+        504,
+        98,
+        38
+      ]
+    },
+    {
+      "structure_label_hint": "DRILLED PIER FOOTING-RBP (RECESSED BASE PLATE, RBP) - Arrellanes ES",
+      "structure_ref_hint": null,
+      "bar_size": "#4",
+      "quantity": 1,
+      "spacing": "3in",
+      "spacing_direction": "vertical",
+      "location": "pier spiral",
+      "bar_type": "fixed_qty",
+      "bar_marks": [],
+      "dim_a": "2-0",
+      "dim_b": null,
+      "dim_g": null,
+      "notes": "Spiral is \u00d82'-0\" with a 3\" pitch. Requires 1 1/2 extra turns at top and bottom and 135\u00b0 seismic hooks at the ends.",
+      "evidence_text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL; 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+      "row_bbox": [
+        953,
+        556,
+        82,
+        38
+      ]
+    }
+  ]
+}

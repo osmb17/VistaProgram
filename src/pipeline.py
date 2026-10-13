@@ -458,6 +458,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     all_links = []   # Milestone 2: detail/callout links
     all_bars = []    # Milestone 3: bar takeoff
     schedule_review = []  # evidence-only audit channel, never ranked or deduplicated as bars
+    engine_review = []    # cages withheld from fabrication: one review item each, never bars
     all_page_words: dict = {}  # Step 3: {page_number: words} for cross-page resolver
     all_page_maps: dict = {}   # Step 3: {page_number: page_map} from two-pass Pass 1
     processed_pages: set = set()  # Step 3b: tracks pages that completed first-pass bar takeoff
@@ -719,6 +720,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     extractor=extractor,
                     use_llm_fallback=False,
                     schedule_review=schedule_review,
+                    engine_review=engine_review,
                     pdf_path=pdf,
                 )
                 if _pm:
@@ -746,6 +748,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         extractor=extractor,
                         use_llm_fallback=False,
                         schedule_review=schedule_review,
+                        engine_review=engine_review,
                     )
                     if _pm_r and p.page_number not in all_page_maps:
                         all_page_maps[p.page_number] = transform_payload(
@@ -795,6 +798,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         extractor=extractor,
                         use_llm_fallback=False,
                         schedule_review=schedule_review,
+                        engine_review=engine_review,
                         pdf_path=pdf,
                     )
                     if _pm_w and p.page_number not in all_page_maps:
@@ -908,6 +912,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     extractor=extractor,
                     use_llm_fallback=False,
                     schedule_review=schedule_review,
+                    engine_review=engine_review,
                     pdf_path=pdf,
                 )
                 if _pm_d and pa.page_number not in all_page_maps:
@@ -941,7 +946,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     _progress("calculating", "Running rebar calculations and exporting…", 90)
     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
-               bar_records=all_bars, schedule_review=schedule_review)
+               bar_records=all_bars, schedule_review=schedule_review, engine_review=engine_review)
 
     # ── Correction-capture flywheel (additive, never fatal) ─────────────────
     # Log every predicted bar row to the central bank so estimator review

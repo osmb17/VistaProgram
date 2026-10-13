@@ -19,6 +19,7 @@ def export_all(
     detail_links: Optional[List[DetailLink]] = None,
     bar_records: Optional[List[BarRecord]] = None,
     schedule_review: Optional[List[dict]] = None,
+    engine_review: Optional[List[dict]] = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +71,8 @@ def export_all(
         from .schedule_review import export_schedule_review
         audit_data['schedule_review_evidence'] = schedule_review
         export_schedule_review(schedule_review, out_dir)
+    if engine_review:
+        audit_data["engine_review"] = export_engine_review(engine_review, out_dir)
     with open(out_dir/"audit.json","w") as f:
         json.dump(audit_data, f, indent=2)
 
@@ -367,6 +370,36 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
 # Classic Cnstruct barlist columns (vistadetail BarRow.to_row / barlist_to_rows).
 CLASSIC_COLUMNS = ["Mark", "Size", "Qty", "Length", "Shape", "Bend #",
                    "A", "B", "C", "D", "G", "J", "K", "O", "Notes", "Ref", "Review Flag"]
+
+
+def export_engine_review(items: List[dict], out_dir: Path) -> List[dict]:
+    """
+    Review items for cages withheld from fabrication (ENGINE_REFUSED / INPUT_BLOCKED).
+
+    Written to engine_review.json (full evidence: reason, problems, extracted cage
+    parameters with authority/source refs, the model callouts that were withheld)
+    and engine_review.csv (one line per cage). These are review items, never bars:
+    nothing here is written to barlist.csv or classic_barlist.json. Duplicates from
+    re-extraction passes of the same page are collapsed.
+    """
+    seen, unique = set(), []
+    for it in items:
+        key = (it.get("page_number"), it.get("structure_ref"), it.get("status"), it.get("reason"))
+        if key not in seen:
+            seen.add(key)
+            unique.append(it)
+    (out_dir / "engine_review.json").write_text(json.dumps(unique, indent=2, default=str), encoding="utf-8")
+    rows = [{
+        "JobID": it.get("job_id"), "PageNumber": it.get("page_number"),
+        "StructureRef": it.get("structure_ref"), "StructureLabel": it.get("structure_label"),
+        "PlanCode": it.get("plan_code"), "Status": it.get("status"), "Reason": it.get("reason"),
+        "Problems": " | ".join(it.get("problems") or []),
+        "WithheldModelCallouts": len(it.get("withheld_callouts") or []),
+        "FabricationRows": 0, "ApprovalReady": False, "ReviewRequired": True,
+    } for it in unique]
+    pd.DataFrame(rows).to_csv(out_dir / "engine_review.csv", index=False)
+    return [{k: it.get(k) for k in ("page_number", "structure_ref", "structure_label", "plan_code",
+                                     "status", "reason", "problems")} for it in unique]
 
 
 def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Path]:

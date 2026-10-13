@@ -322,17 +322,129 @@ def _strip_model_reviewer_keys(node: Any, path: str, rejected: List[str]) -> Any
     return node
 
 
-def _cage_refusal_reason(plan_code: str, solver_dims: Dict[str, Any]) -> str:
-    """Why the cage contract rejected these dims (the solver's own message)."""
+# Status of a cage whose model-extracted inputs may not drive fabrication.
+ENGINE_REFUSED = "ENGINE_REFUSED"   # the Classic engine (or its contract) rejected the inputs
+INPUT_BLOCKED = "INPUT_BLOCKED"     # Vista's input checks stopped them before the engine ran
+
+_BAR_SIZE_RE = re.compile(r"^#\s?(\d{1,2})$")
+_FT_IN_RE = re.compile(r"(\d+)\s*'\s*-?\s*(\d+)(?:\s+\d+/\d+)?\s*\"")
+_UNMARKED_DIM_RE = re.compile(r"^\s*\d+\s*-\s*\d+(?:\s+\d+/\d+)?\s*$")
+_ARITHMETIC_RE = re.compile(r"\s[+=]\s|\bminus\b|\bplus\b|\bsum of\b|\btotal of\b|\bcomputed\b|\bcalculated\b",
+                            re.I)
+_CAGE_BAR_LISTS = ("vertical_bars", "rings", "longitudinal_bars", "ties")
+_CAGE_NON_DIM_KEYS = {"archetype", "structure_label", "notes", "cover_notes", *_CAGE_BAR_LISTS}
+
+
+def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) -> List[str]:
+    """
+    Blocking checks on model-extracted cage inputs. Each one is a failure seen on a
+    real drawing (G06 Sonnet 4.5); each makes the value untrustworthy, so the cage
+    is withheld from fabrication rather than run. Nothing is rewritten.
+
+      * a bar size that is not a bar size ("#8#4")
+      * a malformed feet-inch dimension, inches >= 12 ("1'-12\"")
+      * a dimension with no foot/inch marks ("12-0")
+      * spiral pitch equal to the spiral OD or the hole diameter (a diameter read as a pitch)
+      * a DESIGN value whose verbatim/source is model arithmetic ("1'-0\" + 10'-0\" + 1'-0\"")
+    Engine/company-standard derivations are not checked here: they never carry DESIGN.
+    """
+    from .param_extract import normalize_dim
+    problems: List[str] = []
+    for key in _CAGE_BAR_LISTS:
+        for i, bar in enumerate(params.get(key) or []):
+            size = bar.get("bar_size") if isinstance(bar, dict) else None
+            if size in (None, ""):
+                continue
+            m = _BAR_SIZE_RE.match(str(size).strip())
+            if not m or not 3 <= int(m.group(1)) <= 18:
+                problems.append(f"{key}[{i}].bar_size '{size}' is not a bar size (#3-#18)")
+    for key, val in params.items():
+        if key in _CAGE_NON_DIM_KEYS or str(key).startswith("_"):
+            continue
+        entries = []
+        if isinstance(val, str):
+            entries.append((key, val, None, None))
+        elif isinstance(val, dict) and "verbatim" in val:
+            entries.append((key, val.get("verbatim"), val.get("authority"), val.get("source_ref")))
+            for j, c in enumerate(val.get("candidates") or []):
+                if isinstance(c, dict):
+                    entries.append((f"{key}.candidates[{j}]", c.get("verbatim"), c.get("authority"), c.get("source_ref")))
+        for name, verbatim, authority, source_ref in entries:
+            v = str(verbatim or "").strip()
+            if not v:
+                continue
+            if any(int(m.group(2)) >= 12 for m in _FT_IN_RE.finditer(v)):
+                problems.append(f"{name} '{v}' is a malformed dimension (inches >= 12)")
+            if _UNMARKED_DIM_RE.match(v):
+                problems.append(f"{name} '{v}' is ambiguous (no foot/inch marks)")
+            if str(authority or "").upper() == "DESIGN" and (
+                    _ARITHMETIC_RE.search(v) or _ARITHMETIC_RE.search(str(source_ref or ""))):
+                problems.append(f"{name} '{v}' is labelled DESIGN but was derived by arithmetic "
+                                f"({source_ref or v}); not a direct drawing observation")
+    pitch = solver_dims.get("ring_spacing_in")
+    if pitch:
+        od = params.get("ring_od")
+        od_in = normalize_dim(od.get("verbatim") if isinstance(od, dict) else od)
+        hole_ft = solver_dims.get("hole_diameter_ft")
+        if od_in and abs(float(pitch) - od_in) < 0.01:
+            problems.append(f"spiral pitch {pitch}\" equals the spiral OD {od_in}\" (a diameter read as a pitch?)")
+        if hole_ft and abs(float(pitch) - float(hole_ft) * 12.0) < 0.01:
+            problems.append(f"spiral pitch {pitch}\" equals the hole diameter {float(hole_ft) * 12.0}\"")
+    return problems
+
+
+def _cage_refusal_reason(plan_code: str, solver_dims: Dict[str, Any]) -> Optional[str]:
+    """
+    The engine's own reason for rejecting these dims, or None if it accepts them.
+
+    Runs the same contract + Classic engine the solver runs (pure, deterministic),
+    so a refusal raised inside Classic's own validation (e.g. spiral pitch > max)
+    is reported verbatim instead of a generic "no result".
+    """
     try:
         if plan_code == "CAGE_RECTANGULAR":
-            from .rect_cage_engine import build_rect_contract as build
+            from .rect_cage_engine import solve_rectangular_cage as solve
         else:
-            from .cage_engine import build_contract as build
-        build(dict(solver_dims))
-    except Exception as exc:  # the contract's ValueError carries the reason
+            from .cage_engine import solve_circular_cage as solve
+        rows = solve(dict(solver_dims))
+    except Exception as exc:  # the contract's / engine's ValueError carries the reason
         return str(exc)
-    return "solver returned no result"
+    return None if rows else "cage engine produced no rows"
+
+
+def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: str,
+                   problems: Optional[List[str]] = None) -> None:
+    """
+    Keep a cage whose inputs may not drive fabrication OUT of the barlist.
+
+    The model's own callouts for this structure (its arithmetic lengths, guessed
+    spiral rows) are moved to ``engine_refusal.withheld_callouts`` as evidence, so
+    the calculator cannot turn them into fabrication rows. The structure carries
+    one explicit review item instead: status, the exact reason, the problems, and
+    the extracted cage parameters with their authority and source references.
+    """
+    import copy as _copy
+    withheld = _copy.deepcopy(struct.get("rebar_callouts") or [])
+    struct["rebar_callouts"] = []
+    struct["needs_review"] = True
+    struct["engine_refusal"] = {
+        "status": status,
+        "plan_code": plan_code,
+        "structure_ref": struct.get("structure_ref"),
+        "structure_label": struct.get("structure_label") or struct.get("element_label"),
+        "reason": reason,
+        "problems": list(problems or []),
+        "cage_params": _copy.deepcopy(struct.get("cage_params")),
+        "param_extraction": _copy.deepcopy(struct.get("param_extraction")),
+        "withheld_callouts": withheld,
+        "fabrication_rows": 0,
+        "approval_ready": False,
+    }
+    if isinstance(struct.get("cage_params_extraction"), dict):
+        struct["cage_params_extraction"]["solver_refused"] = reason
+        struct["cage_params_extraction"]["status"] = status
+    logger.warning("parametric_dispatcher: %s %s for %r — %s (%d model callout(s) withheld from the barlist)",
+                   status, plan_code, struct["engine_refusal"]["structure_label"], reason, len(withheld))
 
 
 def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str], Dict[str, Any]]:
@@ -365,8 +477,10 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
     info["problems"] = ([f"{r}: reviewer decision in model output rejected" for r in rejected]
                         + validate_params_instance(archetype, params))
     info["conflicts"] = detect_conflicts(archetype, params)
-    info["needs_review"] = bool(info["problems"] or info["conflicts"])
     dims = params_to_solver_dims(plan, params)
+    info["blocking"] = _cage_input_problems(params, dims)
+    info["problems"] += info["blocking"]
+    info["needs_review"] = bool(info["problems"] or info["conflicts"])
     return dims, (plan if dims else None), info
 
 # ---------------------------------------------------------------------------
@@ -469,6 +583,8 @@ def apply_parametric_solvers(
         caltrans_params = struct.get("caltrans_params")
         direct_plan_code: Optional[str] = None
         schema_review_reason = ""
+        cage_plan: Optional[str] = None       # set when this structure is routed to a cage engine
+        cage_blocking: List[str] = []
         if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
             direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
             # Most params are numeric dimensions, but some templates take
@@ -482,6 +598,8 @@ def apply_parametric_solvers(
                     solver_dims[k] = float(v)
                 except (TypeError, ValueError):
                     solver_dims[k] = v
+            if direct_plan_code in _CAGE_ARCHETYPE_PLANS.values():
+                cage_plan = direct_plan_code
             logger.info(
                 "parametric_dispatcher: caltrans_params found for %r — "
                 "plan_code=%s dims=%s",
@@ -536,6 +654,8 @@ def apply_parametric_solvers(
             # verbatim text and authority were dropped here.
             solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(struct["cage_params"])
             struct["cage_params_extraction"] = cage_info
+            cage_plan = direct_plan_code
+            cage_blocking = list(cage_info.get("blocking") or [])
             if cage_info["needs_review"]:
                 struct["needs_review"] = True
                 schema_review_reason = (
@@ -575,6 +695,12 @@ def apply_parametric_solvers(
                             "conflicts": px.get("conflicts") or [],
                             "needs_review": bool(px.get("needs_review")),
                         }
+                        if hint[0] in _CAGE_ARCHETYPE_PLANS.values() and isinstance(px.get("params"), dict):
+                            cage_plan = hint[0]
+                            cage_blocking = _cage_input_problems(px["params"], solver_dims)
+                            if cage_blocking:
+                                struct["param_extraction"]["problems"] += cage_blocking
+                                struct["param_extraction"]["needs_review"] = True
                         if archetype == "rect_vault" and (
                             "resolved_params" in px or "schema_version" in px["params"]
                         ):
@@ -615,6 +741,12 @@ def apply_parametric_solvers(
                     "parametric_dispatcher: schema param fallback failed for %r "
                     "(non-fatal): %s", structure_label, exc,
                 )
+
+        if cage_plan and cage_blocking:
+            _withhold_cage(struct, cage_plan, INPUT_BLOCKED,
+                           "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking)
+            out_structures.append(struct)
+            continue
 
         if not solver_dims:
             logger.debug(
@@ -672,18 +804,14 @@ def apply_parametric_solvers(
                 "parametric_dispatcher: no solver match for %r (dims=%s)",
                 structure_label, solver_dims,
             )
-            if struct.get("cage_params_extraction") and direct_plan_code:
-                # The cage engine refused (e.g. a required dimension in
-                # authority CONFLICT). Keep the refusal and its competing
-                # values visible instead of silently using Vision callouts.
-                reason = _cage_refusal_reason(direct_plan_code, solver_dims)
-                struct["cage_params_extraction"]["solver_refused"] = reason
-                struct["needs_review"] = True
-                struct["rebar_callouts"] = [
-                    {**c, "needs_review": True,
-                     "needs_review_reason": f"cage engine refused: {reason}"}
-                    for c in (struct.get("rebar_callouts") or [])
-                ]
+            if cage_plan:
+                # The cage engine refused (a required dimension in authority
+                # CONFLICT, or Classic's own input validation). Its exact reason
+                # becomes a review item and the model's own callouts for this
+                # cage are withheld: they must never stand in for engine rows.
+                reason = _cage_refusal_reason(cage_plan, solver_dims)
+                if reason is not None:
+                    _withhold_cage(struct, cage_plan, ENGINE_REFUSED, reason)
             out_structures.append(struct)
             continue
 

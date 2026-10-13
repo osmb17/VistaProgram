@@ -2606,6 +2606,7 @@ def extract_bar_takeoff(
     use_llm_fallback: bool = False,
     pdf_path: Optional[Path] = None,
     schedule_review: Optional[List[Dict[str, Any]]] = None,
+    engine_review: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[List[BarRecord], Optional[Dict[str, Any]]]:
     """
      AI Rebar Estimator - Generate bar list from structural drawings.
@@ -2828,6 +2829,12 @@ def extract_bar_takeoff(
             "Page %d: parametric_dispatcher failed (non-fatal): %s",
             page_number, _pe,
         )
+    # Cages withheld from fabrication (engine refusal / blocked inputs) become
+    # explicit review items; they produce no barlist rows.
+    if engine_review is not None:
+        for _s in (extracted_data or {}).get("structures") or []:
+            if isinstance(_s, dict) and isinstance(_s.get("engine_refusal"), dict):
+                engine_review.append({"job_id": job_id, "page_number": page_number, **_s["engine_refusal"]})
 
     if not extracted_data.get('structures'):
         logger.info(f"Page {page_number}: No structures with rebar data found")

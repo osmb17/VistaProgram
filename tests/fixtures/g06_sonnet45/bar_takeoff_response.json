@@ -1,0 +1,136 @@
+{
+  "structures": [
+    {
+      "structure_ref": "DRILLED PIER FOOTING-RBP",
+      "structure_label": "Drilled Pier Footing - RBP (Non-Containerized Cases)",
+      "element_type": "drilled_pier_cage",
+      "plan_view_ref": "TOP VIEW",
+      "governing_detail_ref": "DRILLED PIER FOOTING-RBP",
+      "section_ref": "Section view (elevation)",
+      "source_details": "Single detail drawing showing top view with base plate/spiral pattern and section view with rebar/anchor configuration",
+      "dimensions": {
+        "length": null,
+        "width": "7-6",
+        "thickness": null,
+        "footing_extension": null
+      },
+      "cage_params": {
+        "archetype": "drilled_shaft_cage",
+        "structure_label": "Drilled Pier Footing - RBP",
+        "cage_depth": {
+          "verbatim": "1'-12\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, left side dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "hole_diameter": {
+          "verbatim": "7'-6\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "vertical_bars": [
+          {
+            "bar_size": "#8#4",
+            "spacing": null,
+            "distribution": "VERTICAL REBAR 18#4 (TYP)",
+            "verbatim": "VERTICAL REBAR 18#4 (TYP)",
+            "evidence_view": "Section view, left side callout"
+          }
+        ],
+        "rings": [
+          {
+            "bar_size": "#4",
+            "spacing": "3\" CLR",
+            "distribution": "SPIRAL #4",
+            "verbatim": "SPIRAL #4, 3\" CLR",
+            "evidence_view": "Section view and top view"
+          }
+        ],
+        "ring_od": null,
+        "lap": null,
+        "top_clear": {
+          "verbatim": "1 1/2 CLR TOP AND BOTTOM OF SPIRAL",
+          "authority": "DESIGN",
+          "source_ref": "Section view, right side note",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "bottom_clear": {
+          "verbatim": "1 1/2 CLR TOP AND BOTTOM OF SPIRAL",
+          "authority": "DESIGN",
+          "source_ref": "Section view, right side note",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "side_cover": {
+          "verbatim": "3\" CLR",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "cover_notes": [
+          "1 1/2 CLR TOP AND BOTTOM OF SPIRAL",
+          "3\" CLR at bottom"
+        ],
+        "notes": [
+          "13\" SEISMIC HOOKS AT END OF SPIRAL",
+          "USE FOR NON-CONTAINERIZED CASES",
+          "NOTE: BASE PLATE, BASE PLATE NOTCH",
+          "EIGHT (8) 1 1/4\" x 32\" ANCHOR RODS, HVY HEX NUTS (3), FLAT WASHERS (2), LOCK WASHER",
+          "PROVIDE TAPER 2% MAX CONCRETE POURBACK",
+          "PROVIDE TAPER WITH 10\" LENGTH OF ANCHOR FROM BOTTOM OF NUT"
+        ]
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical cage bars",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": "1-0",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "18 vertical #4 rebar typical around pier. Bar length derived from 1'-12\" cage depth minus top/bottom cover (1'-12\" - 12\" = 1'-0\"). Quantity 18 is explicitly shown in callout.",
+          "evidence_text": "VERTICAL REBAR 18#4 (TYP)",
+          "row_bbox": null
+        },
+        {
+          "bar_size": "#4",
+          "quantity": 1,
+          "spacing": "3in",
+          "spacing_direction": "vertical",
+          "location": "spiral",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 84,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Continuous spiral #4 at 3\" clear pitch. Hoop OD computed from 7'-6\" hole diameter minus 6\" cover (3\" each side) = 84\". Spiral has 13\" seismic hooks at end. 1 1/2\" clear top and bottom of spiral.",
+          "evidence_text": "SPIRAL #4, 3\" CLR, 13\" SEISMIC HOOKS AT END OF SPIRAL, 1 1/2 CLR TOP AND BOTTOM OF SPIRAL",
+          "row_bbox": null
+        }
+      ]
+    }
+  ]
+}

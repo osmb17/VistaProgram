@@ -1,0 +1,137 @@
+{
+  "structures": [
+    {
+      "structure_ref": "DRILLED PIER FOOTING-RBP",
+      "structure_label": "Drilled Pier Footing - RBP (Non-Constrained Cables)",
+      "element_type": "drilled_pier_cage",
+      "plan_view_ref": "TOP VIEW",
+      "governing_detail_ref": "DRILLED PIER FOOTING-RBP",
+      "section_ref": "Section view (center)",
+      "source_details": "Combined top view showing base plate and spiral configuration with section view showing vertical rebar, spiral spacing, and anchor rod details",
+      "dimensions": {
+        "length": "12-0",
+        "width": "2-5",
+        "thickness": null,
+        "footing_extension": null
+      },
+      "cage_params": {
+        "archetype": "drilled_shaft_cage",
+        "structure_label": "Drilled Pier Footing - RBP",
+        "cage_depth": {
+          "verbatim": "12-0",
+          "authority": "DESIGN",
+          "source_ref": "Section view left side dimension (1'-0\" + 10'-0\" + 1'-0\")",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "hole_diameter": {
+          "verbatim": "2-5",
+          "authority": "DESIGN",
+          "source_ref": "Section view bottom dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "vertical_bars": [
+          {
+            "bar_size": "#4",
+            "spacing": null,
+            "distribution": "18 bars total",
+            "verbatim": "VERTICAL REBAR 18#4 (TYP.)",
+            "evidence_view": "Section view and top view"
+          }
+        ],
+        "rings": [
+          {
+            "bar_size": "#4",
+            "spacing": "2'-0\"",
+            "distribution": "Continuous spiral with 1 1/2 turns top and bottom, 135\u00b0 seismic hooks at end",
+            "verbatim": "SPIRAL #4 @2'-0\", 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL, 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+            "evidence_view": "Section view and top view"
+          }
+        ],
+        "ring_od": null,
+        "lap": null,
+        "top_clear": {
+          "verbatim": "2\" MIN. EMBEDMENT FROM TOP OF PJP",
+          "authority": "DESIGN",
+          "source_ref": "Section view left side note",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "bottom_clear": {
+          "verbatim": "3\" CLR",
+          "authority": "DESIGN",
+          "source_ref": "Section view bottom dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "side_cover": {
+          "verbatim": "2\" CLEAR",
+          "authority": "DESIGN",
+          "source_ref": "Section view left side dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "cover_notes": [
+          "2\" MIN. EMBEDMENT FROM TOP OF PJP",
+          "3\" CLR bottom",
+          "2\" CLEAR side cover",
+          "NOTE: BASE AT BASE PLATE"
+        ],
+        "notes": [
+          "PROVIDE TAPER SLOPE 2% MAX",
+          "PROVIDE TAPE WITH 10\" LENGTH OF ANCHOR FROM BOTTOM OF NUT",
+          "EIGHT \u00d81 1/4\" x 35\" ANCHOR RODS HVY. HEX NUTS (3) FLAT WASHERS (2) LOCK WASHER",
+          "COLUMN (8FR8)",
+          "RBP DESIGNATION (USE FOR NON-CONSTRAINED CABLES)"
+        ]
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": 18,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical cage bars",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": "9-0",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Vertical rebar typical; bar length computed as 10'-0\" clear height minus 1'-0\" top embedment = 9'-0\"",
+          "evidence_text": "VERTICAL REBAR 18#4 (TYP.)",
+          "row_bbox": null
+        },
+        {
+          "bar_size": "#4",
+          "quantity": 1,
+          "spacing": "24in",
+          "spacing_direction": "vertical",
+          "location": "spiral",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 23,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Continuous spiral at 2'-0\" pitch; 1 1/2 turns top and bottom; 135\u00b0 seismic hooks at end of spiral; hoop OD computed as hole diameter 2'-5\" (29in) minus 6in cover = 23in",
+          "evidence_text": "SPIRAL #4 @2'-0\", 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL, 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+          "row_bbox": null
+        }
+      ]
+    }
+  ]
+}
