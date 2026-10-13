@@ -140,7 +140,7 @@ def test_dispatcher_flags_rows_when_extraction_had_problems():
     rows = out["structures"][0].get("rebar_callouts") or []
     assert rows
     assert all(r.get("needs_review") is True for r in rows)
-    assert all("schema param extraction" in str(r.get("review_reason", "")) for r in rows)
+    assert all("schema param extraction" in str(r.get("needs_review_reason", "")) for r in rows)
 
 
 def test_dispatcher_skips_extractor_when_dims_already_present():

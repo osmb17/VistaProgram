@@ -1968,9 +1968,10 @@ def convert_barlist_to_records(
 
             # Keep reasons stable + deduplicated for cleaner downstream analysis.
             review_reasons = sorted(set(review_reasons))
-            # Classic engine rows: keep the bar's own review reasons (engine
-            # flag + assumed inputs) verbatim after the local tokens.
-            if classic_row is not None and str(bar.get('needs_review_reason') or '').strip():
+            # Classic engine and parametric-solver rows: keep the bar's own
+            # review reasons (engine flags, assumed inputs, dispatcher
+            # extraction problems) verbatim after the local tokens.
+            if (classic_row is not None or bar.get('parametric_plan')) and str(bar.get('needs_review_reason') or '').strip():
                 review_reasons.append(str(bar.get('needs_review_reason')).strip())
 
             # ── Confidence scoring ────────────────────────────────────────────

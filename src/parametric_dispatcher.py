@@ -542,6 +542,7 @@ def apply_parametric_solvers(
                     "cage params from main Vision with "
                     f"{len(cage_info['problems'])} problem(s)/"
                     f"{len(cage_info['conflicts'])} conflict(s) — verify"
+                    + _problem_detail(cage_info["problems"], cage_info["conflicts"])
                 )
         else:
             # ── Parse dimensions from string / dict ───────────────────────────
@@ -607,6 +608,7 @@ def apply_parametric_solvers(
                                     "dims from schema param extraction with "
                                     f"{len(px.get('problems') or [])} problem(s)/"
                                     f"{len(px.get('conflicts') or [])} conflict(s) — verify"
+                                    + _problem_detail(px.get("problems"), px.get("conflicts"))
                                 )
             except Exception as exc:
                 logger.warning(
@@ -692,8 +694,7 @@ def apply_parametric_solvers(
         # solver run on uncertain dims must be visibly uncertain.
         if schema_review_reason:
             parametric_rows = [
-                {**row, "needs_review": True, "review_reason": schema_review_reason}
-                for row in parametric_rows
+                _with_review_reason(row, schema_review_reason) for row in parametric_rows
             ]
 
         if conf >= HIGH_CONF:
@@ -747,6 +748,23 @@ def apply_parametric_solvers(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def _problem_detail(problems: Any, conflicts: Any) -> str:
+    """': <problem>; <conflict>' — the explanation behind a problem count."""
+    items = [str(x) for x in list(problems or []) + list(conflicts or []) if str(x).strip()]
+    return (": " + "; ".join(items)) if items else ""
+
+
+def _with_review_reason(row: Dict[str, Any], reason: str) -> Dict[str, Any]:
+    """Flag `row` for review and append `reason` to ``needs_review_reason``.
+
+    ``needs_review_reason`` is the key the calculator carries onto the record;
+    the row's own reasons (e.g. Classic engine flags) are kept ahead of it.
+    """
+    prior = str(row.get("needs_review_reason") or "").strip()
+    text = reason if not prior else (prior if reason in prior else f"{prior} | {reason}")
+    return {**row, "needs_review": True, "needs_review_reason": text}
+
 
 def _stamp_parametric(
     row: Dict[str, Any],
