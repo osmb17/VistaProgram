@@ -170,6 +170,20 @@ def test_mixed_job_serves_valid_rows_plus_the_review_item(api):
     assert er["withheld_rows"] == 3
 
 
+def test_engine_review_endpoint_serves_structured_items_for_withheld_and_mixed_jobs(api):
+    c, make = api
+    make("J_WITHHELD", with_bars=False)
+    make("J_MIXED", with_bars=True)
+    for job in ("J_WITHHELD", "J_MIXED"):
+        r = c.get(f"/api/v1/jobs/{job}/engine-review")
+        assert r.status_code == 200
+        (er,) = r.json()["engine_review"]
+        assert er["status"] == "INPUT_BLOCKED" and er["approval_ready"] is False
+        assert er["fabrication_rows"] == 0 and er["withheld_rows"] == 3
+        assert any("'#8#4' is not a bar size" in p for p in er["problems"])
+    assert c.get("/api/v1/jobs/NOPE/engine-review").status_code == 404
+
+
 def test_job_without_review_items_keeps_the_original_message(api, tmp_path):
     from src.cnstruct_store import JobStore
     c, _ = api

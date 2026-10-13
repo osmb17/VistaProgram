@@ -2292,6 +2292,19 @@ def create_app(
         return {"job_id": job_id, "total": len(rows_out), "rows": rows_out,
                 "engine_review": _engine_review_summary(row)}
 
+    # ── 12a. Cages withheld from fabrication (structured review items) ───────
+    @app.get("/api/v1/jobs/{job_id}/engine-review")
+    def get_engine_review(job_id: str) -> Dict[str, Any]:
+        """Withheld cages with reason, problems, extracted values and authority.
+
+        Available whether or not a barlist exists, so a fully withheld job (409 on
+        /rows) can still show its structured review. Never marks anything approved.
+        """
+        row = store.get_job(job_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return {"job_id": job_id, "engine_review": _engine_review_summary(row)}
+
     # ── 12. Override a barlist row field ──────────────────────────────────────
     @app.patch("/api/v1/jobs/{job_id}/rows/{row_idx}")
     def override_row(job_id: str, row_idx: int, payload: RowOverrideIn) -> Dict[str, Any]:
