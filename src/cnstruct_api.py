@@ -30,7 +30,7 @@ _api_logger = logging.getLogger(__name__)
 from .cnstruct_diff import build_addendum_diff
 from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
-from .llm_claude import ClaudeExtractor
+from .llm_claude import ClaudeExtractor, sampling_kwargs
 from .logging_config import configure_logging, compress_old_debug_dirs
 
 
@@ -40,6 +40,7 @@ from .logging_config import configure_logging, compress_old_debug_dirs
 _ALLOWED_MODELS = {
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-6",
+    "claude-opus-5-5",
     "claude-opus-4-5-20251101",
     "claude-haiku-4-5-20251001",
     "claude-3-5-sonnet-20241022",
@@ -2094,7 +2095,7 @@ def create_app(
             resp = ext.client.messages.create(
                 model=str(row.get("model") or "claude-sonnet-4-5-20250929"),
                 max_tokens=800,
-                temperature=0,
+                **sampling_kwargs(str(row.get("model") or "claude-sonnet-4-5-20250929")),
                 messages=[{"role": "user", "content": context}],
             )
             answer = ""

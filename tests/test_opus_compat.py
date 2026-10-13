@@ -1,0 +1,92 @@
+"""Opus 5.5 compatibility of the production Claude client.
+
+Anthropic: "Setting temperature, top_p, or top_k to any non-default value on Claude
+Opus 4.7 and later models, including Claude Opus 5.5, returns a 400 error." Sonnet keeps
+temperature=0.0 exactly as before; the deployed default model does not change.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import sys
+import types
+
+import pytest
+from PIL import Image
+
+from src.llm_claude import ClaudeExtractor, accepts_temperature, make_extractor, sampling_kwargs
+
+SONNET, OPUS = "claude-sonnet-4-5-20250929", "claude-opus-5-5"
+
+
+@pytest.mark.parametrize("model, accepts", [
+    (SONNET, True), ("claude-sonnet-4-6", True), ("claude-haiku-4-5-20251001", True),
+    ("claude-opus-4-5-20251101", True),
+    (OPUS, False), ("claude-opus-5", False), ("claude-opus-4-7", False), ("CLAUDE-OPUS-5-5", False),
+])
+def test_which_models_accept_temperature(model, accepts):
+    assert accepts_temperature(model) is accepts
+    assert sampling_kwargs(model) == ({"temperature": 0.0} if accepts else {})
+
+
+class _FakeMessages:
+    def __init__(self):
+        self.sent = []
+
+    def create(self, **kw):
+        self.sent.append(kw)
+        usage = types.SimpleNamespace(input_tokens=10, output_tokens=5)
+        return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text='{"structures": []}')],
+                                     usage=usage, stop_reason="end_turn")
+
+
+def _extractor(model, tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-test")
+    monkeypatch.setenv("VISTA_LLM_EXACT_CACHE", "0")
+    ex = ClaudeExtractor(model=model, debug_dir=tmp_path / "debug")
+    ex.client = types.SimpleNamespace(messages=_FakeMessages())
+    ex._apply_request_pacing = lambda ctx: None
+    return ex
+
+
+@pytest.mark.parametrize("model, expect_temperature", [(SONNET, 0.0), (OPUS, None)])
+def test_production_request_and_debug_record(model, expect_temperature, tmp_path, monkeypatch):
+    ex = _extractor(model, tmp_path, monkeypatch)
+    ex._call("prompt", Image.new("RGB", (64, 64), "white"), max_tokens=900, context="page_map_page_1")
+    (sent,) = ex.client.messages.sent
+    assert sent["model"] == model and sent["max_tokens"] == 900
+    if expect_temperature is None:
+        assert "temperature" not in sent and "top_p" not in sent and "top_k" not in sent
+    else:
+        assert sent["temperature"] == expect_temperature
+    (req,) = [json.loads(p.read_text()) for p in (tmp_path / "debug" / "calls").glob("*/request.json")]
+    assert req["temperature"] == expect_temperature and req["model"] == model
+
+
+@pytest.mark.parametrize("model, expect_temperature", [(SONNET, 0.0), (OPUS, None)])
+def test_json_repair_path_omits_temperature_for_opus(model, expect_temperature, monkeypatch):
+    from src import llm_claude
+    seen = {}
+
+    class _IC:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen.update(kw)
+                return types.SimpleNamespace(structures=[])
+
+    monkeypatch.setitem(sys.modules, "instructor", types.SimpleNamespace(from_anthropic=lambda c: _IC))
+    llm_claude._try_repair_with_instructor(object(), "{bad", model, "ctx")
+    assert seen["model"] == model
+    assert seen.get("temperature") == expect_temperature and (("temperature" in seen) == (expect_temperature is not None))
+
+
+def test_opus_is_allowed_and_defaults_are_unchanged(monkeypatch):
+    from src import cnstruct_api, pipeline
+    assert OPUS in cnstruct_api._ALLOWED_MODELS and SONNET in cnstruct_api._ALLOWED_MODELS
+    assert inspect.signature(pipeline.run).parameters["model"].default == SONNET
+    assert inspect.signature(ClaudeExtractor).parameters["model"].default == SONNET
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-test")
+    monkeypatch.delenv("VISTA_LLM_PROVIDER", raising=False)
+    assert make_extractor(model=None).model == SONNET
+    assert 'model: str = Form("claude-sonnet-4-5-20250929")' in inspect.getsource(cnstruct_api)

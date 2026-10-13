@@ -228,6 +228,23 @@ def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+# Models that reject any non-default sampling parameter (temperature/top_p/top_k)
+# with a 400. Anthropic: "Claude Opus 4.7 and later models, including Claude
+# Opus 5.5". Matched by prefix so dated/undated IDs of the same model agree.
+_NO_SAMPLING_PARAM_MODEL_PREFIXES = ("claude-opus-4-7", "claude-opus-5")
+
+
+def accepts_temperature(model: Optional[str]) -> bool:
+    """False for models that reject a non-default temperature."""
+    m = str(model or "").strip().lower()
+    return not any(m.startswith(p) for p in _NO_SAMPLING_PARAM_MODEL_PREFIXES)
+
+
+def sampling_kwargs(model: Optional[str]) -> Dict[str, Any]:
+    """temperature=0.0 where the model accepts it (unchanged Sonnet behavior); omitted otherwise."""
+    return {"temperature": 0.0} if accepts_temperature(model) else {}
+
+
 def _try_repair_with_instructor(client: anthropic.Anthropic, bad_text: str, model: str, context: str) -> Optional[Dict[str, Any]]:
     """
     Last-resort JSON repair using instructor + Anthropic.
@@ -255,7 +272,7 @@ def _try_repair_with_instructor(client: anthropic.Anthropic, bad_text: str, mode
         result = ic.messages.create(
             model=model,
             max_tokens=4096,
-            temperature=0.0,
+            **sampling_kwargs(model),
             messages=[{
                 "role": "user",
                 "content": (
@@ -676,7 +693,8 @@ class ClaudeExtractor:
                     "requested_at": requested_at,
                     "model": self.model,
                     "max_tokens": max_tokens,
-                    "temperature": 0.0,
+                    # None = omitted (model rejects a non-default temperature)
+                    "temperature": sampling_kwargs(self.model).get("temperature"),
                     # Size of the PIL image passed in by the caller.
                     "source_image_size": {"w": image.size[0], "h": image.size[1]},
                     "coordinate_frame": encoded_frame.to_dict(),
@@ -1026,8 +1044,8 @@ class ClaudeExtractor:
                 resp = self.client.messages.create(
                     model=self.model,
                     max_tokens=max_tokens,
-                    temperature=0.0,
                     messages=message_payload,
+                    **sampling_kwargs(self.model),
                 )
                 break
             except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
