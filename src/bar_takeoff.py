@@ -745,6 +745,38 @@ def _ensure_callout_audit_fields(
     return out
 
 
+SOURCE_DETAILS_UNSUPPORTED = "unsupported_source_details_type"
+
+
+def _normalize_source_details(value: Any) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Model-supplied ``source_details`` -> (text for BarRecord, review token or None).
+
+    ``BarRecord.source_details`` is a string, but the prompt shows the field as
+    ``null`` with no type, so a model may return a list of view references
+    (Opus 5.5 did on G06). Strings and None pass through unchanged; a list of
+    strings becomes one readable "a; b" string with every reference kept in
+    order. Anything else (dicts, numbers, mixed lists) is kept verbatim as JSON
+    and flagged for review, so evidence is never silently dropped.
+    """
+    if value is None or isinstance(value, str):
+        return value, None
+    if isinstance(value, (list, tuple)):
+        parts: List[str] = []
+        unsupported = False
+        for item in value:
+            if item is None:
+                continue
+            if isinstance(item, str):
+                if item.strip():
+                    parts.append(item.strip())
+            else:
+                unsupported = True
+                parts.append(json.dumps(item, sort_keys=True, default=str))
+        return ("; ".join(parts) or None), (SOURCE_DETAILS_UNSUPPORTED if unsupported else None)
+    return json.dumps(value, sort_keys=True, default=str), SOURCE_DETAILS_UNSUPPORTED
+
+
 def _append_reason_token(reason_text: Optional[str], token: str) -> str:
     tokens = [tok.strip() for tok in str(reason_text or "").split() if tok.strip()]
     if token not in tokens:
@@ -1965,6 +1997,10 @@ def convert_barlist_to_records(
             if field_conflicts:
                 needs_review = True
                 review_reasons.append("source_conflict")
+            source_details, _source_details_problem = _normalize_source_details(bar.get('source_details'))
+            if _source_details_problem:
+                needs_review = True
+                review_reasons.append(_source_details_problem)
 
             # Keep reasons stable + deduplicated for cleaner downstream analysis.
             review_reasons = sorted(set(review_reasons))
@@ -2029,7 +2065,7 @@ def convert_barlist_to_records(
                 plan_view_ref=bar.get('plan_view_ref'),
                 governing_detail_ref=bar.get('governing_detail_ref'),
                 section_ref=bar.get('section_ref'),
-                source_details=bar.get('source_details'),
+                source_details=source_details,
                 # Bar identity
                 bar_mark=bar_mark,
                 bar_size=bar_size,

@@ -1,0 +1,46 @@
+{
+  "page_type": "detail_drawing",
+  "structures": [
+    {
+      "name": "Drilled Pier Footing-RBP (Recessed Base Plate) - Arrellanes ES",
+      "dims_location": "section view: left side (11'-0\", 10'-0\", 1'-0\"), bottom (2'-6\" dia, 3\" CLR), top view \u00d82'-0\" spiral",
+      "rebar_location": "top view callouts right (vertical rebar, spiral) and section view callouts left/right",
+      "governing_detail": null,
+      "detail_on_page": true,
+      "bbox": [
+        490,
+        420,
+        700,
+        1000
+      ]
+    }
+  ],
+  "detail_refs": [
+    {
+      "marker": "Base plate detail (SEE DETAIL)",
+      "sheet": null,
+      "found_on_page": false,
+      "location": null
+    },
+    {
+      "marker": "Drilled Pier Footing-RBP (blank detail bubble)",
+      "sheet": null,
+      "found_on_page": true,
+      "location": "center of page, title at bottom of detail"
+    }
+  ],
+  "cross_refs": [
+    "Top view (plan) shows vertical bar count and spiral diameter; section view below shows pier depth, spiral pitch, and clearances \u2014 combine both for extraction.",
+    "Pier depth 11'-0\" overall includes 1'-0\" recess above base plate; cage length ~10'-0\" less 3\" clear at bottom.",
+    "Base plate referenced to separate detail not on this page."
+  ],
+  "special_notations": [
+    "Spiral requires 1 1/2 extra turns at top and bottom of spiral.",
+    "135\u00b0 seismic hooks at ends of spiral.",
+    "Vertical rebar marked (TYP.) in section.",
+    "Section view has break lines; true length is from dimensions only.",
+    "Anchor rods (8 \u00d81 1/4\" x 36\") are not rebar; exclude from rebar extraction.",
+    "Quantity of piers not stated on this page."
+  ],
+  "notes": "Single typical drilled pier detail with top view and section; challenges are a broken section view, extra spiral turns, and an unspecified pier count."
+}

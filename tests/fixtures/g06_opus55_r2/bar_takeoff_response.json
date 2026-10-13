@@ -1,0 +1,137 @@
+{
+  "structures": [
+    {
+      "structure_ref": "DRILLED PIER FOOTING-RBP",
+      "structure_label": "Drilled Pier Footing-RBP (Recessed Base Plate) - Arrellanes ES",
+      "element_type": "drilled_pier_cage",
+      "plan_view_ref": "TOP VIEW",
+      "governing_detail_ref": "DRILLED PIER FOOTING-RBP",
+      "section_ref": null,
+      "source_details": [
+        "TOP VIEW",
+        "DRILLED PIER FOOTING-RBP section"
+      ],
+      "dimensions": {
+        "length": "11-0",
+        "width": "2-6",
+        "thickness": null,
+        "footing_extension": null
+      },
+      "cage_params": {
+        "archetype": "drilled_shaft_cage",
+        "structure_label": "Drilled Pier Footing-RBP - Arrellanes ES",
+        "cage_depth": {
+          "verbatim": "10'-0\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, left dimension from base plate to bottom of pier (overall 11'-0\" including 1'-0\" recess above base plate)"
+        },
+        "hole_diameter": {
+          "verbatim": "2'-6\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom width dimension"
+        },
+        "vertical_bars": [
+          {
+            "bar_size": "#4",
+            "spacing": null,
+            "distribution": "18 bars equally spaced around spiral",
+            "verbatim": "VERTICAL REBAR 18#4",
+            "evidence_view": "TOP VIEW and section (TYP.)"
+          }
+        ],
+        "rings": [
+          {
+            "bar_size": "#4",
+            "spacing": "3in",
+            "distribution": "continuous spiral, 1 1/2 extra turns top and bottom, 135 deg seismic hooks at ends",
+            "verbatim": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING",
+            "evidence_view": "TOP VIEW and section"
+          }
+        ],
+        "ring_od": "2'-0\"",
+        "top_clear": {
+          "verbatim": "2\" CLEAR",
+          "authority": "DESIGN",
+          "source_ref": "Section view, clear from base plate to top of cage"
+        },
+        "bottom_clear": {
+          "verbatim": "3\" MIN",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom of cage to bottom of pier"
+        },
+        "side_cover": {
+          "verbatim": "3\" CLR",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom right callout"
+        },
+        "cover_notes": [
+          "Hole 2'-6\" dia with 2'-0\" spiral dia gives 3\" side cover",
+          "Pier top is 1'-0\" below finished surface at base plate (recessed base plate)"
+        ],
+        "notes": [
+          "Spiral requires 1 1/2 turns at top and bottom",
+          "135 deg seismic hooks at the end of the spiral",
+          "Eight \u00d81 1/4\" x 36\" anchor rods are excluded because they are not rebar",
+          "The pier quantity is not stated on this page",
+          "The base plate is shown on a separate detail"
+        ]
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": 18,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical cage bars",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": "9-7",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Length is computed as the 10'-0\" depth below the base plate minus the 2\" top clear and the 3\" bottom clear. The section view is broken, so this length comes from the dimensions only.",
+          "evidence_text": "VERTICAL REBAR 18#4",
+          "row_bbox": [
+            925,
+            505,
+            100,
+            40
+          ]
+        },
+        {
+          "bar_size": "#4",
+          "quantity": 1,
+          "spacing": "3in",
+          "spacing_direction": "vertical",
+          "location": "spiral",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": "9-7",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 24,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "This is a continuous spiral with a 3\" pitch over about 9'-7\" of cage height. It needs 1 1/2 extra turns at the top and bottom (3 extra turns total) and 135 deg seismic hooks at the ends. The OD is the printed \u00d82'-0\".",
+          "evidence_text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL",
+          "row_bbox": [
+            950,
+            555,
+            85,
+            40
+          ]
+        }
+      ]
+    }
+  ]
+}
