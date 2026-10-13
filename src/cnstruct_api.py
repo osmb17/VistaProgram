@@ -432,6 +432,40 @@ def _job_to_out(job: Dict[str, Any]) -> JobOut:
     )
 
 
+def _load_engine_review(job: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Cages the pipeline withheld from fabrication (engine_review.json), or []."""
+    p = Path(job["out_dir"]) / "engine_review.json"
+    if not p.exists():
+        return []
+    try:
+        items = json.loads(p.read_text(encoding="utf-8"))
+        return items if isinstance(items, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _engine_review_summary(job: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from .engine_review import extracted_values, unique_items
+    return [{
+        "page_number": it.get("page_number"), "structure_ref": it.get("structure_ref"),
+        "structure_label": it.get("structure_label"), "plan_code": it.get("plan_code"),
+        "status": it.get("status"), "reason": it.get("reason"), "problems": it.get("problems") or [],
+        "extracted_values": extracted_values(it),
+        "withheld_rows": len(it.get("withheld_callouts") or []) + len(it.get("cross_pass_rows") or []),
+        "cross_pass_conflict": bool(it.get("cross_pass_conflict")),
+        "fabrication_rows": 0, "approval_ready": False,
+    } for it in unique_items(_load_engine_review(job))]
+
+
+def _barlist_missing(job: Dict[str, Any]) -> HTTPException:
+    """No barlist.csv: say why. A job whose cages were all withheld is not 'not yet generated'."""
+    items = _load_engine_review(job)
+    if items:
+        from .engine_review import describe
+        return HTTPException(status_code=409, detail=describe(items, has_bars=False))
+    return HTTPException(status_code=404, detail="Barlist not yet generated")
+
+
 def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
     p = Path(job["out_dir"]) / "barlist.csv"
     if not p.exists():
@@ -1841,6 +1875,8 @@ def create_app(
             "structures.csv",
             "review_queue.csv",
             "audit.json",
+            "engine_review.csv",
+            "engine_review.json",
         ]
         return {
             "job_id": job_id,
@@ -1863,6 +1899,8 @@ def create_app(
             "structures.csv",
             "review_queue.csv",
             "audit.json",
+            "engine_review.csv",
+            "engine_review.json",
             "summary.csv",
             "accuracy_report.csv",
         }
@@ -2229,7 +2267,7 @@ def create_app(
         try:
             df = _load_barlist(row)
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(row)
         overrides = store.get_overrides(job_id)
         reviews = store.get_row_reviews(job_id)
         # Build override lookup: {row_idx: {field: new_value}}
@@ -2250,7 +2288,8 @@ def create_app(
             r["_review_status"] = (rv or {}).get("status") or "unreviewed"
             r["_reviewed_at"] = (rv or {}).get("reviewed_at")
             rows_out.append(r)
-        return {"job_id": job_id, "total": len(rows_out), "rows": rows_out}
+        return {"job_id": job_id, "total": len(rows_out), "rows": rows_out,
+                "engine_review": _engine_review_summary(row)}
 
     # ── 12. Override a barlist row field ──────────────────────────────────────
     @app.patch("/api/v1/jobs/{job_id}/rows/{row_idx}")
@@ -2265,7 +2304,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=f"row_idx {row_idx} out of range")
             old_value = str(df.iloc[row_idx].get(payload.field, ""))
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(row)
         store.upsert_override(
             job_id=job_id,
             row_idx=row_idx,
@@ -2309,7 +2348,7 @@ def create_app(
         try:
             df = _load_barlist(job)
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(job)
         if row_idx < 0 or row_idx >= len(df):
             raise HTTPException(status_code=400, detail=f"row_idx {row_idx} out of range")
 
@@ -2412,7 +2451,7 @@ def create_app(
         try:
             df = _load_barlist(row)
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(row)
         # Evaluate flags on the MERGED view (CSV + overrides), matching what
         # GET /rows serves — otherwise a row whose NeedsReview was changed by
         # an override is judged on stale CSV state and the accept silently
@@ -2623,7 +2662,7 @@ def create_app(
         try:
             df = _load_barlist(row)
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(row)
 
         # Apply overrides
         overrides = store.get_overrides(job_id)
@@ -2714,7 +2753,7 @@ def create_app(
         try:
             df = _load_barlist(row)
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Barlist not yet generated")
+            raise _barlist_missing(row)
 
         # Apply overrides
         overrides = store.get_overrides(job_id)

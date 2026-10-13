@@ -945,6 +945,10 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Export final results once at the end (not per-page).
     _progress("calculating", "Running rebar calculations and exporting…", 90)
     logger.info(f"=== Pipeline Complete: {len(all_records)} structures, {len(all_links)} links, {len(all_bars)} bars, {len(cross_links)} cross-page links ===")
+    # A cage withheld in one extraction pass must not get bars from another pass
+    # (region crop vs whole-page recovery vs detail second pass).
+    from .engine_review import reconcile_withheld_cages
+    all_bars, engine_review = reconcile_withheld_cages(all_bars, engine_review)
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
                bar_records=all_bars, schedule_review=schedule_review, engine_review=engine_review)
 

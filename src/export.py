@@ -377,29 +377,32 @@ def export_engine_review(items: List[dict], out_dir: Path) -> List[dict]:
     Review items for cages withheld from fabrication (ENGINE_REFUSED / INPUT_BLOCKED).
 
     Written to engine_review.json (full evidence: reason, problems, extracted cage
-    parameters with authority/source refs, the model callouts that were withheld)
-    and engine_review.csv (one line per cage). These are review items, never bars:
-    nothing here is written to barlist.csv or classic_barlist.json. Duplicates from
-    re-extraction passes of the same page are collapsed.
+    parameters with authority/source refs, the model callouts that were withheld, and
+    any conflicting rows from another extraction pass) and engine_review.csv (one line
+    per cage). These are review items, never bars: nothing here is written to
+    barlist.csv or classic_barlist.json. Duplicates from re-extraction are collapsed.
     """
-    seen, unique = set(), []
-    for it in items:
-        key = (it.get("page_number"), it.get("structure_ref"), it.get("status"), it.get("reason"))
-        if key not in seen:
-            seen.add(key)
-            unique.append(it)
+    from .engine_review import extracted_values, unique_items
+    unique = unique_items(items)
     (out_dir / "engine_review.json").write_text(json.dumps(unique, indent=2, default=str), encoding="utf-8")
     rows = [{
         "JobID": it.get("job_id"), "PageNumber": it.get("page_number"),
         "StructureRef": it.get("structure_ref"), "StructureLabel": it.get("structure_label"),
         "PlanCode": it.get("plan_code"), "Status": it.get("status"), "Reason": it.get("reason"),
         "Problems": " | ".join(it.get("problems") or []),
+        "ExtractedValues": " | ".join(
+            f"{v['field']}={v.get('verbatim') or v.get('bar_size') or ''}"
+            + (f" [{v['authority']}]" if v.get("authority") else "")
+            + (f" @ {v['source_ref']}" if v.get("source_ref") else "")
+            for v in extracted_values(it)),
         "WithheldModelCallouts": len(it.get("withheld_callouts") or []),
+        "WithheldCrossPassRows": len(it.get("cross_pass_rows") or []),
+        "CrossPassConflict": bool(it.get("cross_pass_conflict")),
         "FabricationRows": 0, "ApprovalReady": False, "ReviewRequired": True,
     } for it in unique]
     pd.DataFrame(rows).to_csv(out_dir / "engine_review.csv", index=False)
     return [{k: it.get(k) for k in ("page_number", "structure_ref", "structure_label", "plan_code",
-                                     "status", "reason", "problems")} for it in unique]
+                                     "status", "reason", "problems", "cross_pass_conflict")} for it in unique]
 
 
 def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Path]:
