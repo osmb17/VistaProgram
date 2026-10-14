@@ -49,6 +49,13 @@ _ALLOWED_MODELS = {
     "claude-3-haiku-20240307",
 }
 
+# Model for a NEW PRO job when the client names none. Opus 5.5 is the
+# live-validated extraction model. Jobs already in the store keep the model they
+# were created with: extract/reprocess/chat read it from the job row, and a row
+# with no stored model uses this default, never a silent Sonnet fallback.
+from .llm_claude import DEFAULT_PRO_MODEL  # noqa: E402
+assert DEFAULT_PRO_MODEL in _ALLOWED_MODELS
+
 
 # ── Signed job URLs ───────────────────────────────────────────────────────────
 # The browser loads three things itself rather than through fetch(): the sheet
@@ -1122,7 +1129,8 @@ def create_app(
     <div>
       <div class="section-label">Model</div>
       <div class="model-pills">
-        <button id="model45" class="model-pill active" onclick="setUploadModel('claude-sonnet-4-5-20250929')">Claude 4.5</button>
+        <button id="modelOpus55" class="model-pill active" onclick="setUploadModel('claude-opus-5-5')">Claude Opus 5.5</button>
+        <button id="model45" class="model-pill" onclick="setUploadModel('claude-sonnet-4-5-20250929')">Claude 4.5</button>
         <button id="model46" class="model-pill" onclick="setUploadModel('claude-sonnet-4-6')">Claude 4.6</button>
       </div>
     </div>
@@ -1136,7 +1144,7 @@ def create_app(
 
   <script>
     let selectedJobId = '';
-    let pendingModel = 'claude-sonnet-4-5-20250929';
+    let pendingModel = 'claude-opus-5-5';
     let uploadReady = false;
     let _sseSource = null;
     let _sbFilterStatus = '';
@@ -1152,6 +1160,7 @@ def create_app(
 
     function setUploadModel(value) {
       pendingModel = value;
+      document.getElementById('modelOpus55').classList.toggle('active', value === 'claude-opus-5-5');
       document.getElementById('model45').classList.toggle('active', value === 'claude-sonnet-4-5-20250929');
       document.getElementById('model46').classList.toggle('active', value === 'claude-sonnet-4-6');
     }
@@ -1309,7 +1318,7 @@ def create_app(
       document.getElementById('file').value = '';
       document.getElementById('pages').value = '';
       document.getElementById('ocr').checked = false;
-      setUploadModel('claude-sonnet-4-5-20250929');
+      setUploadModel('claude-opus-5-5');
       updateSelectedFile();
       loadJobDetails('');
     }
@@ -1379,7 +1388,7 @@ def create_app(
         addBubble('Choose upload settings first.', 'assistant');
         return;
       }
-      const model = pendingModel || 'claude-sonnet-4-5-20250929';
+      const model = pendingModel || 'claude-opus-5-5';
       const pages = document.getElementById('pages').value || '';
       const ocr = document.getElementById('ocr').checked ? 'true' : 'false';
       const total = files.length;
@@ -1547,7 +1556,7 @@ def create_app(
 
     async function reprocessCurrentJob() {
       if (!selectedJobId) return;
-      const model = pendingModel || 'claude-sonnet-4-5-20250929';
+      const model = pendingModel || 'claude-opus-5-5';
       try {
         const job = await api(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/reprocess`, {
           method: 'POST',
@@ -1603,7 +1612,7 @@ def create_app(
       });
     }
 
-    setUploadModel('claude-sonnet-4-5-20250929');
+    setUploadModel('claude-opus-5-5');
     updateSelectedFile();
     renderProgress(null, []);
 
@@ -1680,7 +1689,7 @@ def create_app(
     async def upload_job(
         request: Request,
         file: UploadFile = File(...),
-        model: str = Form("claude-sonnet-4-5-20250929"),
+        model: Optional[str] = Form(None),
         ocr: bool = Form(False),
         pages: str = Form(""),
         extract: bool = Form(True),
@@ -1695,6 +1704,7 @@ def create_app(
             )
 
         # ── Model whitelist ───────────────────────────────────────────────────
+        model = (model or "").strip() or DEFAULT_PRO_MODEL
         if model not in _ALLOWED_MODELS:
             raise HTTPException(
                 status_code=400,
@@ -1834,7 +1844,7 @@ def create_app(
                 job_id=job_id,
                 db_path=str(db_path),
                 out_root=str(out_root),
-                model=str(row.get("model") or "claude-sonnet-4-5-20250929"),
+                model=str(row.get("model") or DEFAULT_PRO_MODEL),
                 redis_url=execution_redis_url,
                 queue_name=queue_name,
                 render_only=False,
@@ -2091,11 +2101,11 @@ def create_app(
         )
 
         try:
-            ext = ClaudeExtractor(model=str(row.get("model") or "claude-sonnet-4-5-20250929"))
+            ext = ClaudeExtractor(model=str(row.get("model") or DEFAULT_PRO_MODEL))
             resp = ext.client.messages.create(
-                model=str(row.get("model") or "claude-sonnet-4-5-20250929"),
+                model=str(row.get("model") or DEFAULT_PRO_MODEL),
                 max_tokens=800,
-                **sampling_kwargs(str(row.get("model") or "claude-sonnet-4-5-20250929")),
+                **sampling_kwargs(str(row.get("model") or DEFAULT_PRO_MODEL)),
                 messages=[{"role": "user", "content": context}],
             )
             answer = ""
@@ -2225,7 +2235,7 @@ def create_app(
         new_pdf = new_job_dir / orig_pdf.name
         shutil.copy2(str(orig_pdf), str(new_pdf))
 
-        model = payload.model or original.get("model") or "claude-sonnet-4-5-20250929"
+        model = payload.model or original.get("model") or DEFAULT_PRO_MODEL
         ocr = payload.ocr if payload.ocr is not None else bool(original.get("ocr", False))
         page_list = _parse_pages_arg(payload.pages or "") or original.get("pages")
 

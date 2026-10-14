@@ -99,7 +99,8 @@ def process_job(job_id: str, db_path: str, out_root: str, model: str,
     out_dir = Path(job["out_dir"])
     pages = job.get("pages")
     ocr = bool(job.get("ocr", False))
-    model_name = model or str(job.get("model") or "claude-sonnet-4-5-20250929")
+    from .llm_claude import DEFAULT_PRO_MODEL
+    model_name = model or str(job.get("model") or DEFAULT_PRO_MODEL)
     worker_pid = os.getpid()
     pdf_name = pdf_path.name
 

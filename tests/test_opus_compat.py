@@ -97,7 +97,7 @@ def test_json_repair_path_omits_temperature_for_opus(model, expect_temperature, 
     assert seen.get("temperature") == expect_temperature and (("temperature" in seen) == (expect_temperature is not None))
 
 
-def test_opus_is_allowed_and_defaults_are_unchanged(monkeypatch):
+def test_opus_is_allowed_library_defaults_unchanged_pro_default_is_opus(monkeypatch):
     from src import cnstruct_api, pipeline
     assert OPUS in cnstruct_api._ALLOWED_MODELS and SONNET in cnstruct_api._ALLOWED_MODELS
     assert inspect.signature(pipeline.run).parameters["model"].default == SONNET
@@ -105,4 +105,7 @@ def test_opus_is_allowed_and_defaults_are_unchanged(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-test")
     monkeypatch.delenv("VISTA_LLM_PROVIDER", raising=False)
     assert make_extractor(model=None).model == SONNET
-    assert 'model: str = Form("claude-sonnet-4-5-20250929")' in inspect.getsource(cnstruct_api)
+    # PRO API: new jobs default to Opus 5.5 (2026-10-14 decision); the library
+    # and CLI defaults above stay Sonnet for benchmarks and regression runs.
+    assert cnstruct_api.DEFAULT_PRO_MODEL == OPUS
+    assert 'model: Optional[str] = Form(None)' in inspect.getsource(cnstruct_api)

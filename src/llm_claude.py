@@ -245,6 +245,13 @@ def sampling_kwargs(model: Optional[str]) -> Dict[str, Any]:
     return {"temperature": 0.0} if accepts_temperature(model) else {}
 
 
+# Model for NEW CNStruct PRO jobs (API upload default and the fallback for any
+# job row without a stored model). Library/CLI defaults below are unchanged.
+# There is no automatic fallback to another model: a failed Opus call fails the
+# job with its error.
+DEFAULT_PRO_MODEL = "claude-opus-5-5"
+
+
 # Opus 5.x request shape, as validated live on G06/G07 (2026-10-13, benchmark
 # client opus55_high): effort "high" and a fixed thinking headroom added to each
 # call's max_tokens, so reasoning cannot truncate the JSON answer. 7000 (largest
