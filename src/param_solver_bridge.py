@@ -331,6 +331,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         if od and hole and hole > od:
             out["cover_in"] = round((hole - od) / 2.0, 2)
             prov["cover_in"] = "INFERRED"   # (hole − stated ring OD) / 2
+    _apply_deferrals(params, out, prov, _CIRC_DEFERRED)
     out["_provenance"] = prov
     return out
 
@@ -409,22 +410,68 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 out["cover_in"], prov["cover_in"] = round(cov, 2), "INFERRED"
                 break
     # "FOR ... HOOKS, LAPS, AND COVER, SEE (1/S3.1)": the facts live on a
-    # referenced detail. Anything it governs that was not dimensioned here is
-    # UNRESOLVED (missing referenced detail), not a silent company default.
-    for note in params.get("notes") or []:
-        t = str(note or "")
-        if re.search(r"\bsee\b", t, re.I) and re.search(r"\b(cover|hooks?|bends?|laps?)\b", t, re.I):
-            governed = ["cover_in", "top_clear_in", "bot_clear_in"] if re.search(r"\bcover\b", t, re.I) else []
-            if re.search(r"\b(hooks?|bends?)\b", t, re.I):
-                governed.append("tie_ear_in")
-            for key in governed:
-                if key not in out and key not in prov:
-                    prov[key] = "UNRESOLVED"
-                    out.setdefault("_evidence", {})[key] = f"deferred to a referenced detail: \"{t.strip()}\""
+    # referenced detail; see _apply_deferrals.
+    _apply_deferrals(params, out, prov, _RECT_DEFERRED)
     if ambig:
         out["_ambiguities"] = ambig
     out["_provenance"] = prov
     return out
+
+
+# What a "FOR BENDS, HOOKS, LAPS AND COVER, SEE (x/Sy)" note defers, per cage
+# contract. Fields with no engine input (lap_splice, bend_details) are review
+# metadata only (src.cage_engine.REQUIREMENT_ONLY).
+_RECT_DEFERRED = {
+    "cover": ("cover_in", "top_clear_in", "bot_clear_in"),
+    "hooks": ("tie_ear_in", "long_hook_in"),
+    "bends": ("tie_bend_type",),
+    "laps": ("lap_splice",),
+}
+_CIRC_DEFERRED = {
+    "cover": ("cover_in", "top_clear_in", "bot_clear_in"),
+    "hooks": ("transverse_type",),        # ring/spiral end hooks
+    "bends": ("bend_details",),
+    "laps": ("transverse_type", "lap_splice"),   # T3 = plain lapped ring
+}
+_DEFER_TOPIC_RE = {
+    "cover": re.compile(r"\bcover\b", re.I),
+    "hooks": re.compile(r"\bhooks?\b", re.I),
+    "bends": re.compile(r"\bbends?\b", re.I),
+    "laps": re.compile(r"\b(laps?|splices?|lap\s+splices?)\b", re.I),
+}
+
+
+def _apply_deferrals(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[str, str],
+                     mapping: Dict[str, Tuple[str, ...]]) -> None:
+    """
+    A "SEE (detail)" note for cover / hooks / bends / laps defers those facts to a
+    referenced detail. Anything it governs that was not dimensioned here is
+    UNRESOLVED (missing referenced detail), not a silent company default, and
+    carries the detail reference in _governing. The note may arrive in notes or
+    cover_notes (Opus 5.5 on G07 used cover_notes). Never adds geometry.
+    """
+    for note in [*(params.get("notes") or []), *(params.get("cover_notes") or [])]:
+        t = str(note or "").strip()
+        if not re.search(r"\bsee\b", t, re.I):
+            continue
+        keys = [k for topic, rx in _DEFER_TOPIC_RE.items() if rx.search(t) for k in mapping.get(topic, ())]
+        if not keys:
+            continue
+        ref = _detail_ref(t)
+        for key in dict.fromkeys(keys):
+            if key not in out and key not in prov:
+                prov[key] = "UNRESOLVED"
+                out.setdefault("_evidence", {})[key] = f"deferred to a referenced detail: \"{t}\""
+                out.setdefault("_governing", {})[key] = {"ref": ref, "note": t}
+
+
+_DETAIL_REF_RE = re.compile(r"\(?\s*(\d{1,3}\s*/\s*[A-Z]{1,3}-?\d+(?:\.\d+)*)\s*\)?", re.I)
+
+
+def _detail_ref(note: str) -> Optional[str]:
+    """The detail a 'SEE (1/S3.1)' note points to, e.g. '1/S3.1'; None if not named."""
+    m = _DETAIL_REF_RE.search(str(note or ""))
+    return re.sub(r"\s+", "", m.group(1)).upper() if m else None
 
 
 _AUTH_KEYS = ("authority", "source_ref", "approval_ref", "candidates")

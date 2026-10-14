@@ -18,6 +18,19 @@ Rules for this contract:
   * The 2 extra ties within the top 5" are added only when the drawing says
     so; when the drawing is silent the engine default (add them) is labelled
     UNRESOLVED and flagged rather than run as fact.
+  * Missing governing detail ("FOR ... COVER, SEE (1/S3.1)" with 1/S3.1 not in
+    hand): the company-standard default still runs (values unchanged), but the
+    field is UNRESOLVED, never a verified requirement. Its provenance keeps
+    both facts apart:
+        class            UNRESOLVED           (engineering status; what flags rows)
+        value_origin     COMPANY_STANDARD     (where the number came from)
+        resolution       UNRESOLVED
+        governing_ref    "1/S3.1"             governing_status "MISSING"
+    and the contract's dimension_authority lists it under
+    missing_governing_details with approval_ready forced False.
+    A G07-style note governs cover / end clears (cover), tie ears and vert end
+    hooks (hooks), the T1/T2 tie chart (bends) and laps; laps have no engine
+    input and are recorded as review metadata (lap_splice, value None) only.
 """
 
 from __future__ import annotations
@@ -69,6 +82,7 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     dims = dict(dims or {})
     prov_in = dict(dims.pop("_provenance", None) or {})
     evidence = dict(dims.pop("_evidence", None) or {})
+    governing = dict(dims.pop("_governing", None) or {})   # field -> {"ref", "note"} (missing detail)
     # Dimension authority (DESIGN / MARKUP / APPROVED_REVISION / UNKNOWN): who
     # set each dimension, and whether it may govern. CONFLICT values are
     # dropped here (a required one refuses); provisional markups run flagged.
@@ -103,7 +117,8 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
             continue
         if field not in inputs:
-            if str(prov_in.get(field) or "").upper() == UNRESOLVED:
+            if str(prov_in.get(field) or "").upper() == UNRESOLVED and field not in governing:
+                # (a governing-detail deferral is labelled by mark_governing)
                 why, cls = f"{evidence.get(field) or 'stated value unusable'}; engine default used", UNRESOLVED
             _assume(field, value, cls, affects, why)
 
@@ -123,6 +138,11 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                             "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
                             "affects": list(amb.get("affects") or [_TIES]), "why": amb.get("why")})
 
+    # Missing governing detail: before the dimension-authority reasons, so each
+    # row's engine reasons keep their order ahead of everything appended later.
+    from src.cage_engine import gate_approval, mark_governing
+    missing_details = mark_governing(governing, provenance, assumptions, (_LONGS, _TIES, _BRACES))
+
     from src.dimension_authority import RESOLVED as _AUTH_RESOLVED, provenance_extras, summarize
     for f, r in authority.items():
         pv = provenance.setdefault(f, {"class": UNRESOLVED, "value": None, "evidence": None})
@@ -135,7 +155,8 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + (f", {r['source_ref']}" if r["source_ref"] else "")
                                        + f"): {r['why']}"})
 
-    return {"contract_version": CONTRACT_VERSION, "dimension_authority": summarize(authority), "plan_code": PLAN_CODE,
+    summary = gate_approval(summarize(authority), missing_details)
+    return {"contract_version": CONTRACT_VERSION, "dimension_authority": summary, "plan_code": PLAN_CODE,
             "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
             "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
 

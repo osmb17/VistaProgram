@@ -1,0 +1,57 @@
+{
+  "name": "rectangular_cage",
+  "description": "Rectangular or square cage for a pier, column or pedestal: longitudinal bars plus closed ties/stirrups. The solver computes tie legs from the section and cover, tie count from spacing over the cage, and shop extras.",
+  "structure_label": "",
+  "section_width": {
+    "verbatim": "2'-6\"",
+    "authority": "DESIGN",
+    "source_ref": "SECTION A, printed horizontal overall dimension below section (EQUAL / EQUAL)",
+    "approval_ref": "",
+    "candidates": []
+  },
+  "section_depth": {
+    "verbatim": "2'-6\"",
+    "authority": "DESIGN",
+    "source_ref": "SECTION A, printed vertical overall dimension at right of section (EQUAL / EQUAL)",
+    "approval_ref": "",
+    "candidates": []
+  },
+  "cage_length": {
+    "verbatim": "5ft 3in",
+    "authority": "MARKUP",
+    "source_ref": "ELEVATION, red arrow dimension from top of pier to bottom of pier with added text '5ft 3in' in a different font from the printed drawing",
+    "approval_ref": "",
+    "candidates": []
+  },
+  "longitudinal_bars": [
+    {
+      "bar_size": "#6",
+      "spacing": "",
+      "distribution": "EQUALLY SPACED AROUND PIER",
+      "verbatim": "#6 VERT, TYP OF (12) EQUALLY SPACED AROUND PIER",
+      "evidence_view": "SECTION A"
+    }
+  ],
+  "ties": [
+    {
+      "bar_size": "#4",
+      "spacing": "12\" O.C.",
+      "distribution": "& (2) WITHIN TOP 5\" OF PIER",
+      "verbatim": "#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\" OF PIER",
+      "evidence_view": "SECTION A"
+    }
+  ],
+  "top_clear": "",
+  "bottom_clear": "",
+  "side_cover": "",
+  "tie_ear": "",
+  "cover_notes": [
+    "FOR REBAR BENDS, HOOKS, LAPS, AND COVER, SEE (1/S3.1)"
+  ],
+  "notes": [
+    "ELEVATION: 4'-0\" MIN EMBEDMENT BELOW FINISH GRADE (printed; pier embedment below grade, not total pier length)",
+    "ELEVATION: 24\" MIN EMBED applies to anchor rods (C.O. ANCHOR GROUP), not rebar",
+    "SECTION A: C.O. ANCHOR GROUP centered in pier - anchor rods are hardware, not rebar",
+    "Total pier/cage length is not dimensioned in the printed design; only the red markup '5ft 3in' gives it"
+  ]
+}

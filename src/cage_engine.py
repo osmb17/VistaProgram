@@ -98,6 +98,80 @@ _SHAPE_MAP = {
 
 
 # ---------------------------------------------------------------------------
+# Missing governing detail ("FOR BENDS, HOOKS, LAPS AND COVER, SEE (1/S3.1)")
+# ---------------------------------------------------------------------------
+
+# Requirements a deferral note can govern that have no engine input. They get
+# review metadata only; no hook, lap or bend geometry is ever generated for them.
+REQUIREMENT_ONLY = {
+    "lap_splice": "lap / splice requirements are not modelled; no lap or splice geometry was generated",
+    "bend_details": "bend requirements are not modelled beyond the engine's standard bend charts",
+}
+
+
+def mark_governing(governing: Dict[str, Dict[str, Any]], provenance: Dict[str, Dict[str, Any]],
+                   assumptions: List[Dict[str, Any]], affects_all: Tuple[str, ...]) -> List[Dict[str, Any]]:
+    """
+    Apply missing-governing-detail deferrals (``_governing`` from the bridge:
+    field -> {"ref", "note"}) to a cage contract, in place. Returns the
+    missing_governing_details list for the approval record.
+
+    * A field that ran on an engine/shop default keeps its value and gets
+      class UNRESOLVED, value_origin COMPANY_STANDARD, resolution UNRESOLVED
+      and the governing reference — never a verified requirement.
+    * A requirement with no engine input (REQUIREMENT_ONLY) is recorded with
+      value None (value_origin NOT_MODELLED); nothing is invented.
+    * A value the drawing actually dimensioned is left alone.
+    Every assumed value also gets value_origin COMPANY_STANDARD (its origin).
+    """
+    for pv in provenance.values():
+        if pv.get("assumed"):
+            pv.setdefault("value_origin", COMPANY_STANDARD)
+    missing: List[Dict[str, Any]] = []
+    for field, gov in (governing or {}).items():
+        ref, note = gov.get("ref"), gov.get("note")
+        where = f"detail {ref}" if ref else "an unnamed referenced detail"
+        meta = {"resolution": UNRESOLVED, "governing_ref": ref, "governing_note": note, "governing_status": "MISSING"}
+        pv = provenance.get(field)
+        if pv is None and field in REQUIREMENT_ONLY:
+            provenance[field] = {"class": UNRESOLVED, "value": None, "evidence": f"deferred to {where}: \"{note}\"",
+                                 "value_origin": "NOT_MODELLED", **meta}
+            assumptions.append({"field": field, "value": None, "class": UNRESOLVED, "affects": list(affects_all),
+                                "why": f"governed by {where}, which is not in hand (\"{note}\"); "
+                                       f"{REQUIREMENT_ONLY[field]} — confirm against the detail"})
+        elif pv is not None and pv.get("assumed"):
+            pv["class"] = UNRESOLVED
+            pv.update(meta)
+            pv["evidence"] = pv.get("evidence") or f"deferred to a referenced detail: \"{note}\""
+            why = (f"governed by {where}, which is not in hand (\"{note}\"); company standard "
+                   f"{pv.get('value')!r} used provisionally, not a verified design value")
+            hit = False
+            for a in assumptions:
+                if a.get("field") == field:
+                    # Replace the bare default / deferral text; keep any other
+                    # reason the field was already unresolved (e.g. T1/T2 chart).
+                    other = a.get("why") and note not in str(a["why"]) and a.get("class") == UNRESOLVED
+                    a["class"], a["why"], hit = UNRESOLVED, (f"{a['why']}; also {why}" if other else why), True
+            if not hit:
+                assumptions.append({"field": field, "value": pv.get("value"), "class": UNRESOLVED,
+                                    "affects": list(affects_all), "why": why})
+        else:
+            continue
+        missing.append({"field": field, "governing_ref": ref, "value": provenance[field].get("value"),
+                        "value_origin": provenance[field].get("value_origin")})
+    return missing
+
+
+def gate_approval(summary: Dict[str, Any], missing: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """A requirement deferred to a detail nobody has seen blocks approval, whatever
+    the dimensions say (e.g. after a detailer accepts a provisional markup)."""
+    if missing:
+        summary["approval_ready"] = False
+        summary["missing_governing_details"] = missing
+    return summary
+
+
+# ---------------------------------------------------------------------------
 # Contract
 # ---------------------------------------------------------------------------
 
@@ -111,6 +185,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     dims = dict(dims or {})
     prov_in = dict(dims.pop("_provenance", None) or {})
     evidence = dict(dims.pop("_evidence", None) or {})
+    governing = dict(dims.pop("_governing", None) or {})   # field -> {"ref", "note"} (missing detail)
     # Dimension authority (DESIGN / MARKUP / APPROVED_REVISION / UNKNOWN): who
     # set each dimension, and whether it may govern. CONFLICT values are
     # dropped here (a required one refuses); provisional markups run flagged.
@@ -149,7 +224,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
             continue
         if field not in inputs:
-            if str(prov_in.get(field) or "").upper() == UNRESOLVED:
+            if str(prov_in.get(field) or "").upper() == UNRESOLVED and field not in governing:
+                # (a governing-detail deferral is labelled by mark_governing)
                 # The drawing addressed it but no usable value reached the engine.
                 why = f"{evidence.get(field) or 'stated value unusable'}; engine default used"
                 cls = UNRESOLVED
@@ -180,6 +256,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
             provenance["top_zone_len_in"] = {"class": INFERRED, "value": 0.0,
                                              "evidence": "no tighter top zone stated"}
 
+    # Missing governing detail: before the dimension-authority reasons (see rect contract).
+    missing_details = mark_governing(governing, provenance, assumptions, (_VERTS, _RINGS, _BRACES))
+
     # Values the contract assumed with a COMPANY_STANDARD default are left to
     # the engine's own default (not passed), so the engine stays the authority.
     from src.dimension_authority import RESOLVED as _AUTH_RESOLVED, provenance_extras, summarize
@@ -195,7 +274,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + f"): {r['why']}"})
 
     return {
-        "contract_version": CONTRACT_VERSION, "dimension_authority": summarize(authority),
+        "contract_version": CONTRACT_VERSION,
+        "dimension_authority": gate_approval(summarize(authority), missing_details),
         "plan_code": PLAN_CODE,
         "inputs": inputs,
         "provenance": provenance,
