@@ -245,6 +245,24 @@ def sampling_kwargs(model: Optional[str]) -> Dict[str, Any]:
     return {"temperature": 0.0} if accepts_temperature(model) else {}
 
 
+# Opus 5.x request shape, as validated live on G06/G07 (2026-10-13, benchmark
+# client opus55_high): effort "high" and a fixed thinking headroom added to each
+# call's max_tokens, so reasoning cannot truncate the JSON answer. 7000 (largest
+# pipeline call) + 14000 = 21000 stays under the SDK's non-streaming limit.
+# Applies ONLY to Opus 5.x; every other model's request is unchanged.
+OPUS5_THINKING_HEADROOM = 14000
+OPUS5_EFFORT = "high"
+
+
+def model_request_kwargs(model: Optional[str], max_tokens: int) -> Dict[str, Any]:
+    """messages.create kwargs that depend on the model (max_tokens, sampling, effort)."""
+    m = str(model or "").strip().lower()
+    if m.startswith("claude-opus-5"):
+        return {"max_tokens": int(max_tokens) + OPUS5_THINKING_HEADROOM,
+                "output_config": {"effort": OPUS5_EFFORT}}
+    return {"max_tokens": int(max_tokens), **sampling_kwargs(model)}
+
+
 def _try_repair_with_instructor(client: anthropic.Anthropic, bad_text: str, model: str, context: str) -> Optional[Dict[str, Any]]:
     """
     Last-resort JSON repair using instructor + Anthropic.
@@ -695,6 +713,9 @@ class ClaudeExtractor:
                     "max_tokens": max_tokens,
                     # None = omitted (model rejects a non-default temperature)
                     "temperature": sampling_kwargs(self.model).get("temperature"),
+                    # What was actually sent (Opus 5.x adds thinking headroom + effort).
+                    "sent_max_tokens": model_request_kwargs(self.model, max_tokens)["max_tokens"],
+                    "effort": (model_request_kwargs(self.model, max_tokens).get("output_config") or {}).get("effort"),
                     # Size of the PIL image passed in by the caller.
                     "source_image_size": {"w": image.size[0], "h": image.size[1]},
                     "coordinate_frame": encoded_frame.to_dict(),
@@ -1043,9 +1064,8 @@ class ClaudeExtractor:
                 ]
                 resp = self.client.messages.create(
                     model=self.model,
-                    max_tokens=max_tokens,
                     messages=message_payload,
-                    **sampling_kwargs(self.model),
+                    **model_request_kwargs(self.model, max_tokens),
                 )
                 break
             except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:

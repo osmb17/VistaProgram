@@ -86,9 +86,69 @@ def _distinct(cands: Sequence[Dict[str, Any]]) -> List[Any]:
     return out
 
 
+_INCLUDES_RE = None
+
+
+def _related_overall(field: str, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Candidates that are a DIFFERENT, larger measurement rather than a competing
+    reading of `field`: the candidate's own evidence states that it includes a
+    named offset, and its value equals the primary (dims) value plus exactly that
+    offset. E.g. cage depth 10'-0" (base plate to bottom) with a candidate 11'-0"
+    whose source says "overall ... includes 1'-0" to base plate".
+
+    Nothing is computed into a design value here: the arithmetic only VERIFIES the
+    relationship the drawing evidence states. Any mismatch, an unparsable offset,
+    or an "includes" note on the primary instead of the candidate leaves the
+    candidate competing (CONFLICT stays CONFLICT). The candidate is kept, marked.
+    """
+    import re
+    global _INCLUDES_RE
+    if _INCLUDES_RE is None:
+        _INCLUDES_RE = re.compile(r"\binclud(?:es|ing|ed)\s+(?:an?\s+|the\s+)?"
+                                  r"(\d+\s*'\s*-?\s*\d+(?:\s*\d+/\d+)?\s*\"?|\d+(?:\.\d+)?\s*(?:\"|'|in\b|ft\b))", re.I)
+    primary = next((c for c in cands if c.get("origin") == "dims"), None)
+    if primary is None or not isinstance(_num(primary["value"]), float):
+        return []
+    from src.param_extract import normalize_dim
+    unit = 12.0 if field.endswith("_ft") else 1.0
+    related = []
+    for c in cands:
+        if c is primary or c.get("origin") != "candidate" or not isinstance(_num(c["value"]), float):
+            continue
+        text = " ".join(str(c.get(k) or "") for k in ("source_ref", "verbatim"))
+        for m in _INCLUDES_RE.finditer(text):
+            off_in = normalize_dim(m.group(1))
+            if not off_in or off_in <= 0:
+                continue
+            if abs(float(c["value"]) - (float(primary["value"]) + off_in / unit)) <= 0.1 / unit:   # within 0.1"
+                c["relation"] = "OVERALL_INCLUDES_STATED_OFFSET"
+                c["note"] = (f"different measurement, not a competing value: its own evidence says it "
+                             f"includes {m.group(1).strip()}; {c['value']} = {primary['value']} + "
+                             f"{round(off_in / unit, 4)}")
+                related.append(c)
+                break
+    return related
+
+
 def resolve_field(field: str, cands: List[Dict[str, Any]],
                   accepted: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Decide what (if anything) governs `field` from its candidates."""
+    all_cands = cands
+    related = _related_overall(field, cands)
+    cands = [c for c in cands if c not in related]
+    res = _resolve(field, cands, accepted)
+    res["candidates"] = all_cands                    # every observation kept, related ones marked
+    if related:
+        res["related"] = [{k: c.get(k) for k in ("value", "verbatim", "authority", "source_ref", "relation", "note")}
+                          for c in related]
+        res["why"] = (res["why"] + "; " if res["why"] else "") + "kept as a separate measurement: " + \
+            "; ".join(f"{c['verbatim'] or c['value']} ({c['note']})" for c in related)
+    return res
+
+
+def _resolve(field: str, cands: List[Dict[str, Any]],
+             accepted: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     res: Dict[str, Any] = {"field": field, "candidates": cands, "value": None, "authority": UNKNOWN,
                            "source_ref": None, "approval_ref": None, "verbatim": None,
                            "resolution": UNRESOLVED, "governing": False, "provisional": False,
@@ -179,8 +239,9 @@ def summarize(report: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     blocking = [f for f, r in report.items() if r["resolution"] != RESOLVED]
     unknown = [f for f, r in report.items() if r["resolution"] == RESOLVED and r["authority"] == UNKNOWN]
     return {"approval_ready": not blocking and not unknown, "blocking": blocking, "unknown_authority": unknown,
-            "fields": {f: {k: r[k] for k in ("value", "authority", "resolution", "source_ref", "approval_ref",
-                                             "provisional", "accepted_by", "why")}
+            "fields": {f: {**{k: r[k] for k in ("value", "authority", "resolution", "source_ref", "approval_ref",
+                                                "provisional", "accepted_by", "why")},
+                           **({"related": r["related"]} if r.get("related") else {})}
                        for f, r in report.items()}}
 
 
@@ -190,7 +251,7 @@ def provenance_extras(r: Dict[str, Any]) -> Dict[str, Any]:
             "approval_ref": r["approval_ref"], "verbatim": r["verbatim"], "provisional": r["provisional"],
             "accepted_by": r["accepted_by"],
             "candidates": [{k: c.get(k) for k in ("value", "authority", "source_ref", "approval_ref",
-                                                  "approval_verified", "verbatim", "note")}
+                                                  "approval_verified", "verbatim", "note", "relation")}
                            for c in r["candidates"]]}
 
 

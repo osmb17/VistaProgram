@@ -315,6 +315,18 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         out[key] = round(val, 2)
         prov[key] = "OBSERVED"
         _record_authority(out, key, raw)
+    # A cover note that names a top / bottom clearance the reader could not place
+    # (e.g. "a 2\" CLEAR appears near the top ... reference unclear"): the drawing
+    # is NOT silent, so the default that runs is UNRESOLVED, never a plain
+    # company standard. The value is not taken from the note.
+    for note in params.get("cover_notes") or []:
+        t = str(note or "")
+        if _dim_in(t) is None:
+            continue
+        for word, key in (("top", "top_clear_in"), ("bot|bottom", "bot_clear_in")):
+            if re.search(rf"\b({word})\b", t, re.I) and key not in out and key not in prov:
+                prov[key] = "UNRESOLVED"
+                out.setdefault("_evidence", {})[key] = f"drawing note mentions it but gives no usable value: \"{t.strip()}\""
     if "cover_in" not in out:
         for note in params.get("cover_notes") or []:
             # A note naming the top or bottom is a clearance, not side cover.

@@ -54,13 +54,29 @@ def test_production_request_and_debug_record(model, expect_temperature, tmp_path
     ex = _extractor(model, tmp_path, monkeypatch)
     ex._call("prompt", Image.new("RGB", (64, 64), "white"), max_tokens=900, context="page_map_page_1")
     (sent,) = ex.client.messages.sent
-    assert sent["model"] == model and sent["max_tokens"] == 900
+    assert sent["model"] == model
     if expect_temperature is None:
         assert "temperature" not in sent and "top_p" not in sent and "top_k" not in sent
+        # Opus 5.x: the live-validated shape (effort high + 14000 thinking headroom)
+        assert sent["max_tokens"] == 900 + 14000 and sent["output_config"] == {"effort": "high"}
     else:
         assert sent["temperature"] == expect_temperature
+        assert sent["max_tokens"] == 900 and "output_config" not in sent   # Sonnet unchanged
     (req,) = [json.loads(p.read_text()) for p in (tmp_path / "debug" / "calls").glob("*/request.json")]
     assert req["temperature"] == expect_temperature and req["model"] == model
+    assert req["max_tokens"] == 900 and req["sent_max_tokens"] == sent["max_tokens"]
+
+
+def test_opus_largest_call_stays_under_the_sdk_non_streaming_limit():
+    import anthropic
+    from anthropic._constants import MODEL_NONSTREAMING_TOKENS
+    import src.bar_takeoff as BT
+    from src.llm_claude import model_request_kwargs
+    largest = max(BT._EXTRACTION_MAX_TOKENS, BT._REMEDIATION_MAX_TOKENS, BT._PER_STRUCT_MAX_TOKENS,
+                  900, 1100, 1400, 1500, 1800, 2000, 800)
+    sent = model_request_kwargs(OPUS, largest)["max_tokens"]
+    anthropic.Anthropic(api_key="offline")._calculate_nonstreaming_timeout(
+        sent, MODEL_NONSTREAMING_TOKENS.get(OPUS))       # raises if streaming would be required
 
 
 @pytest.mark.parametrize("model, expect_temperature", [(SONNET, 0.0), (OPUS, None)])

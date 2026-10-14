@@ -1,0 +1,144 @@
+{
+  "structures": [
+    {
+      "structure_ref": "DRILLED PIER FOOTING-RBP (detail number box blank)",
+      "structure_label": "Drilled Pier Footing-RBP (Recessed Base Plate) - Arrellanes ES",
+      "element_type": "drilled_pier_cage",
+      "plan_view_ref": "TOP VIEW",
+      "governing_detail_ref": "DRILLED PIER FOOTING-RBP",
+      "section_ref": null,
+      "source_details": [
+        "TOP VIEW",
+        "DRILLED PIER FOOTING-RBP section"
+      ],
+      "dimensions": {
+        "length": "11-0",
+        "width": "2-6",
+        "thickness": "10-0",
+        "footing_extension": null
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": 18,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical cage bars",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": "9-7",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "18 #4 verticals per pier. Length is estimated from the 10'-0\" pier depth below the base plate, less 3\" bottom cover and about 2\" top clear. The top clear is inferred from a 2\" CLEAR dimension and needs to be verified. The overall depth from the finished surface is 11'-0\". The number of piers is not shown on this page.",
+          "evidence_text": "VERTICAL REBAR 18#4 (TYP.)",
+          "row_bbox": [
+            560,
+            1140,
+            100,
+            50
+          ]
+        },
+        {
+          "bar_size": "#4",
+          "quantity": 1,
+          "spacing": "3in",
+          "spacing_direction": "vertical",
+          "location": "continuous spiral",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 24,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Continuous #4 spiral at 3\" pitch with a printed diameter of 2'-0\". It has 1 1/2 extra turns at the top and bottom and 135\u00b0 seismic hooks at each end. It runs the full cage height, about 9'-7\" (10'-0\" pier less covers). One spiral per pier.",
+          "evidence_text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL; 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+          "row_bbox": [
+            950,
+            440,
+            170,
+            160
+          ]
+        }
+      ],
+      "cage_params": {
+        "archetype": "drilled_shaft_cage",
+        "structure_label": "Drilled Pier Footing-RBP - Arrellanes ES",
+        "cage_depth": {
+          "verbatim": "10'-0\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, left dimension from base plate to bottom of pier",
+          "approval_ref": "",
+          "candidates": [
+            {
+              "verbatim": "11'-0\"",
+              "authority": "DESIGN",
+              "source_ref": "Section view, overall dimension from finished surface (includes 1'-0\" to base plate)"
+            }
+          ]
+        },
+        "hole_diameter": {
+          "verbatim": "2'-6\"",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom dimension",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "vertical_bars": [
+          {
+            "bar_size": "#4",
+            "spacing": null,
+            "distribution": "18 bars equally spaced around spiral",
+            "verbatim": "VERTICAL REBAR 18#4",
+            "evidence_view": "TOP VIEW and section"
+          }
+        ],
+        "rings": [
+          {
+            "bar_size": "#4",
+            "spacing": "3\"",
+            "distribution": "continuous spiral, 1 1/2 extra turns top and bottom, 135\u00b0 seismic hooks at ends",
+            "verbatim": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING",
+            "evidence_view": "TOP VIEW and section"
+          }
+        ],
+        "ring_od": "2'-0\"",
+        "bottom_clear": {
+          "verbatim": "3\" MIN",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom left",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "side_cover": {
+          "verbatim": "3\" CLR.",
+          "authority": "DESIGN",
+          "source_ref": "Section view, bottom right",
+          "approval_ref": "",
+          "candidates": []
+        },
+        "cover_notes": [
+          "A 2\" CLEAR dimension appears near the top of the cage below the base plate; its exact reference is unclear due to low resolution.",
+          "The base of the base plate is 1'-0\" below the finished surface."
+        ],
+        "notes": [
+          "Pier quantity is not given on this page; quantities are per pier.",
+          "Anchor rods (eight \u00d81 1/4\" x 36\") are not rebar and are excluded.",
+          "The base plate detail is referenced but not shown on this page."
+        ]
+      }
+    }
+  ]
+}
