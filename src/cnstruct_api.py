@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -30,6 +30,7 @@ _api_logger = logging.getLogger(__name__)
 from .cnstruct_diff import build_addendum_diff
 from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
+from . import pro_auth
 from .llm_claude import ClaudeExtractor, sampling_kwargs
 from .logging_config import configure_logging, compress_old_debug_dirs
 
@@ -57,109 +58,20 @@ from .llm_claude import DEFAULT_PRO_MODEL  # noqa: E402
 assert DEFAULT_PRO_MODEL in _ALLOWED_MODELS
 
 
-# ── Signed job URLs ───────────────────────────────────────────────────────────
-# The browser loads three things itself rather than through fetch(): the sheet
-# page image (<img src>), the xlsx export and artifact downloads (<a href>).
-# Neither tag can carry a header, which is why the shared key was also accepted
-# as ?api_key= — and why it had to be bundled into the client, where anyone
-# viewing source could read it.
-#
-# A signature replaces that. The main CNSTRUCT API is Clerk-authenticated, so it
-# mints a token for a signed-in user and the browser loads straight from here.
-#
-# Scoped to ONE job and a few minutes: the payload is the job id, so a token
-# works for every page, artifact and export of the job on screen but is useless
-# against any other, and expiry bounds a URL that leaks via a referrer header or
-# a shared link.
-#
-# The mirror of this lives in the CNSTRUCT API (api/pro_signing.py). The payload
-# format is shared contract — change one, change both.
-_SIGNED_JOB_RE = re.compile(r"^/api/v1/jobs/([^/]+)/")
+# ── Authentication / authorization ────────────────────────────────────────────
+# See src/pro_auth.py. The shared CNSTRUCT_API_KEY and Classic-signed job URLs
+# are no longer credentials here: identity is the caller's Clerk session, and
+# signed links are minted by this service for the job's owner, GET-only.
 
 
-def _verify_job_signature(path: str, exp: str, sig: str, secret: str) -> bool:
-    """True when *sig* authorises the job in *path* and has not expired."""
-    if not secret or not sig or not exp:
-        return False
-    m = _SIGNED_JOB_RE.match(path)
-    if not m:
-        return False
-    job_id = unquote(m.group(1))
-    try:
-        exp_i = int(exp)
-    except (TypeError, ValueError):
-        return False
-    payload = f"{job_id}\n{exp_i}".encode()
-    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, sig):
-        return False
-    return time.time() < exp_i
+# Per-job serialization for paid enqueues (process-local; PRO runs one process).
+_job_locks: Dict[str, threading.Lock] = {}
+_job_locks_guard = threading.Lock()
 
 
-# ── API key authentication middleware ─────────────────────────────────────────
-class _ApiKeyMiddleware(BaseHTTPMiddleware):
-    """
-    Require `X-API-Key: <key>` header on all /api/v1/* routes when
-    CNSTRUCT_API_KEY is set.  Exemptions:
-      - /api/v1/health  (load-balancer probes must not require auth)
-      - /               (dashboard HTML)
-      - Any non-/api/v1 path
-
-    Browser-native GET requests (artifact <a href> downloads, page-render
-    <img src>) cannot attach headers, so the key is also accepted as an
-    `api_key` query parameter. Query keys can appear in server logs, but this
-    shared key is client-bundle-visible anyway — it is an abuse deterrent,
-    not a secret; real per-user auth is the Clerk path (docs/DEPLOY_PRO.md).
-
-    The key is compared with a constant-time comparison to prevent
-    timing-attack enumeration.
-    """
-
-    _EXEMPT_PATHS = {"/api/v1/health"}
-
-    def __init__(self, app, api_key: str, signing_secret: str = ""):
-        super().__init__(app)
-        self._key = api_key
-        self._signing_secret = signing_secret
-
-    async def dispatch(self, request: Request, call_next):
-        path = request.url.path
-        # CORS preflight must ALWAYS pass through. Browsers send OPTIONS with
-        # no credentials by design (never the X-API-Key header), so gating it
-        # 401s the preflight, the browser cancels the real request, and every
-        # call from the web app silently does nothing. Letting OPTIONS through
-        # grants nothing: the actual GET/POST that follows is still checked.
-        if request.method == "OPTIONS":
-            return await call_next(request)
-        if path.startswith("/api/v1/") and path not in self._EXEMPT_PATHS:
-            provided = (
-                request.headers.get("X-API-Key", "")
-                or request.query_params.get("api_key", "")
-            )
-            # A signed job URL is the preferred path: it is per-user (minted only
-            # after Clerk auth upstream), scoped to one job, and expires. Checked
-            # first so a valid signature needs no key at all.
-            if self._signing_secret and _verify_job_signature(
-                path,
-                request.query_params.get("exp", ""),
-                request.query_params.get("sig", ""),
-                self._signing_secret,
-            ):
-                return await call_next(request)
-
-            # Use constant-time comparison to avoid timing-based key enumeration.
-            import hmac as _hmac
-            if not provided or not _hmac.compare_digest(provided, self._key):
-                _api_logger.warning(
-                    "auth_failure path=%s ip=%s",
-                    path,
-                    request.client.host if request.client else "unknown",
-                )
-                return JSONResponse(
-                    {"detail": "Invalid or missing API key. Set X-API-Key header."},
-                    status_code=401,
-                )
-        return await call_next(request)
+def _job_lock(job_id: str) -> threading.Lock:
+    with _job_locks_guard:
+        return _job_locks.setdefault(job_id, threading.Lock())
 
 
 # ── Upload rate limiting (per-IP sliding window) ──────────────────────────────
@@ -361,7 +273,9 @@ def _sanitize_filename(raw: str, max_len: int = 200) -> str:
 
 def _make_job_id(ts: str, stem: str, suffix: str = "") -> str:
     """Build a safe, length-bounded job ID from timestamp + filename stem."""
-    safe_stem = _re.sub(r"[^\w\-]", "_", stem)[:60]
+    # ASCII only: \w would also keep non-ASCII letters, producing ids that the
+    # authorization layer (pro_auth.JOB_ID_RE) refuses — locking owners out.
+    safe_stem = _re.sub(r"[^A-Za-z0-9_\-]", "_", stem)[:60]
     base = f"CN_{ts}_{safe_stem}"
     if suffix:
         base += f"_{suffix}"
@@ -372,7 +286,8 @@ def _validate_job_id(job_id: str) -> bool:
     """Return True if job_id matches expected CN_ format or legacy UUID format."""
     if not job_id or len(job_id) > 128:
         return False
-    return bool(_re.match(r"^[A-Za-z0-9_\-]+$", job_id))
+    # fullmatch: re.match(...$) would also accept a trailing newline.
+    return bool(_re.fullmatch(r"[A-Za-z0-9_\-]+", job_id))
 
 
 def _parse_pages_arg(pages: str) -> Optional[List[int]]:
@@ -481,6 +396,15 @@ def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
     return pd.read_csv(p)
 
 
+# Served at "/" everywhere except explicit open local development. Static: no
+# scripts, no data, no links into the API.
+_PRODUCTION_ROOT_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CNSTRUCT PRO API</title>
+<meta name="robots" content="noindex"></head>
+<body><p>CNSTRUCT PRO API. Use the CNSTRUCT web app.</p></body></html>
+"""
+
+
 def create_app(
     out_root: Path = Path("out/cnstruct_jobs"),
     db_path: Path = Path("out/cnstruct/cnstruct.db"),
@@ -496,6 +420,10 @@ def create_app(
     execution_redis_url = "local://inproc" if preview_mode else redis_url
 
     configure_logging()
+    # A normal start ends maintenance mode: drop its marker so a database
+    # restore can never run against this (writing) process.
+    from . import ops_backup as _ops_backup
+    _ops_backup.clear_maintenance_marker(db_path)
     store = JobStore(db_path)
 
     # Compress old debug dirs on startup (non-blocking; runs in background)
@@ -507,13 +435,21 @@ def create_app(
         name="log-retention",
     ).start()
 
+    # Authorization runs as an app-wide dependency, i.e. after routing, on the
+    # path parameters FastAPI resolved for the matched route (src/pro_auth.py).
+    auth_cfg = pro_auth.AuthConfig.from_env()
     app = FastAPI(
+        dependencies=[Depends(pro_auth.make_authorizer(auth_cfg, store))],
         title="Cnstruct API",
         version="0.1.0",
         # Hide OpenAPI schema in production to avoid leaking internal route details.
         docs_url=None if os.getenv("CNSTRUCT_HIDE_DOCS", "0").strip() not in {"0", "false"} else "/docs",
         redoc_url=None,
     )
+
+    # ── Request body bounds (before CORS so a 413 still carries CORS headers;
+    #    anonymous callers are refused earlier, before any body is read) ─────
+    app.add_middleware(pro_auth.BodySizeLimitMiddleware)
 
     # ── CORS ─────────────────────────────────────────────────────────────────
     # Default: localhost origins only (safe for local dev / Docker).
@@ -547,18 +483,14 @@ def create_app(
         allow_headers=["Content-Type", "X-API-Key", "Authorization"],
     )
 
-    # ── API key authentication ────────────────────────────────────────────────
-    # Set CNSTRUCT_API_KEY to require auth on all /api/v1/* routes (except /health).
-    # Leave unset (or empty) for local/dev use — all routes are open.
-    _api_key = os.getenv("CNSTRUCT_API_KEY", "").strip()
-    if _api_key:
-        _sign_secret = os.getenv("CNSTRUCT_PRO_SIGNING_SECRET", "").strip()
-        app.add_middleware(_ApiKeyMiddleware, api_key=_api_key,
-                           signing_secret=_sign_secret)
-        _api_logger.info(
-            "API key authentication enabled.%s",
-            "  Signed job URLs accepted." if _sign_secret else "",
-        )
+    # ── Authentication / authorization (Clerk identity + job ownership) ─────
+    app.add_middleware(pro_auth.ProAuthMiddleware, cfg=auth_cfg)
+    _api_logger.info(
+        "PRO auth: %s; signed read links %s; plan checks %s.",
+        "Clerk sessions required" if auth_cfg.clerk_domain else "OPEN (local development only)",
+        "on" if auth_cfg.link_secret else "off",
+        "via CNSTRUCT Classic" if auth_cfg.classic_base else "not configured (signed-in paid calls are refused)",
+    )
 
     def _dashboard_html() -> str:
         return """<!doctype html>
@@ -1637,51 +1569,56 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard() -> str:
-        return _dashboard_html()
+        # The legacy built-in dashboard is a LOCAL-DEVELOPMENT tool only: it
+        # calls the API with plain fetch()/EventSource and cannot send a Clerk
+        # session. It is not a supported production interface (production
+        # users work in the Clerk-authenticated CNSTRUCT web app). Outside
+        # explicit open local development "/" is a static notice with no data
+        # and no API calls; every /api/v1 operation stays behind auth anyway.
+        if auth_cfg.dev_open:
+            return _dashboard_html()
+        return _PRODUCTION_ROOT_HTML
 
     @app.get("/api/v1/health")
     def health() -> Dict[str, Any]:
-        agg = store.get_aggregate_metrics()
+        """Public liveness only. Queue depth, job counts and worker detail are
+        operational data: they live behind /api/v1/admin/metrics."""
         hb = store.get_heartbeat()
         worker_ok = True
-        worker_last_seen = None
         if hb:
-            worker_last_seen = hb.get("last_seen")
             try:
                 from datetime import timezone
-                last_dt = datetime.fromisoformat(str(worker_last_seen).replace("Z", "+00:00"))
-                age_s = (datetime.now(timezone.utc) - last_dt).total_seconds()
-                worker_ok = age_s < 120   # stale if >2min
+                last_dt = datetime.fromisoformat(str(hb.get("last_seen")).replace("Z", "+00:00"))
+                worker_ok = (datetime.now(timezone.utc) - last_dt).total_seconds() < 120
             except Exception:
                 pass
-        queue_depth = agg["queue_depth"] or get_local_queue_depth()
         return {
             "ok": True,
             "name": "Cnstruct",
             "mode": ("preview" if preview_mode else "queue"),
-            "execution": execution_redis_url,
-            "queue_depth": queue_depth,
-            "db_ok": True,
             "worker_ok": worker_ok,
-            "worker_last_seen": worker_last_seen,
-            "alert_queue_overload": queue_depth > 10,
-            "stats": agg,
         }
 
     @app.get("/api/v1/jobs", response_model=List[JobOut])
     def list_jobs(
+        request: Request,
         limit: int = 100,
         q: Optional[str] = Query(None, description="Filename substring search"),
         status: Optional[str] = Query(None, description="Filter by status"),
         after: Optional[str] = Query(None, description="Only jobs created after this ISO date"),
         before: Optional[str] = Query(None, description="Only jobs created before this ISO date"),
     ) -> List[JobOut]:
+        # Callers see their own jobs; only administrators see every job
+        # (including unclaimed ones from before ownership existed).
+        principal = pro_auth.require_user_principal(request)
+        owner_filter = None if pro_auth.is_admin(principal, auth_cfg) else (principal.user_id or "")
         rows = store.list_jobs(
             limit=max(1, min(int(limit), 500)),
             q=q,
             status=status,
             after=after,
             before=before,
+            owner_id=owner_filter,
         )
         return [_job_to_out(r) for r in rows]
 
@@ -1696,12 +1633,18 @@ def create_app(
     ) -> JobOut:
         # ── Rate limiting ─────────────────────────────────────────────────────
         _max_uploads_per_hour = int(os.getenv("CNSTRUCT_MAX_UPLOADS_PER_HOUR", "20"))
-        _client_ip = (request.client.host if request.client else "unknown")
+        _principal = pro_auth.require_user_principal(request)
+        _client_ip = (f"user:{_principal.user_id}" if _principal.kind == "user"
+                      else pro_auth.client_ip(request))
         if not _check_upload_rate_limit(_client_ip, _max_uploads_per_hour):
             raise HTTPException(
                 status_code=429,
                 detail=f"Rate limit exceeded: max {_max_uploads_per_hour} uploads per hour per IP. Try again later.",
             )
+
+        # Upload that also extracts is a paid model call.
+        if extract:
+            pro_auth.check_paid(_principal, auth_cfg)
 
         # ── Model whitelist ───────────────────────────────────────────────────
         model = (model or "").strip() or DEFAULT_PRO_MODEL
@@ -1783,6 +1726,8 @@ def create_app(
             model=model,
             ocr=ocr,
             pages=page_list,
+            owner_id=_principal.user_id if _principal.kind == "user" else None,
+            owner_source="upload",
         )
 
         try:
@@ -1821,49 +1766,107 @@ def create_app(
         Idempotent enough to be safe from a button: a job already extracting is
         left alone rather than queued twice, which would double the bill.
         """
+        # One extraction decision per job at a time: two concurrent clicks must
+        # not both pass the status check and enqueue (and bill) twice.
+        with _job_lock(job_id):
+            row = store.get_job(job_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="Job not found")
+
+            status = str(row.get("status") or "")
+            if status in ("queued", "processing"):
+                return _job_to_out(row)
+            if status not in ("rendered", "completed", "failed"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Job is '{status}' — wait for the sheets to finish rendering.",
+                )
+            if not _rendered_page_count(row.get("out_dir")):
+                raise HTTPException(
+                    status_code=409,
+                    detail="No rendered pages for this job yet.",
+                )
+
+            try:
+                rq_id = enqueue_pipeline_job(
+                    job_id=job_id,
+                    db_path=str(db_path),
+                    out_root=str(out_root),
+                    model=str(row.get("model") or DEFAULT_PRO_MODEL),
+                    redis_url=execution_redis_url,
+                    queue_name=queue_name,
+                    render_only=False,
+                )
+            except Exception as exc:
+                _api_logger.exception("Queue enqueue failed for extract %s", job_id)
+                store.update_job_status(job_id, "failed",
+                                        message="Queue enqueue failed", error=str(exc))
+                raise HTTPException(status_code=500,
+                                    detail="Failed to queue extraction. Please try again.")
+
+            if preview_mode:
+                store.update_job_status(job_id, "processing",
+                                        message=f"Extracting ({rq_id})")
+            else:
+                store.update_job_status(job_id, "queued",
+                                        message=f"Queued on {queue_name} ({rq_id})")
+            fresh = store.get_job(job_id)
+            return _job_to_out(fresh or row)
+
+    # Artifact names /download/{name} serves (download_artifact's allowlist).
+    _LINKABLE_ARTIFACTS = (
+        "barlist_interactive.html", "barlist.csv", "structures.csv", "review_queue.csv",
+        "audit.json", "engine_review.csv", "engine_review.json", "summary.csv",
+        "accuracy_report.csv",
+    )
+
+    @app.get("/api/v1/jobs/{job_id}/link-token")
+    def job_link_token(job_id: str, request: Request, resource: Optional[str] = None) -> Dict[str, Any]:
+        """Short-lived signed queries for this job's browser-loaded read
+        resources, ONE signature per exact resource path ("pages/3",
+        "download/barlist.csv", "export/xlsx"). Minted only for a caller the
+        middleware already allowed on this job; each is valid for GET/HEAD of
+        that single path only and is re-checked against the job owner on use.
+
+        `resource` mints just that one (e.g. a sheet rendered after the last
+        mint); otherwise every page rendered so far, every downloadable
+        artifact name and both exports are signed in one response."""
+        principal = pro_auth.require_user_principal(request)
+        if not _validate_job_id(job_id):
+            raise HTTPException(status_code=400, detail="Invalid job ID format")
         row = store.get_job(job_id)
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
-
-        status = str(row.get("status") or "")
-        if status in ("queued", "processing"):
-            return _job_to_out(row)
-        if status not in ("rendered", "completed", "failed"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Job is '{status}' — wait for the sheets to finish rendering.",
-            )
-        if not _rendered_page_count(row.get("out_dir")):
-            raise HTTPException(
-                status_code=409,
-                detail="No rendered pages for this job yet.",
-            )
-
-        try:
-            rq_id = enqueue_pipeline_job(
-                job_id=job_id,
-                db_path=str(db_path),
-                out_root=str(out_root),
-                model=str(row.get("model") or DEFAULT_PRO_MODEL),
-                redis_url=execution_redis_url,
-                queue_name=queue_name,
-                render_only=False,
-            )
-        except Exception as exc:
-            _api_logger.exception("Queue enqueue failed for extract %s", job_id)
-            store.update_job_status(job_id, "failed",
-                                    message="Queue enqueue failed", error=str(exc))
-            raise HTTPException(status_code=500,
-                                detail="Failed to queue extraction. Please try again.")
-
-        if preview_mode:
-            store.update_job_status(job_id, "processing",
-                                    message=f"Extracting ({rq_id})")
+        if not auth_cfg.link_secret:
+            return {"enabled": False, "job_id": job_id}
+        if resource is not None:
+            resources = [resource]
         else:
-            store.update_job_status(job_id, "queued",
-                                    message=f"Queued on {queue_name} ({rq_id})")
-        fresh = store.get_job(job_id)
-        return _job_to_out(fresh or row)
+            pages = sorted(
+                int(p.stem.split("_")[-1])
+                for p in (Path(row["out_dir"]) / "pages").glob("page_*.png")
+                if p.stem.split("_")[-1].isdigit()
+            ) if row.get("out_dir") else []
+            resources = ([f"pages/{n}" for n in pages]
+                         + [f"download/{n}" for n in _LINKABLE_ARTIFACTS]
+                         + ["export/xlsx", "export/pdf"])
+        owner = row.get("owner_id")
+        as_admin = not (principal.kind == "user" and owner and owner == principal.user_id)
+        user_id = principal.user_id or principal.kind
+        links: Dict[str, str] = {}
+        exp = None
+        for res in resources:
+            path = pro_auth.read_resources_path(job_id, res)
+            kind, _, name = res.partition("/")
+            allowed = ((kind == "pages" and name.isdigit() and 1 <= int(name) <= 999 and name == str(int(name)))
+                       or (kind == "download" and name in _LINKABLE_ARTIFACTS)
+                       or res in ("export/xlsx", "export/pdf"))
+            if not allowed or not pro_auth.READ_PATH_RE.fullmatch(path):
+                raise HTTPException(status_code=400, detail="Unsupported resource")
+            link = pro_auth.mint_link(path, user_id, as_admin, auth_cfg.link_secret)
+            links[res] = link["query"]
+            exp = link["exp"]
+        return {"enabled": True, "job_id": job_id, "exp": exp, "links": links}
 
     @app.get("/api/v1/jobs/{job_id}", response_model=JobOut)
     def get_job(job_id: str) -> JobOut:
@@ -2040,10 +2043,12 @@ def create_app(
         }
 
     @app.post("/api/v1/addendum/diff")
-    def addendum_diff(payload: AddendumIn) -> Dict[str, Any]:
-        old_job = store.get_job(payload.old_job_id)
-        new_job = store.get_job(payload.new_job_id)
-        if not old_job or not new_job:
+    def addendum_diff(payload: AddendumIn, request: Request) -> Dict[str, Any]:
+        pro_auth.require_user_principal(request)
+        try:
+            old_job = pro_auth.require_job_access(request, store, auth_cfg, payload.old_job_id)
+            new_job = pro_auth.require_job_access(request, store, auth_cfg, payload.new_job_id)
+        except HTTPException:
             raise HTTPException(status_code=404, detail="One or both jobs not found")
         try:
             old_df = _load_barlist(old_job)
@@ -2056,13 +2061,13 @@ def create_app(
         return diff
 
     @app.post("/api/v1/chat")
-    def chat(payload: ChatIn) -> Dict[str, str]:
+    def chat(payload: ChatIn, request: Request) -> Dict[str, str]:
         # Hard cap on question length — prevents prompt injection via very long inputs.
         if len(payload.question) > 2000:
             raise HTTPException(status_code=400, detail="Question too long (max 2000 characters)")
-        row = store.get_job(payload.job_id)
-        if not row:
-            raise HTTPException(status_code=404, detail="Job not found")
+        principal = pro_auth.require_user_principal(request)
+        row = pro_auth.require_job_access(request, store, auth_cfg, payload.job_id)
+        pro_auth.check_paid(principal, auth_cfg)   # chat is a paid model call
         try:
             df = _load_barlist(row)
         except FileNotFoundError:
@@ -2225,8 +2230,8 @@ def create_app(
 
         # Build new job id using original stem + reprocess timestamp
         ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        stem = Path(original["filename"]).stem.replace(" ", "_")
-        new_job_id = f"CN_{ts}_{stem}_reprocess"[:96]
+        stem = Path(original["filename"]).stem
+        new_job_id = _make_job_id(ts, stem, "reprocess")
         new_job_dir = out_root / new_job_id
         new_job_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2246,7 +2251,8 @@ def create_app(
             out_dir=str(new_job_dir),
             model=model,
             ocr=ocr,
-            pages=page_list,
+            pages=page_list,            owner_id=original.get("owner_id"),
+            owner_source="reprocess",
         )
         try:
             rq_id = enqueue_pipeline_job(
@@ -2890,10 +2896,51 @@ def run_api_server(
 ) -> None:
     import uvicorn
 
-    app = create_app(
-        out_root=out_root,
-        db_path=db_path,
-        redis_url=redis_url,
-        queue_name=queue_name,
-    )
+    if os.getenv("CNSTRUCT_PRO_MAINTENANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
+        app = create_maintenance_app(Path(db_path))
+    else:
+        app = create_app(
+            out_root=out_root,
+            db_path=db_path,
+            redis_url=redis_url,
+            queue_name=queue_name,
+        )
     uvicorn.run(app, host=host, port=int(port))
+
+
+def create_maintenance_app(db_path: Path) -> FastAPI:
+    """Maintenance mode (CNSTRUCT_PRO_MAINTENANCE=1), used to restore the database.
+
+    Unlike CNSTRUCT_PRO_LOCKDOWN (which only refuses HTTP while the in-process
+    extraction threads keep writing), this process never opens the database,
+    starts no worker or background thread, and serves no data: health answers
+    200 with mode "maintenance" (so the platform keeps the machine up) and
+    every other path answers 503. It leaves a marker next to the database that
+    `python -m src.ops_backup restore` requires before it replaces the file.
+    """
+    from . import ops_backup
+
+    db_path = Path(db_path)
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _lifespan(_app):
+        if db_path.parent.is_dir():
+            ops_backup.write_maintenance_marker(db_path)
+        try:
+            yield
+        finally:
+            ops_backup.clear_maintenance_marker(db_path)
+
+    mapp = FastAPI(title="CNSTRUCT PRO (maintenance)", docs_url=None, redoc_url=None,
+                   openapi_url=None, lifespan=_lifespan)
+
+    @mapp.get("/api/v1/health")
+    def _health() -> Dict[str, Any]:
+        return {"ok": False, "name": "Cnstruct", "mode": "maintenance", "worker_ok": False}
+
+    @mapp.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    def _down(path: str) -> JSONResponse:
+        return JSONResponse({"detail": "CNSTRUCT PRO is down for maintenance."}, status_code=503)
+
+    return mapp
