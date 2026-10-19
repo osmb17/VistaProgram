@@ -19,6 +19,11 @@ def test_health_has_required_fields(client):
     assert data.get("mode") in ("preview", "queue")
 
 
+def test_health_exposes_no_operational_detail(client):
+    data = client.get("/api/v1/health").json()
+    assert set(data) == {"ok", "name", "mode", "worker_ok"}
+
+
 def test_health_no_auth_required(app):
     """Health check must be exempt from API key auth even when key is set."""
     import os

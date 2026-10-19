@@ -268,6 +268,33 @@ class JobStore:
                     conn.execute(_col_sql)
                 except sqlite3.OperationalError:
                     pass  # column already exists
+            # PRO ownership: the Clerk user id that uploaded the job, and how
+            # ownership was established. NULL = unclaimed (every job created
+            # before ownership existed); unclaimed jobs are admin-only and are
+            # never auto-assigned. Additive and nullable: no existing row is
+            # rewritten, and older releases simply ignore the columns.
+            self._ensure_columns(conn, "jobs", {"owner_id": "TEXT", "owner_source": "TEXT"})
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_id)")
+
+    @staticmethod
+    def _ensure_columns(conn: sqlite3.Connection, table: str, columns: Dict[str, str]) -> None:
+        """Add missing columns idempotently, and FAIL startup if they are still
+        missing. Unlike the blanket try/except above, only "duplicate column"
+        (another process added it first) is tolerated: a locked or read-only
+        database must not leave the authorization columns silently absent."""
+        def present() -> set:
+            return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns.items():
+            if name in present():
+                continue
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        missing = set(columns) - present()
+        if missing:
+            raise RuntimeError(f"{table} is missing required columns: {sorted(missing)}")
 
     # ── Job CRUD ─────────────────────────────────────────────────────────────
 
@@ -280,15 +307,19 @@ class JobStore:
         model: str,
         ocr: bool,
         pages: Optional[List[int]] = None,
+        owner_id: Optional[str] = None,
+        owner_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         pages_json = json.dumps(pages) if pages else None
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO jobs (job_id, status, message, filename, pdf_path, out_dir, model, ocr, pages_json)
-                VALUES (?, 'queued', 'Queued for processing', ?, ?, ?, ?, ?, ?)
+                INSERT INTO jobs (job_id, status, message, filename, pdf_path, out_dir, model, ocr,
+                                  pages_json, owner_id, owner_source)
+                VALUES (?, 'queued', 'Queued for processing', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (job_id, filename, pdf_path, out_dir, model, 1 if ocr else 0, pages_json),
+                (job_id, filename, pdf_path, out_dir, model, 1 if ocr else 0, pages_json,
+                 owner_id, owner_source if owner_id else None),
             )
         return self.get_job(job_id) or {}
 
@@ -330,8 +361,12 @@ class JobStore:
         status: Optional[str] = None,
         after: Optional[str] = None,
         before: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """List jobs with optional search/filter.
+
+        owner_id restricts the list to one owner's jobs (unclaimed jobs never
+        match); None lists every job and is for administrators only.
 
         Args:
             limit:  max results (capped at 500)
@@ -342,6 +377,9 @@ class JobStore:
         """
         conditions = []
         params: List[Any] = []
+        if owner_id is not None:
+            conditions.append("owner_id = ?")
+            params.append(owner_id)
         if q:
             conditions.append("LOWER(filename) LIKE LOWER(?)")
             params.append(f"%{q}%")

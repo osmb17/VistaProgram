@@ -29,6 +29,13 @@ scripts/
 # regression), which run locally.
 data/gold/
 data/standards/
+# Private customer-derived data: correction captures, training pairs and
+# regression fixtures. The serving API never reads them (correction capture
+# only WRITES to data/corrections, creating it on demand), so they must never
+# be baked into an image.
+data/corrections/
+data/training/
+data/regression/
 notebooks/
 *.md
 .env

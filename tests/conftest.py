@@ -54,16 +54,31 @@ def tmp_out(tmp_path: Path) -> Path:
     return out
 
 
+@pytest.fixture(autouse=True)
+def _pro_auth_local_dev(monkeypatch):
+    """PRO auth fails closed unless Clerk is configured or open local
+    development is explicitly requested. API tests that build an app run in
+    that explicit local-dev mode; the auth tests (tests/pro_auth_support.py)
+    override it and configure Clerk themselves."""
+    monkeypatch.delenv("CLERK_DOMAIN", raising=False)
+    monkeypatch.delenv("FLY_APP_NAME", raising=False)
+    monkeypatch.setenv("CNSTRUCT_DEV_OPEN", "1")
+
+
 @pytest.fixture(scope="function")
 def tmp_db(tmp_path: Path) -> Path:
     return tmp_path / "test.db"
 
 
 @pytest.fixture(scope="function")
-def app(tmp_out: Path, tmp_db: Path):
+def app(tmp_out: Path, tmp_db: Path, monkeypatch):
     """Create a fresh FastAPI app instance per test with isolated storage."""
     # Ensure no API key is set so tests don't need auth headers by default.
     os.environ.pop("CNSTRUCT_API_KEY", None)
+    # PRO auth fails closed without Clerk; these API tests run in the explicit
+    # open local-development mode (tests/test_api_security.py covers auth).
+    monkeypatch.delenv("CLERK_DOMAIN", raising=False)
+    monkeypatch.setenv("CNSTRUCT_DEV_OPEN", "1")
     from src.cnstruct_api import create_app
     return create_app(
         out_root=tmp_out,
