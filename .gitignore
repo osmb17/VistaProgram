@@ -17,3 +17,56 @@ data/vision/baseline20/*
 **/.DS_Store
 standards/
 *.pdf
+
+# ── Benchmark: generated outputs, caches and confidential material ──────────
+# Kept locally and in the private backup (VistaSteel/_private_backups/), never in GitHub.
+benchmark/gauntlet_runs/
+benchmark/runs/
+benchmark/gauntlet_cache/
+benchmark/grading_vault/
+benchmark/blind/
+benchmark/_inspect/
+benchmark/_pdfpack/
+benchmark/ALL_TESTS_AND_ANSWERS*.html
+benchmark/gauntlet/**/_dashboard_before_*.html
+benchmark/gauntlet/**/_whole_plan_screen/
+benchmark/gauntlet/cage_phaseA/carlos_live/
+benchmark/gauntlet/**/*.log
+*.tar
+*.tar.gz
+.claude/settings.local.json
+
+# G06/G07 answer keys, grading manifest and answer-bearing evidence (local + private backup only)
+benchmark/gauntlet/gold/G06_round_cage_arrellanes.json
+benchmark/gauntlet/gold/G07_square_cage_ears.json
+benchmark/gauntlet/blind_reproduction/GRADING_MANIFEST.json
+benchmark/gauntlet/blind_reproduction/graded/
+benchmark/gauntlet/cage_engine_phase1/G06_*.json
+benchmark/gauntlet/cage_fix2/G06_*.json
+benchmark/gauntlet/cage_fix3/G06_*.json
+benchmark/gauntlet/cage_fix4/G06_*.json
+benchmark/gauntlet/cage_phaseB/G07_scores*.json
+# Private local fixtures: complete manifest (with G06/G07 facts/inputs) and G06 display text
+benchmark/gauntlet/manifest.private.json
+benchmark/gauntlet/**/*.private.json
+# G06/G07 locked blind attempt outputs (reproduce the graded answers); LOCK files with hashes stay public
+benchmark/gauntlet/blind_reproduction/locked/G06_attempt01/
+benchmark/gauntlet/blind_reproduction/locked/G07_attempt01/
+# G06/G07 answer-bearing notes, baseline and errata
+benchmark/gauntlet/blind_reproduction/CAGE_WORKFLOW_BASELINE_v1.json
+benchmark/gauntlet/blind_reproduction/dashboard_notes.json
+benchmark/gauntlet/blind_reproduction/ERRATA.json
+benchmark/gauntlet/blind_reproduction/ERRATA_2026-10-08_BRACE_LEGS.md
+# Derived results that replay the G06 locked inputs (inputs + engine rows)
+benchmark/gauntlet/cage_engine_phase1/SUMMARY.json
+benchmark/gauntlet/cage_engine_phase1/bend_sketch_roundtrip.json
+benchmark/gauntlet/**/replay_results*.json
+benchmark/gauntlet/**/replay_after*.json
+benchmark/gauntlet/**/replay_before*.json
+benchmark/gauntlet/cage_fix4/repro.py
+benchmark/gauntlet/cage_fix4/repro_*.txt
+# Manifest snapshots containing the unsanitized G06/G07 entries
+benchmark/gauntlet/cage_fix2/manifest_before_fix2.json
+benchmark/gauntlet/success_regression/_manifest_before_*.json
+# Planning note quoting G06/G07 drawing facts
+benchmark/gauntlet/success_regression/WHOLE_PLAN_PROPOSAL.md

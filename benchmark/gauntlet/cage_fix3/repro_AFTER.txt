@@ -1,0 +1,10 @@
+== CRS_S1 (SR02, schedule 3 in top 5in then @6)
+  schedule: 3 #3 ties in the top 5in, #3 ties @6in oc
+  generated ring row: qty 41, notes: T3 rings 3@1.66667" oc, 38@6" oc, 2'-6" OD, 3'-0" lap
+  validator: [('✓ OK', '  Transverse spacing 1.66667 / 6 in  [ACI §26.7.2]')]
+  H1 result line: [('OUT', '  → H1: #3 × 41 @ 10\'-10 1/4" [T3 ring]', 'rings 3@1.66667" oc, 38@6" oc')]
+== ADVERSARIAL ties @24in oc (> 18 limit)
+  schedule: #3 ties @24in oc
+  generated ring row: qty 10, notes: T3 rings 10@24" oc, 2'-6" OD, 3'-0" lap
+  validator: [('WARN', 'Ring spacing 24 in > 18 in — check ACI §26.7.2 (spacings used: 24 in)')]
+  H1 result line: [('OUT', '  → H1: #3 × 10 @ 10\'-10 1/4" [T3 ring]', 'rings 10@24" oc')]

@@ -1,0 +1,28 @@
+{
+ "case": "G07",
+ "locked_utc": "2026-10-08T16:03:53+00:00",
+ "package_manifest_sha256": "37c03b6ed0d6151f79d3545e69731c24af9397b2c9667bc3a2943e615b668179",
+ "validity_checks": {
+  "package_unchanged": true,
+  "changed_files": [],
+  "run_log_attempts": 1,
+  "revision_reasons": [
+   null
+  ],
+  "attempt1_inputs_hash_matches": true,
+  "engine_snapshot_hash_matches": true,
+  "outputs_inputs_equals_attempt1": true,
+  "session_json_present": true
+ },
+ "output_hashes": {
+  "outputs/attempt_01/barlist.csv": "6ea64cfd45c0d499b4cd72c047a2eb2849a21035e1812f36d1b483398a0d9ca1",
+  "outputs/attempt_01/engine_output.json": "0feec7e9276953914ffa54931ad072cf01efd8ef09265d6e819b7e6a9074ce95",
+  "outputs/attempt_01/inputs.json": "797d6517f2e3edf4e0644d145bd48a75f71d7686ca49e5ec234463bf95f7a63c",
+  "outputs/final_barlist.md": "eab3dc1e63f6921d4b48bf78be46df4f2722610c92fdf8328b70dc0687240aab",
+  "outputs/inputs.json": "797d6517f2e3edf4e0644d145bd48a75f71d7686ca49e5ec234463bf95f7a63c",
+  "outputs/run_log.jsonl": "64d9d7fc118e5bdd1b2aa126082c3dedbb7b18802f1d0fb46bc744775d77411b",
+  "outputs/session.json": "4a2fd6dd892f80dfbce9c9588b6c8db42f391bce0ae8efd41483c1ba5d0d6618",
+  "outputs/structure_understanding.md": "687680d127b3eb57d1ada771dd2755548b9d1d99d6aabc38459a59231c38912b",
+  "outputs/unresolved.json": "c2b099c3786a51825f6da6cf7ac6199df1b220958f058aac73b0cf8bd9449021"
+ }
+}

@@ -1,0 +1,1174 @@
+{
+ "category": "SUCCESS_REGRESSION",
+ "ran_at": "2026-10-09T21:18:58+00:00",
+ "engine_repo": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator",
+ "engine_commit": "2193179fcbcee9afe892fa625b8d0bd108405141",
+ "engine_dirty_files_under_vistadetail_engine": [
+  "M vistadetail/engine/rules/cage_lingo.py",
+  " M vistadetail/engine/rules/cage_rules.py",
+  " M vistadetail/engine/rules/rectangular_cage_rules.py",
+  " M vistadetail/engine/templates/rectangular_cage.py"
+ ],
+ "python": "3.10.12",
+ "cases": [
+  {
+   "case_id": "SR01_carlos_light_pole_pier",
+   "title": "Carlos M.M. \u2014 light pole pier, 2'-0\" dia, (8) #5, #3 ties @ 6\"",
+   "status": "PASS",
+   "pdf_hash_ok": true,
+   "vista_callout_reader_probe": {
+    "verbatim": "(8) #5 VERT. REINF., #3 CLOSED TIES SPACED @ 6\" O.C., 2 1/2\" CLR.",
+    "parsed": {
+     "fields": {
+      "vert_count": 8,
+      "vert_bar_size": "#5",
+      "cover_in": 2.5,
+      "ring_schedule": "bal@6",
+      "ring_bar_size": "#3"
+     },
+     "understood": [
+      "8 #5 verts",
+      "2.5\" cover",
+      "#3 rings rest @6\""
+     ],
+     "unparsed": ""
+    },
+    "should_yield": {
+     "vert_count": 8,
+     "vert_bar_size": "#5",
+     "cover_in": 2.5,
+     "ring_schedule": "__present__"
+    },
+    "missed_or_wrong": [],
+    "could_replace_model_extraction": true
+   },
+   "scenarios": [
+    {
+     "id": "S1_10ft_T13",
+     "label": "10 ft pier (7 embed + 3 reveal), T13",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 8,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 8
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "20@6\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T13 rings 20@6\" oc, 1'-7\" OD, 3'-0\" lap, hooked"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 24,
+       "cover_in": 2.5,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 19.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 101.69,
+       "got": 101.69,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 147.67,
+       "got": 147.7,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 114.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 20,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 101.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 147.7
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 114.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 20,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 101.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 147.7
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "ABSENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    },
+    {
+     "id": "S2_7ft_T13",
+     "label": "7 ft as annotated, T13",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 8,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 8
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "14@6\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T13 rings 14@6\" oc, 1'-7\" OD, 3'-0\" lap, hooked"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 24,
+       "cover_in": 2.5,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 19.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 101.69,
+       "got": 101.69,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 103.52,
+       "got": 103.5,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 78.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 14,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 101.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 103.5
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 78.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 14,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 101.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 103.5
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "ABSENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    },
+    {
+     "id": "S3_7ft_T3",
+     "label": "7 ft as annotated, T3",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 8,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 8
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "14@6\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T3 rings 14@6\" oc, 1'-7\" OD, 3'-0\" lap"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 24,
+       "cover_in": 2.5,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 19.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 95.69,
+       "got": 95.69,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 100.89,
+       "got": 100.9,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 78.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 14,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 95.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 100.9
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 8,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 78.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 14,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 95.69
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 42.0
+        }
+       ],
+       "weight_lb": 100.9
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "ABSENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    }
+   ]
+  },
+  {
+   "case_id": "SR02_crs_marana_caisson",
+   "title": "CRS Inc. direct bury caisson, 22'x30' Marana model \u2014 3'-0\" dia x 20'-0\"",
+   "status": "PASS",
+   "pdf_hash_ok": true,
+   "vista_callout_reader_probe": {
+    "verbatim": "(20) # 5 VERTICAL REBAR, (3)-#3 REBAR HOOPS IN TOP 5\", #3 REBAR HOOPS 6\" OC, 3\" CLR TYP",
+    "parsed": {
+     "fields": {
+      "vert_count": 20,
+      "vert_bar_size": "#5",
+      "cover_in": 3.0,
+      "ring_schedule": "3@1.66667, bal@6",
+      "ring_bar_size": "#3"
+     },
+     "understood": [
+      "20 #5 verts",
+      "3\" cover",
+      "#3 rings 3 @1.66667\", then rest @6\""
+     ],
+     "unparsed": ""
+    },
+    "should_yield": {
+     "vert_count": 20,
+     "vert_bar_size": "#5",
+     "cover_in": 3.0,
+     "ring_schedule": "__present__"
+    },
+    "missed_or_wrong": [],
+    "could_replace_model_extraction": true
+   },
+   "scenarios": [
+    {
+     "id": "S1_T3",
+     "label": "T3 plain-lap hoops",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 20,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 20
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "3@1.66667\" oc, 38@6\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T3 rings 3@1.66667\" oc, 38@6\" oc, 2'-6\" OD, 3'-0\" lap"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 36,
+       "cover_in": 3.0,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 30.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 130.248,
+       "got": 130.248,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 580.0,
+       "got": 580.0,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 20,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 234.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 41,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 130.248
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 53.0
+        }
+       ],
+       "weight_lb": 580.0
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 20,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 234.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 41,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 130.248
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 53.0
+        }
+       ],
+       "weight_lb": 580.0
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "ABSENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    },
+    {
+     "id": "S2_T13",
+     "label": "T13 hooked hoops",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 20,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 20
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "3@1.66667\" oc, 38@6\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T13 rings 3@1.66667\" oc, 38@6\" oc, 2'-6\" OD, 3'-0\" lap, hooked"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 36,
+       "cover_in": 3.0,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 30.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 136.248,
+       "got": 136.248,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 587.7,
+       "got": 587.7,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 20,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 234.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 41,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 136.248
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 53.0
+        }
+       ],
+       "weight_lb": 587.7
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 20,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 234.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 41,
+         "shape": "Rng",
+         "bend_type": "T13",
+         "length_in": 136.248
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 53.0
+        }
+       ],
+       "weight_lb": 587.7
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "ABSENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    }
+   ]
+  },
+  {
+   "case_id": "SR03_heritage_ridge_light_pole",
+   "title": "Heritage Ridge Apartments light pole footing \u2014 24\" dia, raised (sheet 1) and flush (sheet 2)",
+   "status": "PASS",
+   "pdf_hash_ok": true,
+   "vista_callout_reader_probe": {
+    "verbatim": "(4) #5 VERT. BARS EQUALLY SPACED AROUND FOOTING PERIMETER, (3)#3 CIRCULAR TIES AT FIRST 5\", #3 CIRCULAR TIES @ 12\" O.C. MAX, 3\" MIN.",
+    "parsed": {
+     "fields": {
+      "vert_count": 4,
+      "vert_bar_size": "#5",
+      "ring_schedule": "3@1.66667, bal@12",
+      "ring_bar_size": "#3"
+     },
+     "understood": [
+      "4 #5 verts",
+      "#3 rings 3 @1.66667\", then rest @12\""
+     ],
+     "unparsed": ""
+    },
+    "should_yield": {
+     "vert_count": 4,
+     "vert_bar_size": "#5",
+     "cover_in": 3.0,
+     "ring_schedule": "__present__"
+    },
+    "missed_or_wrong": [
+     "cover_in"
+    ],
+    "could_replace_model_extraction": false
+   },
+   "scenarios": [
+    {
+     "id": "S1_raised",
+     "label": "Raised footing, sheet 1 (6'-6\")",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 4,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 4
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "3@1.66667\" oc, 5@12\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T3 rings 3@1.66667\" oc, 5@12\" oc, 1'-6\" OD, 3'-0\" lap"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 24,
+       "cover_in": 3.0,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 18.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 92.549,
+       "got": 92.549,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 53.14,
+       "got": 53.1,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 4,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 73.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 8,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 92.549
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 41.0
+        }
+       ],
+       "weight_lb": 53.1
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 4,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 73.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 8,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 92.549
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 41.0
+        }
+       ],
+       "weight_lb": 53.1
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "PRESENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    },
+    {
+     "id": "S2_flush",
+     "label": "Flush footing, sheet 2 (4'-6\")",
+     "status": "PASS",
+     "drawing_fact": [
+      {
+       "id": "vert_count",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "qty",
+       "value": 4,
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": 4
+      },
+      {
+       "id": "vert_size",
+       "rule_mark": "V1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#5",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#5"
+      },
+      {
+       "id": "tie_size",
+       "rule_mark": "H1",
+       "kind": "equals",
+       "field": "size",
+       "value": "#3",
+       "evidence": "drawing",
+       "status": "PASS",
+       "got": "#3"
+      },
+      {
+       "id": "tie_spacing_zones",
+       "rule_mark": "H1",
+       "kind": "notes_contains",
+       "value": "3@1.66667\" oc, 3@12\" oc",
+       "evidence": "drawing spacing as placed",
+       "status": "PASS",
+       "got": "T3 rings 3@1.66667\" oc, 3@12\" oc, 1'-6\" OD, 3'-0\" lap"
+      },
+      {
+       "id": "ring_od_from_drawn_cover",
+       "rule_mark": "H1",
+       "kind": "od_from_cover",
+       "hole_diameter_in": 24,
+       "cover_in": 3.0,
+       "evidence": "drawing diameter + clear cover",
+       "status": "PASS",
+       "got": 18.0
+      }
+     ],
+     "arithmetic": [
+      {
+       "id": "H1_ring_length",
+       "status": "PASS",
+       "want": 92.549,
+       "got": 92.549,
+       "rule": "pi*OD + lap (+ 2 hooks for T13)"
+      },
+      {
+       "id": "total_weight_astm",
+       "status": "PASS",
+       "want": 39.0,
+       "got": 39.0,
+       "rule": "sum(qty * len_ft * ASTM A615 nominal lb/ft)"
+      }
+     ],
+     "characterization": {
+      "status": "MATCH",
+      "reference": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 4,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 49.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 6,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 92.549
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 41.0
+        }
+       ],
+       "weight_lb": 39.0
+      },
+      "current": {
+       "bars": [
+        {
+         "rule_mark": "V1",
+         "mark": "S500",
+         "size": "#5",
+         "qty": 4,
+         "shape": "Str",
+         "bend_type": "",
+         "length_in": 49.0
+        },
+        {
+         "rule_mark": "H1",
+         "mark": "300",
+         "size": "#3",
+         "qty": 6,
+         "shape": "Rng",
+         "bend_type": "T3",
+         "length_in": 92.549
+        },
+        {
+         "rule_mark": "B1",
+         "mark": "400",
+         "size": "#4",
+         "qty": 2,
+         "shape": "U",
+         "bend_type": "2",
+         "length_in": 41.0
+        }
+       ],
+       "weight_lb": 39.0
+      }
+     },
+     "known_warnings": [
+      {
+       "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+       "status": "ABSENT"
+      },
+      {
+       "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+       "status": "PRESENT"
+      }
+     ],
+     "engine_file": "/sessions/rcw-01h6yjkgd1sn1q5mpf4wck2h/mnt/VistaSteel/RebarGenerator/vistadetail/engine/templates/cage.py",
+     "template": "Circular Cage v3.0"
+    }
+   ]
+  }
+ ]
+}

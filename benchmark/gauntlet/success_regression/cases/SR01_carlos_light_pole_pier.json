@@ -1,0 +1,386 @@
+{
+ "case_id": "SR01_carlos_light_pole_pier",
+ "title": "Carlos M.M. \u2014 light pole pier, 2'-0\" dia, (8) #5, #3 ties @ 6\"",
+ "source_pdf": {
+  "path": "tests/carlos.m.m.13cages.pdf",
+  "sha256": "339f10816c37ec6c600b6d2b9895e4dd7395aa46ae8c792e15fe0f9276aec7e8",
+  "pages": 1,
+  "producer": "Adobe Illustrator (vector, no text layer)"
+ },
+ "structure": {
+  "family": "round_cage",
+  "name": "Concrete pier footing for light pole",
+  "views_used": [
+   "elevation",
+   "Section A"
+  ],
+  "count_on_job": "13 per filename only (not on drawing)"
+ },
+ "expected_families": [
+  "V1 vertical #5",
+  "H1 ring/tie #3",
+  "B1 rack brace #4 (engine convention, not drawn)"
+ ],
+ "verbatim_callout": "(8) #5 VERT. REINF., #3 CLOSED TIES SPACED @ 6\" O.C., 2 1/2\" CLR.",
+ "lingo_should_yield": {
+  "vert_count": 8,
+  "vert_bar_size": "#5",
+  "cover_in": 2.5,
+  "ring_schedule": "__present__"
+ },
+ "drawing_facts": {
+  "hole_diameter": "2'-0\" dia (match existing)",
+  "verticals": "(8) #5 VERT. REINF.",
+  "ties": "#3 CLOSED TIES SPACED @ 6\" O.C.",
+  "cover": "2 1/2\" CLR (Section A)",
+  "depth_below_grade": "7ft (handwritten)",
+  "above_grade": "3'-0\" (match existing) grade to top of pier",
+  "tie_ends": "Section A shows hooked ends (model reading)",
+  "excluded": "anchor bolts per pole manufacturer (hardware)"
+ },
+ "unresolved": [
+  "Concrete length 7 ft total vs 7 ft embed + 3'-0\" reveal = 10 ft (cage drawn through the reveal)",
+  "T3 lap vs T13 hooked ring",
+  "Job count 13 is from the filename; engine ignored num_structures (cage template has no such input)",
+  "Cover 2 1/2\" < ACI 3\" cast against earth \u2014 S.E.O.R. call",
+  "Rack brace size/leg pending Dane"
+ ],
+ "field_provenance": {
+  "structure_recognition": "MODEL_EXTRACTED",
+  "template_selection": "MODEL_DERIVED_OUTSIDE_VISTA (manual choice; no Vista router ran)",
+  "hole_diameter / vert count / vert size / tie size / tie spacing / cover": "MODEL_EXTRACTED (transcribed from the drawing)",
+  "ring_schedule string": "MODEL_DERIVED_OUTSIDE_VISTA (drawing note rewritten into Vista's schedule dialect; Vista's own reader cannot parse the verbatim notes)",
+  "top/bottom clearance": "MODEL_DERIVED_OUTSIDE_VISTA unless noted (engine default 3/3 kept or set by the model)",
+  "transverse_type T3/T13": "MODEL_DERIVED_OUTSIDE_VISTA (drawing does not state lap vs hook)",
+  "vertical length": "VISTA_DETERMINISTIC (depth - top clr - bottom clr)",
+  "ring OD / ID": "VISTA_DETERMINISTIC (hole - 2 x cover)",
+  "ring count": "VISTA_DETERMINISTIC (rings_from_schedule)",
+  "ring cut length": "VISTA_DETERMINISTIC (pi x OD + 36\" lap [+ 2 hooks])",
+  "rack braces (B1)": "VISTA_DETERMINISTIC engine default (brace_count=2, legs 12\"); NOT on any drawing",
+  "marks (S500/300/400)": "VISTA_DETERMINISTIC",
+  "weight per scenario": "VISTA_DETERMINISTIC (barlist_total_weight_lb)",
+  "per-row weight in HTML report": "MODEL_DERIVED_OUTSIDE_VISTA (build.py, same ASTM lb/ft table)",
+  "ft-in strings in HTML report": "MODEL_DERIVED_OUTSIDE_VISTA (build.py formatter, not Vista's fmt_inches)",
+  "validator / warning lines": "VISTA_DETERMINISTIC",
+  "unresolved items": "MODEL_EXTRACTED",
+  "cage_depth 10 ft": "MODEL_DERIVED_OUTSIDE_VISTA (7 + 3 reveal reading)",
+  "job total x13 (1,920 / 1,346 lb)": "MODEL_DERIVED_OUTSIDE_VISTA (multiplied in build.py; engine ignored num_structures)"
+ },
+ "scenarios": [
+  {
+   "id": "S1_10ft_T13",
+   "label": "10 ft pier (7 embed + 3 reveal), T13",
+   "drawing_supported": "ambiguous \u2014 depth unresolved",
+   "engine_inputs": {
+    "description": "Light pole pier, Carlos M.M. (13 cages)",
+    "hole_diameter_ft": 2.0,
+    "vert_bar_size": "#5",
+    "vert_count": 8,
+    "cover_in": 2.5,
+    "ring_bar_size": "#3",
+    "ring_schedule": "#3 ties @6oc",
+    "num_structures": 13,
+    "cage_depth_ft": 10.0,
+    "transverse_type": "T13 Rings"
+   },
+   "reference_output": {
+    "bars": [
+     {
+      "rule_mark": "V1",
+      "mark": "S500",
+      "size": "#5",
+      "qty": 8,
+      "shape": "Str",
+      "bend_type": "",
+      "length_in": 114.0
+     },
+     {
+      "rule_mark": "H1",
+      "mark": "300",
+      "size": "#3",
+      "qty": 20,
+      "shape": "Rng",
+      "bend_type": "T13",
+      "length_in": 101.69
+     },
+     {
+      "rule_mark": "B1",
+      "mark": "400",
+      "size": "#4",
+      "qty": 2,
+      "shape": "U",
+      "bend_type": "2",
+      "length_in": 42.0
+     }
+    ],
+    "weight_lb": 147.7
+   },
+   "reference_provenance": "VISTA_DETERMINISTIC output captured 2026-10-04 (RebarGenerator 2193179). CHARACTERIZATION, NOT GOLD.",
+   "drawing_fact_checks": [
+    {
+     "id": "vert_count",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "qty",
+     "value": 8,
+     "evidence": "drawing"
+    },
+    {
+     "id": "vert_size",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#5",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_size",
+     "rule_mark": "H1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#3",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_spacing_zones",
+     "rule_mark": "H1",
+     "kind": "notes_contains",
+     "value": "20@6\" oc",
+     "evidence": "drawing spacing as placed"
+    },
+    {
+     "id": "ring_od_from_drawn_cover",
+     "rule_mark": "H1",
+     "kind": "od_from_cover",
+     "hole_diameter_in": 24,
+     "cover_in": 2.5,
+     "evidence": "drawing diameter + clear cover"
+    }
+   ],
+   "known_warnings": [
+    "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+    "CAGE_LINGO_REAL_CALLOUT_MISS"
+   ]
+  },
+  {
+   "id": "S2_7ft_T13",
+   "label": "7 ft as annotated, T13",
+   "drawing_supported": "ambiguous \u2014 depth unresolved",
+   "engine_inputs": {
+    "description": "Light pole pier, Carlos M.M. (13 cages)",
+    "hole_diameter_ft": 2.0,
+    "vert_bar_size": "#5",
+    "vert_count": 8,
+    "cover_in": 2.5,
+    "ring_bar_size": "#3",
+    "ring_schedule": "#3 ties @6oc",
+    "num_structures": 13,
+    "cage_depth_ft": 7.0,
+    "transverse_type": "T13 Rings"
+   },
+   "reference_output": {
+    "bars": [
+     {
+      "rule_mark": "V1",
+      "mark": "S500",
+      "size": "#5",
+      "qty": 8,
+      "shape": "Str",
+      "bend_type": "",
+      "length_in": 78.0
+     },
+     {
+      "rule_mark": "H1",
+      "mark": "300",
+      "size": "#3",
+      "qty": 14,
+      "shape": "Rng",
+      "bend_type": "T13",
+      "length_in": 101.69
+     },
+     {
+      "rule_mark": "B1",
+      "mark": "400",
+      "size": "#4",
+      "qty": 2,
+      "shape": "U",
+      "bend_type": "2",
+      "length_in": 42.0
+     }
+    ],
+    "weight_lb": 103.5
+   },
+   "reference_provenance": "VISTA_DETERMINISTIC output captured 2026-10-04 (RebarGenerator 2193179). CHARACTERIZATION, NOT GOLD.",
+   "drawing_fact_checks": [
+    {
+     "id": "vert_count",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "qty",
+     "value": 8,
+     "evidence": "drawing"
+    },
+    {
+     "id": "vert_size",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#5",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_size",
+     "rule_mark": "H1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#3",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_spacing_zones",
+     "rule_mark": "H1",
+     "kind": "notes_contains",
+     "value": "14@6\" oc",
+     "evidence": "drawing spacing as placed"
+    },
+    {
+     "id": "ring_od_from_drawn_cover",
+     "rule_mark": "H1",
+     "kind": "od_from_cover",
+     "hole_diameter_in": 24,
+     "cover_in": 2.5,
+     "evidence": "drawing diameter + clear cover"
+    }
+   ],
+   "known_warnings": [
+    "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+    "CAGE_LINGO_REAL_CALLOUT_MISS"
+   ]
+  },
+  {
+   "id": "S3_7ft_T3",
+   "label": "7 ft as annotated, T3",
+   "drawing_supported": "ambiguous \u2014 depth and tie end unresolved",
+   "engine_inputs": {
+    "description": "Light pole pier, Carlos M.M. (13 cages)",
+    "hole_diameter_ft": 2.0,
+    "vert_bar_size": "#5",
+    "vert_count": 8,
+    "cover_in": 2.5,
+    "ring_bar_size": "#3",
+    "ring_schedule": "#3 ties @6oc",
+    "num_structures": 13,
+    "cage_depth_ft": 7.0,
+    "transverse_type": "T3 Rings"
+   },
+   "reference_output": {
+    "bars": [
+     {
+      "rule_mark": "V1",
+      "mark": "S500",
+      "size": "#5",
+      "qty": 8,
+      "shape": "Str",
+      "bend_type": "",
+      "length_in": 78.0
+     },
+     {
+      "rule_mark": "H1",
+      "mark": "300",
+      "size": "#3",
+      "qty": 14,
+      "shape": "Rng",
+      "bend_type": "T3",
+      "length_in": 95.69
+     },
+     {
+      "rule_mark": "B1",
+      "mark": "400",
+      "size": "#4",
+      "qty": 2,
+      "shape": "U",
+      "bend_type": "2",
+      "length_in": 42.0
+     }
+    ],
+    "weight_lb": 100.9
+   },
+   "reference_provenance": "VISTA_DETERMINISTIC output captured 2026-10-04 (RebarGenerator 2193179). CHARACTERIZATION, NOT GOLD.",
+   "drawing_fact_checks": [
+    {
+     "id": "vert_count",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "qty",
+     "value": 8,
+     "evidence": "drawing"
+    },
+    {
+     "id": "vert_size",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#5",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_size",
+     "rule_mark": "H1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#3",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_spacing_zones",
+     "rule_mark": "H1",
+     "kind": "notes_contains",
+     "value": "14@6\" oc",
+     "evidence": "drawing spacing as placed"
+    },
+    {
+     "id": "ring_od_from_drawn_cover",
+     "rule_mark": "H1",
+     "kind": "od_from_cover",
+     "hole_diameter_in": 24,
+     "cover_in": 2.5,
+     "evidence": "drawing diameter + clear cover"
+    }
+   ],
+   "known_warnings": [
+    "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+    "CAGE_LINGO_REAL_CALLOUT_MISS"
+   ]
+  }
+ ],
+ "category": "SUCCESS_REGRESSION",
+ "phase": "SUCCESS_REGRESSION (not EASY/HARD; not blended into accuracy)",
+ "gold_quality": "NO_GOLD \u2014 drawing-fact checks + independent arithmetic + frozen characterization",
+ "solver": {
+  "repo": "RebarGenerator",
+  "template": "Circular Cage",
+  "template_version": "3.0",
+  "entry": "vistadetail.engine.calculator.generate_barlist(template, params, ReasoningLogger(None), call_ai=False)",
+  "store": null,
+  "commit_at_run": "2193179fcbcee9afe892fa625b8d0bd108405141",
+  "not_used": [
+   "VistaProgram src/pipeline.py",
+   "page_classifier / region_propose crops",
+   "vista_engine_adapter",
+   "param_solver_bridge",
+   "caltrans_cage.solve_cage",
+   "rebar_calculator",
+   "api/main.py HTTP layer"
+  ]
+ },
+ "captured_on": "2026-10-04",
+ "execution_path": [
+  "PDF uploaded to a Cowork chat (Claude desktop app); same file later copied by the user to VistaSteel/tests/",
+  "Cloud container: pdftoppm rasterised the WHOLE page (no crops) -> Read tool -> the model viewed the full sheet",
+  "Model identified the structure and chose RebarGenerator template 'Circular Cage' v3.0 by reading vistadetail/engine/templates/cage.py (no routing code ran)",
+  "Model transcribed the callouts and rewrote them as engine inputs (dict) \u2014 including normalising the tie note into the ring_schedule dialect",
+  "User's VM (device_bash): python3 3.10.12 (system, not the venv), cwd=RebarGenerator, PYTHONPATH=. ; a throwaway driver (/tmp/run_*.py, since deleted) imported vistadetail.engine.templates.cage.TEMPLATE and called vistadetail.engine.calculator.generate_barlist(TEMPLATE, params, ReasoningLogger(None), call_ai=False) \u2014 the same function and arguments api/main.py::_generate_bars uses for Classic",
+  "Engine output (BarRow list, ReasoningLogger text, barlist_total_weight_lb) dumped to 'Claude outputs/<case>_run.json'",
+  "Cloud container: build.py rendered the HTML report from that JSON (ft-in formatting, per-row lb, any job multiplier) and published it as a claude.ai Artifact"
+ ]
+}

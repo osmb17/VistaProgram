@@ -1,0 +1,209 @@
+{
+ "G01_sog_20x31": {
+  "applies": "TEMPLATE",
+  "status": "FAIL",
+  "family": {
+   "ok": 0,
+   "n": 2
+  },
+  "routed": "FAIL",
+  "routed_family": {
+   "ok": 0,
+   "n": 2
+  },
+  "rows": [
+   [
+    "F01",
+    false
+   ],
+   [
+    "F02",
+    false
+   ]
+  ]
+ },
+ "G02_equipment_floor": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "G03_swbd_pg1": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "G04_d89a_10ft_48in": {
+  "applies": "TEMPLATE",
+  "status": "NOT_SCORED",
+  "family": null,
+  "routed": "NOT_SCORED",
+  "routed_family": null,
+  "rows": []
+ },
+ "G05_pipe_encasement_balcom": {
+  "applies": "TEMPLATE",
+  "status": "FAIL",
+  "family": {
+   "ok": 1,
+   "n": 3
+  },
+  "routed": "FAIL",
+  "routed_family": {
+   "ok": 1,
+   "n": 3
+  },
+  "rows": [
+   [
+    "F01",
+    false
+   ],
+   [
+    "F02",
+    false
+   ],
+   [
+    "F03",
+    true
+   ]
+  ]
+ },
+ "G06_round_cage_arrellanes": {
+  "applies": "TEMPLATE",
+  "status": "FAIL",
+  "family": {
+   "ok": 0,
+   "n": 2
+  },
+  "routed": "PASS",
+  "routed_family": {
+   "ok": 2,
+   "n": 2
+  },
+  "rows": [
+   [
+    "F01",
+    false
+   ],
+   [
+    "F02",
+    false
+   ]
+  ]
+ },
+ "G07_square_cage_ears": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "G08_aghs_pad_pedestal": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "G09_sb3153_p1_tank_pad": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "G10_att_two_pads": {
+  "applies": "TEMPLATE",
+  "status": "FAIL",
+  "family": {
+   "ok": 0,
+   "n": 4
+  },
+  "routed": "FAIL",
+  "routed_family": {
+   "ok": 0,
+   "n": 4
+  },
+  "rows": [
+   [
+    "F01",
+    false
+   ],
+   [
+    "F03",
+    false
+   ],
+   [
+    "F05",
+    false
+   ],
+   [
+    "F07",
+    false
+   ]
+  ]
+ },
+ "G11_portola_header_p1": {
+  "applies": "TEMPLATE",
+  "status": "FAIL",
+  "family": {
+   "ok": 0,
+   "n": 2
+  },
+  "routed": "PASS",
+  "routed_family": {
+   "ok": 2,
+   "n": 2
+  },
+  "rows": [
+   [
+    "F01",
+    false
+   ],
+   [
+    "F02",
+    false
+   ]
+  ]
+ },
+ "DF_VISTA_RECT_VAULT": {
+  "applies": "NOT_CURATED",
+  "status": "NOT_SCORED",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "DF_VISTA_WINGWALL": {
+  "applies": "NOT_CURATED",
+  "status": "NOT_SCORED",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "DF_VISTA_PIPE_ENCASEMENT": {
+  "applies": "NOT_CURATED",
+  "status": "NOT_SCORED",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ },
+ "DF_LATENT_L_HEADWALL": {
+  "applies": "NO_TEMPLATE",
+  "status": "NOT_APPLICABLE",
+  "family": null,
+  "routed": null,
+  "routed_family": null,
+  "rows": []
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "fingerprint": "PRO_CAGE_SOLVER_DIVERGENCE",
+ "status": "OPEN — recorded, not fixed",
+ "severity": "high for any cage routed through VistaProgram (PRO / Gauntlet E2E)",
+ "detector": {"type": "doc"},
+ "summary": "The successful runs used RebarGenerator's Circular Cage v3.0. VistaProgram does not: its page classifier routes cages to plan code CAGE_DRILLED_PIER -> src/caltrans_cage.solve_cage (param_solver_bridge), and vista_engine_adapter does NOT register the cage template. VistaProgram also vendors an older vistadetail cage (265-line cage_rules.py vs 826 lines in RebarGenerator).",
+ "solve_cage_differences": [
+  "verticals = depth + 6\" embed (RebarGenerator: depth - top clr - bottom clr)",
+  "hoops hard-coded #4; no ring-size input (drawings here say #3)",
+  "cover hard-coded 3\" (Carlos is 2 1/2\")",
+  "no ring schedule / top tie band; no T13 hooks; no rack braces"
+ ],
+ "counterfactual_same_inputs_2026_10_06": {
+  "SR01 10 ft": {"RebarGenerator": "8 #5 @ 9'-6\", 20 #3 rings OD 19\"", "solve_cage": "8 #5 @ 10'-6\", 21 #4 hoops OD 18\""},
+  "SR01 7 ft": {"RebarGenerator": "8 #5 @ 6'-6\", 14 #3 rings OD 19\"", "solve_cage": "8 #5 @ 7'-6\", 15 #4 hoops OD 18\""},
+  "SR02": {"RebarGenerator": "20 #5 @ 19'-6\", 41 #3 rings (3 in top 5\" + 38 @ 6\")", "solve_cage": "20 #5 @ 20'-6\", 41 #4 hoops (uniform 6\")"},
+  "SR03 raised": {"RebarGenerator": "4 #5 @ 6'-1\", 8 #3 rings", "solve_cage": "4 #5 @ 7'-0\", 7 #4 hoops"},
+  "SR03 flush": {"RebarGenerator": "4 #5 @ 4'-1\", 6 #3 rings", "solve_cage": "4 #5 @ 5'-0\", 5 #4 hoops"}
+ },
+ "command": "cd VistaProgram && PYTHONPATH=. python3 -c 'from src.caltrans_cage import solve_cage; print(solve_cage(10,2,8,\"#5\",6))'"
+}

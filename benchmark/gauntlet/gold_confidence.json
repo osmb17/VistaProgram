@@ -1,0 +1,33 @@
+{
+ "schema": "gauntlet.gold_field_confidence.v1",
+ "reviewed": "2026-10-04",
+ "method": "Each field checked against (a) the estimator sheet the gold was transcribed from and (b) the blind input drawing. VERIFIED = transcription matches the source sheet AND the value is established by the input drawing (directly, or by a confirmed company rule from a drawing dimension). PROVISIONAL = transcription matches the sheet but the rule/derivation is not confirmed. NOT_SCORABLE = estimator/company convention or not on the input drawing. GOLD_REVIEW_REQUIRED = sheet and drawing disagree or the drawing leaves it open. Only VERIFIED fields are scored. Gold files themselves are not edited.",
+ "levels": ["VERIFIED", "PROVISIONAL", "NOT_SCORABLE", "GOLD_REVIEW_REQUIRED"],
+ "cases": {
+  "G01_sog_20x31": {"basis": "B_RULES_CONFIRMED transcription; drawing note #4@18\" EA WAY, 31'-7 1/2\" x 20'-10\"",
+   "families": {"*": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "qty": "VERIFIED", "length": "VERIFIED", "mark": "NOT_SCORABLE"}}},
+  "G02_equipment_floor": {"basis": "estimator sheet 'Equipement Floor Barlist' re-read 2026-10-04: every number matches the transcription",
+   "families": {
+    "F01": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "GOLD_REVIEW_REQUIRED", "legs": "NOT_SCORABLE", "mark": "NOT_SCORABLE",
+            "notes": {"qty": "53 fits neither ceil (52) nor floor+1 (52) of 43'-1\"/10\"; the companion 30 fits floor+1 but not ceil+1 - sheet rule inconsistent", "legs": "0-10 hooks are estimator convention; drawing shows the hook but no length", "length": "24'-8 1/4\" - 2x3\" clr = 24'-2 1/4\", rounded up to 24-3 (company round-up rule)"}},
+    "F02": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "PROVISIONAL", "legs": "NOT_SCORABLE", "mark": "NOT_SCORABLE"},
+    "F03": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "GOLD_REVIEW_REQUIRED"},
+    "F04": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "PROVISIONAL"},
+    "F05": {"_row": "NOT_SCORABLE", "notes": {"_row": "standees are not on the drawing (estimator convention)"}}}},
+  "G03_swbd_pg1": {"basis": "estimator sheet printed under the same section; numbers match the transcription",
+   "families": {
+    "F01": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "PROVISIONAL", "legs": "NOT_SCORABLE",
+            "notes": {"shape": "section shows BOTH layers bent at the pad edges; the sheet lists both layers as U-bars ('double mat')", "length": "10'-0\" - 2x3\" clr", "qty": "12 = 6 per mat = ceil(5'-6\"/12\"); consistent here but the company count rule is not confirmed across cases", "legs": "1-4 is not derivable from the stated clears (1'-10\" - 2\" - 3\" = 1'-5\")"}},
+    "F02": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "qty": "PROVISIONAL", "legs": "NOT_SCORABLE"},
+    "F03": {"_row": "NOT_SCORABLE", "notes": {"_row": "standees are not on the drawing"}}}},
+  "G08_aghs_pad_pedestal": {"basis": "estimator sheet; NOTE the sheet's copy of the drawing carries an estimator annotation 'Square' (with a square sketch) next to '#3 Ties 12\" o.c.' that is NOT on the blind input drawing, which says 'Form 10\" Square or Use 10\" Sonotube'",
+   "families": {
+    "F01": {"size": "VERIFIED", "qty": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED", "notes": {"qty": "'3 Bars E.W. Min.' per direction; sheet total 6", "length": "2'-0\" - 2x3\" cover"}},
+    "F02": {"size": "VERIFIED", "qty": "VERIFIED", "shape": "VERIFIED", "length": "VERIFIED"},
+    "F03": {"size": "VERIFIED", "qty": "VERIFIED", "shape": "VERIFIED", "legs": "VERIFIED", "length": "NOT_SCORABLE", "mark": "NOT_SCORABLE",
+            "notes": {"legs": "8\" hook printed on the drawing", "length": "2-2 overall: vertical extent not dimensioned on the drawing"}},
+    "F04": {"size": "VERIFIED", "spacing": "VERIFIED", "shape": "VERIFIED", "shape_accept": ["closed", "ring"], "shape_subform": "GOLD_REVIEW_REQUIRED",
+            "qty": "GOLD_REVIEW_REQUIRED", "length": "NOT_SCORABLE", "legs": "NOT_SCORABLE", "mark": "NOT_SCORABLE",
+            "notes": {"shape": "a closed tie is established ('#3 Ties'); square vs round is open on the input ('Form 10\" Square or Use 10\" Sonotube'); the sheet's 'Square' is an estimator decision - any closed form is accepted", "qty": "2 ties drawn; sheet says 3", "legs": "6\" sides depend on an unstated cover"}}}}
+ }
+}

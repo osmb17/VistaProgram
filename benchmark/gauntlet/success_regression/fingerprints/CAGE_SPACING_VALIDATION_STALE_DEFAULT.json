@@ -1,0 +1,30 @@
+{
+ "fingerprint": "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+ "status": "OPEN — recorded, deliberately NOT fixed (owner instruction 2026-10-06)",
+ "severity": "medium (validation gap; no fabrication value changed in the observed cases)",
+ "detector": {"type": "log", "log_contains_all": ["@16oc", "Transverse spacing 16 in"]},
+ "root_cause": {
+  "repo": "RebarGenerator",
+  "file": "vistadetail/engine/rules/cage_rules.py",
+  "commit_observed": "2193179fcbcee9afe892fa625b8d0bd108405141",
+  "summary": "When ring_schedule is filled, rule_cage_hoops_standard places rings from the parsed schedule zones (correct), but two consumers still read the ring_spacing_in field, whose template default is 16.0 and which the schedule supersedes.",
+  "sites": [
+   {"function": "rule_cage_hoops_standard", "what": "log.result(... detail=f\"rings @{p.ring_spacing_in:g}oc\") and the T13 variant (\"hooked rings @...oc\")", "effect": "log/display only"},
+   {"function": "rule_validate_cage", "what": "spiral pitch check, the > 18 in check and the OK line all test p.ring_spacing_in, never the schedule zones", "effect": "the ACI tie-spacing check validates a number that produced no bar"}
+  ],
+  "not_affected": [
+   "BarRow quantity (from rings_from_schedule zones)",
+   "BarRow notes (sched_note built from the placed zones, e.g. '20@6\" oc')",
+   "web/pdf_gen.py already drops ring_spacing_in from the printed inputs when a schedule is present",
+   "web/diagram_gen.py draws ring positions from the schedule; it falls back to ring_spacing_in only when no schedule"
+  ]
+ },
+ "same_root_cause_in_all_cases": true,
+ "observations": [
+  {"case": "SR01_carlos_light_pole_pier", "requested": "#3 ties @ 6\" o.c.", "schedule_input": "#3 ties @6oc", "generated": "uniform 6\" (14 rings on 6'-6\", 20 rings on 9'-6\")", "validated": "16 in", "logged_out_line": "rings @16oc / hooked rings @16oc", "fabrication_impact": "none observed — qty, length and notes use 6\""},
+  {"case": "SR02_crs_marana_caisson", "requested": "(3) #3 in top 5\", #3 @ 6\" o.c.", "schedule_input": "3 #3 ties in the top 5in, #3 ties @6in oc", "generated": "3 @ 1.67\" + 38 @ 6\" = 41", "validated": "16 in", "logged_out_line": "rings @16oc / hooked rings @16oc", "fabrication_impact": "none observed"},
+  {"case": "SR03_heritage_ridge_light_pole", "requested": "(3) #3 at first 5\", #3 @ 12\" o.c. MAX", "schedule_input": "3 #3 ties in the top 5in, #3 ties @12in oc", "generated": "3 @ 1.67\" + 5 @ 12\" = 8 (raised), 3 + 3 = 6 (flush)", "validated": "16 in", "logged_out_line": "rings @16oc", "fabrication_impact": "none observed"}
+ ],
+ "engineering_risk": "Not display-only. The ACI §26.7.2 / §25.7.3.1 checks never see a schedule's real spacing, so a schedule zone looser than 18 in (or a spiral pitch > 3 in typed through the schedule) passes with an OK line naming 16 in. In the three observed jobs the real spacings (6, 6, 12 in) were all within limits, so the wrong OK happened to be right.",
+ "fix_direction_not_applied": "validate and log the spacings in the placed schedule zones (max zone spacing) whenever ring_schedule is set"
+}

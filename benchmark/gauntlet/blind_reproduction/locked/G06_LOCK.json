@@ -1,0 +1,25 @@
+{
+ "case": "G06",
+ "locked_utc": "2026-10-08T15:27:52+00:00",
+ "package_manifest_sha256": "37c03b6ed0d6151f79d3545e69731c24af9397b2c9667bc3a2943e615b668179",
+ "validity_checks": {
+  "package_unchanged": true,
+  "changed_files": [],
+  "run_log_attempts": 1,
+  "attempt1_inputs_hash_matches": true,
+  "engine_snapshot_hash_matches": true,
+  "outputs_inputs_equals_attempt1": true,
+  "session_json_present": true
+ },
+ "output_hashes": {
+  "outputs/attempt_01/barlist.csv": "7894f11f66efc98e9bdd4a7cc941545f4ba660863e13eac50bf609097853f63c",
+  "outputs/attempt_01/engine_output.json": "07e3258ba7cdcaae518f80325598eb6ffdab22c3b2f50a125421bdcb160a2aae",
+  "outputs/attempt_01/inputs.json": "165c3c1af134b99af7dad2504d15125f7b974ab41b8c261a61424cc575363eaa",
+  "outputs/final_barlist.md": "d4354b4675bf4813656772fbb0caa10b99298e065c603f8717f9b2a1302953f4",
+  "outputs/inputs.json": "165c3c1af134b99af7dad2504d15125f7b974ab41b8c261a61424cc575363eaa",
+  "outputs/run_log.jsonl": "3a7061545e1524177db09af65c585af2fcc2a2c92de40f92cf827d2ff1c491ae",
+  "outputs/session.json": "2a4a0b6201a1eacc6856ff6f732cbc676d2e0cbc7ece15066c06c543f8b17b01",
+  "outputs/structure_understanding.md": "9e0ad0a2262ccb25f8c5407a997ffe58cafa3a9106e42fb8b42cf32d18327e84",
+  "outputs/unresolved.json": "e070c082a1a971317247cd707fb3653f2ffeb10f1471f04982f791d97fdc5282"
+ }
+}

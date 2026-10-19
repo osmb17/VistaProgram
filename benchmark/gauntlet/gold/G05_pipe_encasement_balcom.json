@@ -1,0 +1,93 @@
+{
+ "quality": "C_PROVISIONAL",
+ "source": "data/gold/barlistexpected/Route118SandCanyontoBalcomCanyon.pipe.encasement.pdf",
+ "transcribed": "2026-10-04 by Claude from Dane Rios's estimator sheet (image + text layer); values copied as printed; not yet verified by Dane",
+ "note": "Vista detailed the encasement as a straight top bar + two L-bars per location, not a closed tie. The VISTA_PIPE_ENCASEMENT engine template emits a closed Rect hoop instead (see DF_VISTA_PIPE_ENCASEMENT) - a representation difference to review with Dane.",
+ "families": [
+  {
+   "family_id": "F01",
+   "label": "#5 @9 top bars across encasement",
+   "mark": "",
+   "size": "#5",
+   "qty": 315,
+   "length": "3-8",
+   "shape": "Str",
+   "legs": {},
+   "spacing": 9,
+   "mat": "top",
+   "direction": "transverse",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "SCORABLE",
+    "mat": "OBSERVED_ONLY",
+    "direction": "OBSERVED_ONLY",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'#5 @ 9\"' on section; 4'-0\" width with 2\" clr each side -> 3'-8\"; count over 234 lf is estimator convention"
+  },
+  {
+   "family_id": "F02",
+   "label": "#5 @9 side L-bars (2 per location)",
+   "mark": "",
+   "size": "#5",
+   "qty": 630,
+   "length": null,
+   "shape": "L",
+   "legs": {
+    "A": "1-0",
+    "B": "2-5"
+   },
+   "spacing": 9,
+   "mat": "side",
+   "direction": "vertical",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "SCORABLE",
+    "mat": "OBSERVED_ONLY",
+    "direction": "OBSERVED_ONLY",
+    "shape": "SCORABLE",
+    "legs": "OBSERVED_ONLY",
+    "length": "NOT_ON_INPUT"
+   },
+   "evidence": "'#5 @ 9\"' side bars; leg split 1-0 / 2-5 is detailer choice"
+  },
+  {
+   "family_id": "F03",
+   "label": "#4 longitudinal, total 11 lines, 20-0 with 2 ft splice",
+   "mark": "",
+   "size": "#4",
+   "qty": 165,
+   "length": "20-0",
+   "shape": "Str",
+   "legs": {},
+   "spacing": null,
+   "mat": null,
+   "direction": "longitudinal",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "NOT_ON_INPUT",
+    "direction": "OBSERVED_ONLY",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "OBSERVED_ONLY"
+   },
+   "evidence": "'#4 Total 11' on section; 20-0 stock with 2' splice over 234 lf is estimator convention"
+  }
+ ],
+ "case_id": "G05_pipe_encasement_balcom"
+}

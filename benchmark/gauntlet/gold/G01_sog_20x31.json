@@ -1,0 +1,61 @@
+{
+ "case_id": "G01_sog_20x31",
+ "quality": "B_RULES_CONFIRMED",
+ "source": "benchmark/expected/sog_20x31.expected.json (rules_confirmed_transcription of the estimator sheet)",
+ "families": [
+  {
+   "family_id": "F01",
+   "label": "#4 @18 slab bars 20-4 (22 pcs)",
+   "mark": "",
+   "size": "#4",
+   "qty": 22,
+   "length": "20-4",
+   "shape": "Str",
+   "legs": {},
+   "spacing": 18,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "NOT_ON_INPUT",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'#4@18\" EA WAY' note; 20'-10\" x 31'-8\" slab"
+  },
+  {
+   "family_id": "F02",
+   "label": "#4 @18 slab bars 31-2 (14 pcs)",
+   "mark": "",
+   "size": "#4",
+   "qty": 14,
+   "length": "31-2",
+   "shape": "Str",
+   "legs": {},
+   "spacing": 18,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "NOT_ON_INPUT",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "same note"
+  }
+ ]
+}

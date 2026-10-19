@@ -1,0 +1,12 @@
+{
+ "fingerprint": "CAGE_LINGO_REAL_CALLOUT_MISS",
+ "status": "OPEN — recorded, not fixed",
+ "severity": "medium (would matter if parameter extraction were handed to Vista's own callout reader)",
+ "detector": {"type": "lingo", "note": "run_success_regression.py feeds each case's verbatim drawing callout to vistadetail.engine.rules.cage_lingo.parse_cage_lingo and records what it returns"},
+ "summary": "Vista's deterministic cage-callout reader (/api/cage/callout) could not read the ring/tie callouts of any of the three drawings as written, and misread Carlos's 2 1/2\" CLR as 2\". In the successful runs the model rewrote the callouts into the reader's dialect ('#3 ties @6oc', '3 #3 ties in the top 5in, #3 ties @12in oc') before the engine ran.",
+ "observed_2026_10_06": [
+  {"case": "SR01", "verbatim": "(8) #5 VERT. REINF., #3 CLOSED TIES SPACED @ 6\" O.C., 2 1/2\" CLR.", "parsed": {"vert_count": 8, "vert_bar_size": "#5", "cover_in": 2.0}, "problems": ["rings: 'CLOSED' is not a ring count", "cover 2 1/2 read as 2"]},
+  {"case": "SR02", "verbatim": "(20) # 5 VERTICAL REBAR, (3)-#3 REBAR HOOPS IN TOP 5\", #3 REBAR HOOPS 6\" OC, 3\" CLR TYP", "parsed": {"vert_count": 20, "vert_bar_size": "#5", "cover_in": 3.0}, "problems": ["rings: no ring spacing found ('6\" OC' without '@')"]},
+  {"case": "SR03", "verbatim": "(4) #5 VERT. BARS EQUALLY SPACED AROUND FOOTING PERIMETER, (3)#3 CIRCULAR TIES AT FIRST 5\", #3 CIRCULAR TIES @ 12\" O.C. MAX, 3\" MIN.", "parsed": {"vert_count": 4, "vert_bar_size": "#5"}, "problems": ["rings: 'CIRCULAR' is not a ring count", "cover not read"]}
+ ]
+}

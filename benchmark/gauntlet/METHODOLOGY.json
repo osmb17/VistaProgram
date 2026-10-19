@@ -1,0 +1,13 @@
+{
+ "schema": "gauntlet.methodology_log.v1",
+ "note": "A score can change because Vista changed or because the benchmark's scoring / gold methodology changed. Every methodology change is listed here; runs scored under an older methodology are preserved (superseded runs keep their files and history line under gauntlet_runs/_superseded_runs/).",
+ "versions": [
+  {"version": "1.1.0", "date": "2026-10-04", "what": "first E2E scorer (family pairing, stage attribution)",
+   "runs": ["20261004T170456Z_EASY-baseline-4353be6 (superseded, preserved in _superseded_runs/..._scorer_v1.1)"],
+   "easy_result": "families 4/12"},
+  {"version": "1.2.0", "date": "2026-10-04", "what": "scorer corrections: company marks not scored; bent bars compared on main segment (vbench convention); mat from the row location; observed-only rows pair last; double-mat second layer attached to its family; template-path attribution; failure classes MODEL/REASONING, ORCHESTRATION, ENGINEERING, DOWNSTREAM PRESERVATION",
+   "runs": ["20261004T171247Z_EASY-baseline-4353be6 (accepted Easy baseline)"], "easy_result": "families 7/12"},
+  {"version": "1.3.0", "date": "2026-10-04", "what": "Vista Template Ceiling added beside the Legacy Engine Ceiling; automatic UNRESOLVED_OVERWRITTEN tracking; field-level gold confidence (gold_confidence.json; only VERIFIED fields scored; G08 tie: any closed form accepted, square/round is GOLD_REVIEW_REQUIRED); change-cause labelling (VISTA_CHANGED vs METHODOLOGY_CHANGED); production-code hash in every freeze",
+   "runs": ["EASY replay at $0 from the same saved answers"], "easy_result": "families 7/12 (no score change)"}
+ ]
+}

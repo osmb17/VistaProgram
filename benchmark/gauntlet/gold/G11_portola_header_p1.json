@@ -1,0 +1,62 @@
+{
+ "quality": "C_PROVISIONAL",
+ "source": "data/gold/barlistexpected/detail.concrete.header.portola.es.playground.p1.pdf",
+ "transcribed": "2026-10-04 by Claude from Dane Rios's estimator sheet (image + text layer); values copied as printed; not yet verified by Dane",
+ "families": [
+  {
+   "family_id": "F01",
+   "label": "#3 x 20-0 continuous longitudinal",
+   "mark": "",
+   "size": "#3",
+   "qty": 12,
+   "length": "20-0",
+   "shape": "Str",
+   "legs": {},
+   "spacing": null,
+   "mat": null,
+   "direction": "longitudinal",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "NOT_ON_INPUT",
+    "direction": "OBSERVED_ONLY",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'2x10 #3 x 20'-0\" Cont. T&B'; count for this page is estimator convention"
+  },
+  {
+   "family_id": "F02",
+   "label": "#3 x 6\" verticals @24",
+   "mark": "",
+   "size": "#3",
+   "qty": 45,
+   "length": "0-6",
+   "shape": "Str",
+   "legs": {},
+   "spacing": 24,
+   "mat": null,
+   "direction": "vertical",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "SCORABLE",
+    "mat": "NOT_ON_INPUT",
+    "direction": "OBSERVED_ONLY",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'#3 x 6\" @24\" Verts'; 45 over 45'-3\"+43'-6\" is estimator count"
+  }
+ ],
+ "case_id": "G11_portola_header_p1"
+}

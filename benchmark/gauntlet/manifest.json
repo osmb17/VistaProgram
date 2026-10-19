@@ -1,0 +1,1319 @@
+{
+ "schema": "gauntlet.manifest.v1",
+ "version": "1.3",
+ "created": "2026-10-04",
+ "frozen_vista_commit": "4353be6",
+ "rules": {
+  "primary_score_gold_quality": [
+   "A_RECONCILED",
+   "A_ENGINE_TRUTH",
+   "B_RULES_CONFIRMED",
+   "C_PROVISIONAL"
+  ],
+  "primary_score_note": "Only fields marked SCORABLE in the case gold enter the primary score. C_PROVISIONAL contributes ONLY its SCORABLE fields. D_DRAFT, P_PENDING and GOLD_REVIEW fields never enter the primary score; they are shown separately.",
+  "gold_quality_levels": {
+   "A_RECONCILED": "Machine-read fabrication table whose line weights sum exactly to the sheet's stated weight.",
+   "A_ENGINE_TRUTH": "Deterministic engine/solver output (vendored engine rows; Caltrans solvers pinned to Dane-validated tables). Used ONLY for Downstream Fidelity.",
+   "B_RULES_CONFIRMED": "Transcription whose count/length rules are confirmed by the estimator (benchmark rules registry).",
+   "C_PROVISIONAL": "Transcription; per-field SCORABLE/OBSERVED_ONLY map from benchmark/expected.",
+   "D_DRAFT": "Unverified draft transcription (data/gold/labeled20). Secondary display only.",
+   "P_PENDING": "No usable gold yet (pairing unconfirmed and/or expected sheet not transcribed). Runs are recorded, never scored.",
+   "GOLD_REVIEW": "Gold conflicts with another authoritative source or the input leaks the answer; only gold-independent checks (e.g. routing) are scored."
+  },
+  "e2e_isolation": "Every E2E/experimental run uses a leave-case-out retrieval corpus, an isolated exact-response cache per (model, effort), and a private correction-capture dir. See gauntlet/e2e.py.",
+  "subscription_assisted": "SUBSCRIPTION_ASSISTED runs answer Vista's own model requests in a Claude subscription session (no API). They are replayable from the answer cache but not API-reproducible; reported separately."
+ },
+ "cases": [
+  {
+   "case_id": "G01_sog_20x31",
+   "title": "Slab on grade 20'-10\" x 31'-8\", #4 @18 EW",
+   "role": "simple control",
+   "family": "slab_on_grade",
+   "tier": 1,
+   "input": "data/gold/clean_examples/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+   "expected_source": "data/gold/barlistexpected/example.slabongrade.20ft10inby31ft8in.detail.pdf",
+   "gold": "benchmark/gauntlet/gold/G01_sog_20x31.json",
+   "gold_quality": "B_RULES_CONFIRMED",
+   "engine_ceiling_example": "sog_20x31",
+   "modes": [
+    "ENGINE_CEILING",
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "qty",
+    "spacing",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Single plan view, one note. Marks are not printed on the estimator sheet (not scored)."
+   ],
+   "phase": "EASY",
+   "template_ceiling": {
+    "applies": true,
+    "plan_code": "VISTA_SLAB_ON_GRADE",
+    "why": "label 'slab on grade' routes to VISTA_SLAB_ON_GRADE (seen in the Easy E2E run)",
+    "direct_inputs": {
+     "slab_length_ft": 31.625,
+     "slab_width_ft": 20.8333,
+     "slab_thickness_in": 6.0
+    },
+    "drawing_facts": {
+     "spacing": "18\" (drawing note #4@18\" EA WAY)",
+     "bar_size": "#4 (drawing note)",
+     "cover": "3\" (company rule; not on drawing)"
+    },
+    "ideal_vision": {
+     "label": "6in concrete slab on grade",
+     "dims": {
+      "length": "31-7.5",
+      "width": "20-10",
+      "thickness": "0-6"
+     },
+     "callouts": [
+      {
+       "bar_type": "grid",
+       "bar_size": "#4",
+       "spacing": "18in",
+       "spacing_direction": "each way",
+       "location": "slab single mat",
+       "shape_type": "straight",
+       "evidence_text": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY"
+      }
+     ]
+    },
+    "ideal_params": {
+     "equipment_pad": {
+      "structure_label": "(N) SLAB DEPRESSION",
+      "pad_length": "31'-7 1/2\"",
+      "pad_width": "20'-10\"",
+      "pad_thickness": "6\"",
+      "mats": [
+       {
+        "bar_size": "#4",
+        "spacing": "18\"",
+        "distribution": "EA WAY",
+        "verbatim": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY"
+       }
+      ],
+      "edge_condition": "unknown",
+      "footing_depth": "",
+      "dowels": [],
+      "cover_notes": [],
+      "notes": []
+     }
+    },
+    "note": "ideal_vision uses the dimension format Vista's own takeoff prompt asks for; ideal_params are the drawing's verbatim values (what a perfect model returns to the params schema)"
+   }
+  },
+  {
+   "case_id": "G02_equipment_floor",
+   "title": "Equipment floor, double mat, hooked top bars, standees not drawn",
+   "role": "difficult slab/pad",
+   "family": "equipment_slab_double_mat",
+   "tier": 2,
+   "input": "data/gold/clean_examples/example.equipementfloor.detail.pdf",
+   "expected_source": "data/gold/barlistexpected/example.equipementfloor.barlist.pdf",
+   "gold": "benchmark/expected/equipment_floor.expected.json",
+   "gold_quality": "C_PROVISIONAL",
+   "engine_ceiling_example": "equipment_floor",
+   "modes": [
+    "ENGINE_CEILING",
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Quantities follow an unconfirmed family count rule (OBSERVED_ONLY).",
+    "Expected adds standees that the drawing does not show."
+   ],
+   "phase": "EASY",
+   "template_ceiling": {
+    "applies": false,
+    "label": "CONCRETE BASE AND SLAB FOR EQUIPMENT",
+    "why": "no registered plan matches the drawing title or the label the model wrote (best match below 0.35): Vision/calculator path"
+   }
+  },
+  {
+   "case_id": "G03_swbd_pg1",
+   "title": "School switchboard pad, double mat, standees",
+   "role": "standees/support steel",
+   "family": "switchboard_pad_double_mat",
+   "tier": 2,
+   "input": "data/gold/clean_examples/detail.school.canyon.swbd.pg1.pdf",
+   "expected_source": "data/gold/barlistexpected/detail.school.canyon.swbd.pg1.pdf",
+   "gold": "benchmark/expected/swbd_pg1.expected.json",
+   "gold_quality": "C_PROVISIONAL",
+   "engine_ceiling_example": "swbd_pg1",
+   "modes": [
+    "ENGINE_CEILING",
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Dimensions annotated on input by estimator.",
+    "Standee row is OBSERVED_ONLY (estimator convention)."
+   ],
+   "phase": "EASY",
+   "template_ceiling": {
+    "applies": false,
+    "label": "SWBD FOUNDATION PLAN",
+    "why": "no registered plan matches: Vision/calculator path"
+   }
+  },
+  {
+   "case_id": "G04_d89a_10ft_48in",
+   "title": "Caltrans D89A headwall, 10 ft, 48 in pipe",
+   "role": "headwall + template routing",
+   "family": "headwall_d89a",
+   "tier": 4,
+   "input": "data/gold/clean_examples/d89a.layout.headwall.10ft.48in.pipe.pdf",
+   "expected_source": "data/gold/barlistexpected/vista.headwall.10ft.48inpipe.barlist.pdf",
+   "gold": "data/gold/barlistexpected/vista.headwall.10ft.48inpipe.barlist.gold.csv",
+   "gold_quality": "GOLD_REVIEW",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "routing"
+   ],
+   "caveats": [
+    "ANSWER_ANNOTATED_INPUT: the layout prints most answers (14 #5 C-bars mk 500, 10 #4 verts 9-0, 15 #6 @8, 18 #4 10-6, 28 #4 11-0).",
+    "GOLD CONFLICT: estimator sheet says bottom mat 11 #4; the Dane-validated D89A golden table says 11 #5.",
+    "Only template routing (CALTRANS_D89A) is scored; bar rows are shown, not scored."
+   ],
+   "phase": "HARD",
+   "expected_route": "CALTRANS_D89A",
+   "template_ceiling": {
+    "applies": true,
+    "plan_code": "CALTRANS_D89A",
+    "why": "Caltrans D89A standard headwall; label 'Headwall D89a Cal Trans Standard' routes to CALTRANS_D89A",
+    "label": "Headwall D89a - 10ft long, 48in Pipe",
+    "facts": {
+     "L": "10'-0\" (title block '10ft long')",
+     "D": "48\" pipe (title block '48in Pipe'; section '4'-6\" OD')",
+     "H": "7'-6\" (D89A table on the sheet)",
+     "T": "12\" wall",
+     "W": "6'-8\" footing (table)",
+     "C": "1'-8\"",
+     "B": "5'-0\"",
+     "F": "1'-0\"",
+     "c_bars": "#5 x 9 (table)",
+     "d_bars": "#6 x 8 (table)",
+     "top_of_wall": "#5, Tot 3 along top of wall",
+     "wall_horiz": "#4 @ 12",
+     "lap": "3'-0\""
+    },
+    "direct_inputs": {
+     "L_ft": 10,
+     "D_in": 48,
+     "H_in": 90
+    },
+    "direct_dims": {
+     "length": "10ft 0in",
+     "width": "6ft 8in",
+     "thickness": "12"
+    },
+    "dane_golden": [
+     [
+      11,
+      "#5",
+      "",
+      "footing bottom transverse"
+     ],
+     [
+      15,
+      "#6",
+      "",
+      "footing top invert"
+     ],
+     [
+      18,
+      "#4",
+      "",
+      "footing longitudinal"
+     ],
+     [
+      2,
+      "#6",
+      "600",
+      "pipe hoops"
+     ],
+     [
+      10,
+      "#5",
+      "",
+      "pipe opening"
+     ],
+     [
+      10,
+      "#4",
+      "",
+      "wall vertical"
+     ],
+     [
+      14,
+      "#5",
+      "500",
+      "wall vertical"
+     ],
+     [
+      28,
+      "#4",
+      "",
+      "wall horizontal"
+     ],
+     [
+      3,
+      "#5",
+      "",
+      "top of wall"
+     ],
+     [
+      10,
+      "#4",
+      "401",
+      "wall spreaders"
+     ],
+     [
+      10,
+      "#4",
+      "400",
+      "standees"
+     ]
+    ],
+    "drawing_facts": {
+     "footing_width": "6'-8\" (table) - solver accepts it only as optional ftg_w_in; not passed"
+    },
+    "unresolved": [],
+    "input_contract_limitations": [
+     "solver takes L/D/H (+ optional footing width / l); all bar sizes and counts come from the Caltrans table inside the solver - correct by construction for a standard D89A, not a drawing read",
+     "the Vision takeoff schema has no pipe-diameter field: D reaches the dispatcher only through the label text"
+    ],
+    "provenance": "title block + D89A table on the input sheet (both are standard-plan facts, not estimator answers)",
+    "field_confidence": {
+     "L_ft": "VERIFIED",
+     "D_in": "VERIFIED",
+     "H_in": "VERIFIED",
+     "ftg_w_in": "VERIFIED (not passed: optional)"
+    },
+    "contamination": "ANSWER_ANNOTATED_INPUT: the sheet also prints the estimator's answers (14 #5 C-bars mk 500, 10 #4 verts, 15 #6 @8, 18 #4, 28 #4, hoops mk 600). They are NOT used in this fixture. Gold is GOLD_REVIEW: only routing is scored; bar rows are compared with the Dane-validated D89A golden table.",
+    "ideal_vision": {
+     "label": "Headwall D89a Cal Trans Standard - 10ft long, 48in Pipe",
+     "dims": {
+      "length": "10-0",
+      "width": "6-8",
+      "thickness": "1-0"
+     },
+     "callouts": [
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 9,
+       "bar_size": "#5",
+       "location": "\"c\" bars (D89A table)",
+       "evidence_text": "\"c\" BARS #5 x 9"
+      },
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 8,
+       "bar_size": "#6",
+       "location": "\"d\" bars (D89A table)",
+       "evidence_text": "\"d\" BARS #6 x 8"
+      },
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 3,
+       "bar_size": "#5",
+       "location": "top of wall",
+       "evidence_text": "#5, Tot 3 ALONG TOP OF WALL"
+      },
+      {
+       "bar_type": "grid",
+       "bar_size": "#4",
+       "spacing": "12in",
+       "location": "wall horizontal",
+       "evidence_text": "#4 @ 12"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "G05_pipe_encasement_balcom",
+   "title": "Route 118 pipe encasement (234 lf), closed Rect hoops",
+   "role": "pipe encasement",
+   "family": "pipe_encasement",
+   "tier": 3,
+   "input": "data/gold/clean_examples/pipe.encasement.balcom.canyon.layout.pdf",
+   "expected_source": "data/gold/barlistexpected/Route118SandCanyontoBalcomCanyon.pipe.encasement.pdf",
+   "gold": "benchmark/gauntlet/gold/G05_pipe_encasement_balcom.json",
+   "gold_quality": "C_PROVISIONAL",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "spacing",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Vista fabricates this as a top bar + two L-bars; the VISTA_PIPE_ENCASEMENT engine template emits a closed Rect hoop (representation question for Dane).",
+    "Quantities over 234 lf are estimator convention (OBSERVED_ONLY)."
+   ],
+   "phase": "HARD",
+   "template_ceiling": {
+    "applies": true,
+    "plan_code": "VISTA_PIPE_ENCASEMENT",
+    "why": "label 'pipe encasement' routes to VISTA_PIPE_ENCASEMENT",
+    "facts": {
+     "length": "234 linear ft (sheet title)",
+     "outside_width": "4.0' +/- (approximate)",
+     "pipe": "24\" RCP (ID)",
+     "top_bottom_concrete": "3\" thickness above and below pipe",
+     "side_concrete": "9\" each side of OD",
+     "clear": "3\" clr top, 2\" clr sides",
+     "hoops": "#5 @ 9\"",
+     "longitudinal": "#4 Total 11"
+    },
+    "direct_inputs": {
+     "encasement_length_ft": 234.0,
+     "encasement_width_in": 48.0,
+     "encasement_height_in": 36.0,
+     "hoop_bar_size": "#5"
+    },
+    "drawing_facts": {
+     "spacing": "#5 @ 9\" (hoops)",
+     "longitudinal": "#4 Total 11",
+     "cover": "3\" top / 2\" sides"
+    },
+    "unresolved": [
+     "outside height: not dimensioned; 36\" derived as OD + 3\" + 3\" with OD = 4'-0\" - 2 x 9\" = 30\" (width itself is '+/-')",
+     "hoop topology: section shows a top bar and two side L-bars (Vista practice); a closed Rect hoop is the template's representation"
+    ],
+    "input_contract_limitations": [
+     "template has no hoop-spacing input: the drawn 9\" spacing cannot be passed",
+     "template has no longitudinal-bar input: '#4 Total 11' cannot be passed",
+     "template has no cover input",
+     "encasement_height_in is required but only derivable (see unresolved)"
+    ],
+    "provenance": "input section + sheet title",
+    "field_confidence": {
+     "encasement_length_ft": "VERIFIED",
+     "encasement_width_in": "PROVISIONAL ('4.0' +/-')",
+     "encasement_height_in": "PROVISIONAL (derived)",
+     "hoop_bar_size": "VERIFIED"
+    },
+    "note": "the template's own defaults are 234 lf / 44\" / 44\" / #5 - i.e. it was built from this job",
+    "ideal_vision": {
+     "label": "Reinforced concrete pipe encasement (Case 1, 24\" RCP)",
+     "dims": {
+      "length": "234-0",
+      "width": "4-0",
+      "height": "3-0"
+     },
+     "callouts": [
+      {
+       "bar_type": "grid",
+       "bar_size": "#5",
+       "spacing": "9in",
+       "location": "encasement hoops (top bar + side bars)",
+       "evidence_text": "#5 @ 9\""
+      },
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 11,
+       "bar_size": "#4",
+       "location": "longitudinal",
+       "evidence_text": "#4 Total 11"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "G06_round_cage_arrellanes",
+   "title": "G06 round cage (private local fixture required)",
+   "role": "round cage",
+   "family": "round_cage",
+   "tier": 2,
+   "input": "data/gold/clean_examples/pacifictide.const.arrellanes.es.cagedetail.layout.pdf",
+   "expected_source": "data/gold/barlistexpected/pacifictide.const.arrellanes.es.cagedetail.barlist.pdf",
+   "gold": "benchmark/gauntlet/gold/G06_round_cage_arrellanes.json",
+   "gold_quality": "C_PROVISIONAL",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "qty",
+    "spacing",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Pairing confirmed visually 2026-10-04.",
+    "Rack braces are company convention (excluded)."
+   ],
+   "phase": "HARD",
+   "private_fixture": {
+    "required": true,
+    "provides": [
+     "title",
+     "caveats",
+     "template_ceiling",
+     "gold file",
+     "blind locked outputs"
+    ],
+    "local_files": [
+     "benchmark/gauntlet/manifest.private.json",
+     "benchmark/gauntlet/gold/G06_round_cage_arrellanes.json",
+     "benchmark/gauntlet/blind_reproduction/GRADING_MANIFEST.json"
+    ],
+    "without_it": "gold absent -> NOT_SCORED; no template_ceiling block -> template ceiling NOT_APPLICABLE / NOT_CURATED; no values are substituted",
+    "source": "private backup VistaSteel/_private_backups/pro_benchmark_2026-10-19/"
+   }
+  },
+  {
+   "case_id": "G07_square_cage_ears",
+   "title": "G07 square cage (private local fixture required)",
+   "role": "square cage",
+   "family": "square_cage",
+   "tier": 3,
+   "input": "data/gold/clean_examples/cage.pretraining.square.w.ears.layout.pdf",
+   "expected_source": "data/gold/barlistexpected/cage.pretraining.square.w.ears.barlist.pdf",
+   "gold": "benchmark/gauntlet/gold/G07_square_cage_ears.json",
+   "gold_quality": "C_PROVISIONAL",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "qty",
+    "spacing",
+    "shape"
+   ],
+   "caveats": [
+    "Pairing confirmed visually 2026-10-04.",
+    "Rack braces are company convention (excluded)."
+   ],
+   "phase": "HARD",
+   "private_fixture": {
+    "required": true,
+    "provides": [
+     "title",
+     "caveats",
+     "template_ceiling",
+     "gold file",
+     "blind locked outputs"
+    ],
+    "local_files": [
+     "benchmark/gauntlet/manifest.private.json",
+     "benchmark/gauntlet/gold/G07_square_cage_ears.json",
+     "benchmark/gauntlet/blind_reproduction/GRADING_MANIFEST.json"
+    ],
+    "without_it": "gold absent -> NOT_SCORED; no template_ceiling block -> template ceiling NOT_APPLICABLE / NOT_CURATED; no values are substituted",
+    "source": "private backup VistaSteel/_private_backups/pro_benchmark_2026-10-19/"
+   }
+  },
+  {
+   "case_id": "G08_aghs_pad_pedestal",
+   "title": "AGHS pig barn: isolated pad + pedestal cage",
+   "role": "multiple reinforcement families",
+   "family": "isolated_pad_with_pedestal",
+   "tier": 2,
+   "input": "data/gold/clean_examples/AGHS.pig.barn.pedastool.cage.layout.pdf",
+   "expected_source": "data/gold/barlistexpected/AGHS.pig.barn.pedastal.cage.pdf",
+   "gold": "benchmark/expected/aghs_cage.expected.json",
+   "gold_quality": "C_PROVISIONAL",
+   "engine_ceiling_example": "aghs_cage",
+   "modes": [
+    "ENGINE_CEILING",
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "shape"
+   ],
+   "caveats": [
+    "Dimensions annotated on input.",
+    "Tie qty/length OBSERVED_ONLY."
+   ],
+   "phase": "EASY",
+   "template_ceiling": {
+    "applies": false,
+    "label": "ISOLATED PAD FOUNDATION",
+    "why": "no registered plan matches: Vision/calculator path"
+   }
+  },
+  {
+   "case_id": "G09_sb3153_p1_tank_pad",
+   "title": "Anita Well GAC tank pad 33'-5\" x 15'-8\" x 3'-6\": plan + transverse section, T&B mats, side bars, standees, anchor-bolt reinforcement",
+   "role": "plan + section reasoning; repeated marks; standees; multiple families",
+   "family": "tank_foundation_pad",
+   "tier": 3,
+   "input": "data/gold/clean_examples/Transverse.sectionP1rebar.clean.pdf",
+   "expected_source": "data/gold/barlistexpected/SB3153 - P1 - REBAR DETAILS.pdf",
+   "gold": "benchmark/gauntlet/gold/G09_sb3153_p1_tank_pad.json",
+   "gold_quality": "A_RECONCILED",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "mark",
+    "size",
+    "qty",
+    "spacing",
+    "mat",
+    "direction",
+    "shape",
+    "length",
+    "legs"
+   ],
+   "caveats": [
+    "Input is a clean redraw of Vista's own shop drawing with the table removed: marks and most counts are PRINTED on the input (read, not computed). Lengths, bends and legs are not printed.",
+    "Drawing says '34 MK 814 AT SIDE' but the fabricated answer is 6 (3 per side): 814 qty is GOLD_REVIEW, excluded.",
+    "Bury bars and mark 616 are not on the clean input: excluded (NOT_ON_INPUT)."
+   ],
+   "phase": "HARD"
+  },
+  {
+   "case_id": "G10_att_two_pads",
+   "title": "AT&T: two equipment pads (A and B) with hooked mats and corner bars, one sheet",
+   "role": "multi-structure (two pads on one sheet)",
+   "family": "pad_hooked_mat",
+   "tier": 3,
+   "phase": "HARD",
+   "input": "data/gold/clean_examples/2slab.at.and.t.pdf",
+   "expected_source": "data/gold/barlistexpected/2slab.at.and.t.pdf",
+   "gold": "benchmark/expected/att_2slab.expected.json",
+   "gold_quality": "C_PROVISIONAL",
+   "engine_ceiling_example": "att_2slab",
+   "modes": [
+    "ENGINE_CEILING",
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "shape",
+    "length"
+   ],
+   "caveats": [
+    "Replaces the Saturn case: its 'clean' input page 1 IS the estimator barlist (answer leak) - excluded 2026-10-04.",
+    "Estimator summary annotation on input ('Pad 8ft 6in by 6ft 6in, #4 each way @12in').",
+    "No clean cross-page case with trustworthy gold exists in clean_examples; cross-page is covered by the LA4525 test."
+   ],
+   "template_ceiling": {
+    "applies": true,
+    "plan_code": "VISTA_EQUIPMENT_PAD",
+    "why": "two equipment pads on one job; 'concrete pad' structures route to VISTA_EQUIPMENT_PAD when labelled as equipment pads",
+    "facts": {
+     "pad_A": "8'-6\" x 6'-6\" (page 1 plan), 8\" THK (section)",
+     "pad_A_rebar": "#4 reinforcing bar @ 12\" O.C. each way (section), bars hooked down into the thickened edge",
+     "edge": "thickened edge 1'-6\" deep x 1'-0\" wide (section)",
+     "pad_B": "4'-0\" x 8'-6\" (page 2 plan)",
+     "pad_B_rebar": "not shown on page 2",
+     "estimator_annotation": "'Pad: 8ft 6in by 6ft 6in / #4 each way @12in on center' printed on page 1 (estimator overlay)"
+    },
+    "instances": [
+     {
+      "name": "pad A (walk-up cabinet)",
+      "direct_inputs": {
+       "pad_length_ft": 8.5,
+       "pad_width_ft": 6.5,
+       "pad_thickness_in": 8.0,
+       "has_vertical_dowels": 0.0
+      },
+      "ideal_vision": {
+       "label": "New concrete equipment pad (AT&T walk-up cabinet)",
+       "dims": {
+        "length": "8-6",
+        "width": "6-6",
+        "thickness": "0-8"
+       },
+       "callouts": [
+        {
+         "bar_type": "grid",
+         "bar_size": "#4",
+         "spacing": "12in",
+         "spacing_direction": "each way",
+         "location": "pad mat, hooked down at thickened edge",
+         "evidence_text": "#4 REINFORCING BAR @ 12\" O.C. EACH WAY"
+        }
+       ]
+      },
+      "ideal_params": {
+       "equipment_pad": {
+        "structure_label": "NEW CONCRETE PAD",
+        "pad_length": "8'-6\"",
+        "pad_width": "6'-6\"",
+        "pad_thickness": "8\"",
+        "mats": [
+         {
+          "bar_size": "#4",
+          "spacing": "12\"",
+          "distribution": "EACH WAY",
+          "verbatim": "#4 REINFORCING BAR @ 12\" O.C. EACH WAY"
+         }
+        ],
+        "edge_condition": "thickened_edge",
+        "footing_depth": "1'-6\"",
+        "dowels": [],
+        "cover_notes": [],
+        "notes": []
+       }
+      }
+     },
+     {
+      "name": "pad B (generator)",
+      "direct_inputs": {
+       "pad_length_ft": 8.5,
+       "pad_width_ft": 4.0,
+       "has_vertical_dowels": 0.0
+      },
+      "ideal_vision": {
+       "label": "New concrete equipment pad (AT&T generator)",
+       "dims": {
+        "length": "8-6",
+        "width": "4-0"
+       },
+       "callouts": []
+      },
+      "ideal_params": {
+       "equipment_pad": {
+        "structure_label": "NEW CONCRETE PAD",
+        "pad_length": "8'-6\"",
+        "pad_width": "4'-0\"",
+        "pad_thickness": "",
+        "mats": [],
+        "edge_condition": "unknown",
+        "footing_depth": "",
+        "dowels": [],
+        "cover_notes": [],
+        "notes": [
+         "page 2 shows plan only; no rebar note, no section"
+        ]
+       }
+      }
+     }
+    ],
+    "drawing_facts": {
+     "spacing": "#4 @ 12\" EW (pad A)",
+     "bar_size": "#4",
+     "hooks": "bars turned down into the thickened edge (pad A section)"
+    },
+    "unresolved": [
+     "pad B thickness (no section on page 2) - template default used and flagged",
+     "pad B reinforcement (no note on page 2; the gold assumes pad A's #4 @12 by inference)",
+     "hook length (section shows the hook; length not dimensioned)"
+    ],
+    "input_contract_limitations": [
+     "template has no spacing input",
+     "template has no bar-size input",
+     "template has no hook/edge-condition input",
+     "pad_thickness_in required; not established for pad B"
+    ],
+    "provenance": "page 1 plan + section; page 2 plan",
+    "field_confidence": {
+     "pad_A dims": "VERIFIED",
+     "pad_A thickness": "VERIFIED",
+     "pad_B dims": "VERIFIED",
+     "pad_B thickness": "NOT_ESTABLISHED (template default)"
+    }
+   }
+  },
+  {
+   "case_id": "G11_portola_header_p1",
+   "title": "Portola ES playground concrete header (Vista template exists)",
+   "role": "template-routing case",
+   "family": "concrete_header",
+   "tier": 2,
+   "input": "data/gold/clean_examples/detail.concrete.header.portola.es.playground.p1.pdf",
+   "expected_source": "data/gold/barlistexpected/detail.concrete.header.portola.es.playground.p1.pdf",
+   "gold": "benchmark/gauntlet/gold/G11_portola_header_p1.json",
+   "gold_quality": "C_PROVISIONAL",
+   "modes": [
+    "VISTA_E2E",
+    "EXPERIMENTAL_VISTA",
+    "SUBSCRIPTION_ASSISTED",
+    "VISTA_TEMPLATE_CEILING"
+   ],
+   "scorable": [
+    "family",
+    "size",
+    "spacing",
+    "shape",
+    "length",
+    "routing"
+   ],
+   "caveats": [
+    "Plan lengths are estimator annotations (45ft 3in / 43ft 6in).",
+    "Routing to VISTA_CONCRETE_HEADER is scored from the dispatcher trace, independent of gold."
+   ],
+   "phase": "HARD",
+   "expected_route": "VISTA_CONCRETE_HEADER",
+   "template_ceiling": {
+    "applies": true,
+    "plan_code": "VISTA_CONCRETE_HEADER",
+    "why": "label 'concrete header' routes to VISTA_CONCRETE_HEADER",
+    "facts": {
+     "length": "45'-3\" + 43'-6\" = 88'-9\" (estimator plan annotations on the input)",
+     "section": "1'-0\" high x 6\" wide",
+     "longitudinal": "2x10 #3 x 20'-0\" Cont. T&B (one line top, one line bottom)",
+     "verticals": "#3 x 6\" @ 24\" (82 printed)"
+    },
+    "direct_inputs": {
+     "header_length_ft": 88.75,
+     "header_height_in": 12.0,
+     "header_width_in": 6.0,
+     "top_bar_count": 1,
+     "bot_bar_count": 1
+    },
+    "drawing_facts": {
+     "verticals": "#3 x 6\" @ 24\" verts",
+     "spacing": "24\" (verts)",
+     "bar_size": "#3 (all bars)"
+    },
+    "unresolved": [
+     "the 6\" vertical pieces' exact shape (drawn as a short bar with a hook at the section) - length 6\" given, hook not dimensioned"
+    ],
+    "input_contract_limitations": [
+     "template has no bar-size input",
+     "template has no vertical-bar input (size/spacing/length)",
+     "length must be the total of two plan runs (curved corner)"
+    ],
+    "provenance": "input section + plan annotations",
+    "field_confidence": {
+     "header_length_ft": "PROVISIONAL (estimator annotations)",
+     "header_height_in": "VERIFIED",
+     "header_width_in": "VERIFIED",
+     "top_bar_count": "VERIFIED",
+     "bot_bar_count": "VERIFIED"
+    },
+    "contamination": "the input page is titled 'Estimate for Concrete header section' and prints counts (82 verts, 2x10 cont.) - estimator answers on the input; gold quantities are observed-only",
+    "ideal_vision": {
+     "label": "Concrete header section (Portola ES playground)",
+     "dims": {
+      "length": "88-9",
+      "width": "0-6",
+      "height": "1-0"
+     },
+     "callouts": [
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 20,
+       "bar_size": "#3",
+       "location": "continuous top and bottom",
+       "evidence_text": "2x10 #3 X 20'-0\" Cont. T&B",
+       "dim_b": "20-0"
+      },
+      {
+       "bar_type": "fixed_qty",
+       "quantity": 82,
+       "bar_size": "#3",
+       "spacing": "24in",
+       "location": "verticals",
+       "evidence_text": "82 #3 X 6\" @24\" Verts.",
+       "dim_b": "0-6"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_RECT_VAULT",
+   "title": "Catch basin (rect vault) engine rows -> adapter -> calculator",
+   "role": "known adapter corruption (801/803 finished length)",
+   "family": "catch_basin",
+   "tier": 2,
+   "gold_quality": "A_ENGINE_TRUTH",
+   "modes": [
+    "DOWNSTREAM_FIDELITY"
+   ],
+   "scorable": [
+    "presence",
+    "qty",
+    "size",
+    "mark",
+    "shape",
+    "legs",
+    "length"
+   ],
+   "downstream": {
+    "plan_code": "VISTA_RECT_VAULT",
+    "label": "catch basin",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   },
+   "caveats": [
+    "Engine defaults used as inputs (deterministic)."
+   ],
+   "phase": "HARD"
+  },
+  {
+   "case_id": "DF_VISTA_WINGWALL",
+   "title": "Wingwall A/B/C engine rows -> adapter -> calculator",
+   "role": "known calculator drop (standee 401) + Type 13 C-bar",
+   "family": "wingwall",
+   "tier": 3,
+   "gold_quality": "A_ENGINE_TRUTH",
+   "modes": [
+    "DOWNSTREAM_FIDELITY"
+   ],
+   "scorable": [
+    "presence",
+    "qty",
+    "size",
+    "mark",
+    "shape",
+    "legs",
+    "length"
+   ],
+   "downstream": {
+    "plan_code": "VISTA_WINGWALL",
+    "label": "wingwall",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   },
+   "caveats": [],
+   "phase": "HARD"
+  },
+  {
+   "case_id": "DF_VISTA_PIPE_ENCASEMENT",
+   "title": "Pipe encasement engine rows (Rect hoops) -> adapter -> calculator",
+   "role": "known Rect corruption",
+   "family": "pipe_encasement",
+   "tier": 2,
+   "gold_quality": "A_ENGINE_TRUTH",
+   "modes": [
+    "DOWNSTREAM_FIDELITY"
+   ],
+   "scorable": [
+    "presence",
+    "qty",
+    "size",
+    "mark",
+    "shape",
+    "legs",
+    "length"
+   ],
+   "downstream": {
+    "plan_code": "VISTA_PIPE_ENCASEMENT",
+    "label": "pipe encasement",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   },
+   "caveats": [],
+   "phase": "HARD"
+  },
+  {
+   "case_id": "DF_LATENT_L_HEADWALL",
+   "title": "L-headwall (unregistered template) engine rows -> adapter -> calculator",
+   "role": "known P2-C latent row drop",
+   "family": "headwall_l",
+   "tier": 3,
+   "gold_quality": "A_ENGINE_TRUTH",
+   "modes": [
+    "DOWNSTREAM_FIDELITY"
+   ],
+   "scorable": [
+    "presence",
+    "qty",
+    "size",
+    "mark",
+    "shape",
+    "legs",
+    "length"
+   ],
+   "downstream": {
+    "latent_template": "l_headwall",
+    "template_class": "LHeadwallTemplate",
+    "plan_code": "LATENT_L_HEADWALL",
+    "label": "l headwall",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   },
+   "caveats": [
+    "Template is not registered in production; latent exposure only."
+   ],
+   "phase": "HARD"
+  }
+ ],
+ "downstream_suite": [
+  {
+   "case_id": "DF_VISTA_COLLAR",
+   "downstream": {
+    "plan_code": "VISTA_COLLAR",
+    "label": "collar",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_EQUIPMENT_PAD",
+   "downstream": {
+    "plan_code": "VISTA_EQUIPMENT_PAD",
+    "label": "equipment pad",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_SLAB_ON_GRADE",
+   "downstream": {
+    "plan_code": "VISTA_SLAB_ON_GRADE",
+    "label": "slab on grade",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_FLAT_SLAB",
+   "downstream": {
+    "plan_code": "VISTA_FLAT_SLAB",
+    "label": "flat slab",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_SEATWALL",
+   "downstream": {
+    "plan_code": "VISTA_SEATWALL",
+    "label": "seatwall",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_VISTA_CONCRETE_HEADER",
+   "downstream": {
+    "plan_code": "VISTA_CONCRETE_HEADER",
+    "label": "concrete header",
+    "dims": {
+     "length": "10'-0\"",
+     "width": "5'-0\"",
+     "height": "6'-0\""
+    }
+   }
+  },
+  {
+   "case_id": "DF_D89A_8FT_36IN",
+   "downstream": {
+    "solver": "src.caltrans_headwall.solve_d89a_headwall",
+    "kwargs": {
+     "L_ft": 8,
+     "D_in": 36,
+     "H_in": 71
+    },
+    "label": "Headwall D89a - 8ft long, 36in Pipe",
+    "dims": {
+     "length": "8ft 0in",
+     "width": "5ft 4in",
+     "thickness": "10"
+    },
+    "dane_golden": [
+     [
+      9,
+      "#5",
+      "",
+      "footing bottom transverse"
+     ],
+     [
+      12,
+      "#6",
+      "",
+      "footing top invert"
+     ],
+     [
+      14,
+      "#4",
+      "",
+      "footing longitudinal"
+     ],
+     [
+      2,
+      "#6",
+      "600",
+      "pipe hoops"
+     ],
+     [
+      8,
+      "#4",
+      "",
+      "pipe opening"
+     ],
+     [
+      12,
+      "#4",
+      "",
+      "wall vertical"
+     ],
+     [
+      12,
+      "#5",
+      "500",
+      "wall vertical"
+     ],
+     [
+      22,
+      "#4",
+      "",
+      "wall horizontal"
+     ],
+     [
+      3,
+      "#5",
+      "",
+      "top of wall"
+     ],
+     [
+      8,
+      "#4",
+      "401",
+      "wall spreaders"
+     ],
+     [
+      8,
+      "#4",
+      "400",
+      "standees"
+     ]
+    ],
+    "plan_code": "CALTRANS_D89A"
+   }
+  },
+  {
+   "case_id": "DF_D89A_10FT_48IN",
+   "downstream": {
+    "solver": "src.caltrans_headwall.solve_d89a_headwall",
+    "kwargs": {
+     "L_ft": 10,
+     "D_in": 48,
+     "H_in": 90
+    },
+    "label": "Headwall D89a - 10ft long, 48in Pipe",
+    "dims": {
+     "length": "10ft 0in",
+     "width": "6ft 0in",
+     "thickness": "10"
+    },
+    "dane_golden": [
+     [
+      11,
+      "#5",
+      "",
+      "footing bottom transverse"
+     ],
+     [
+      15,
+      "#6",
+      "",
+      "footing top invert"
+     ],
+     [
+      18,
+      "#4",
+      "",
+      "footing longitudinal"
+     ],
+     [
+      2,
+      "#6",
+      "600",
+      "pipe hoops"
+     ],
+     [
+      10,
+      "#5",
+      "",
+      "pipe opening"
+     ],
+     [
+      10,
+      "#4",
+      "",
+      "wall vertical"
+     ],
+     [
+      14,
+      "#5",
+      "500",
+      "wall vertical"
+     ],
+     [
+      28,
+      "#4",
+      "",
+      "wall horizontal"
+     ],
+     [
+      3,
+      "#5",
+      "",
+      "top of wall"
+     ],
+     [
+      10,
+      "#4",
+      "401",
+      "wall spreaders"
+     ],
+     [
+      10,
+      "#4",
+      "400",
+      "standees"
+     ]
+    ],
+    "plan_code": "CALTRANS_D89A"
+   }
+  },
+  {
+   "case_id": "DF_G2_INLET",
+   "downstream": {
+    "solver": "src.caltrans_g2_inlet.solve_g2_inlet",
+    "kwargs": {
+     "Y_ft": 3,
+     "Y_in": 6,
+     "X_ft": 4,
+     "X_in": 2,
+     "VH_ft": 5,
+     "VH_in": 0,
+     "variant": "standard"
+    },
+    "label": "G2 inlet",
+    "dims": {
+     "length": "4ft 2in",
+     "width": "3ft 6in",
+     "height": "5ft 0in"
+    },
+    "plan_code": "G2_INLET"
+   }
+  },
+  {
+   "case_id": "DF_CAGE_DRILLED_PIER",
+   "downstream": {
+    "solver": "src.caltrans_cage.solve_cage",
+    "kwargs": {
+     "cage_depth_ft": 12,
+     "hole_diameter_ft": 3.0,
+     "vert_count": 21,
+     "vert_bar_size": "#5",
+     "ring_spacing_in": 3
+    },
+    "label": "Drilled Pier Cage",
+    "dims": {
+     "length": "12ft 0in",
+     "width": "3ft 0in"
+    },
+    "plan_code": "CAGE_DRILLED_PIER"
+   },
+   "note": "Harness observation: with dimensions keyed diameter/depth (no length/width) the calculator skips BOTH solver rows as invalid_dimensions_fixed_qty. Not counted as a baseline failure (production dims shape unverified); flagged for review."
+  }
+ ],
+ "excluded_cases": [
+  {
+   "case_id": "G10_saturn_two_structures",
+   "reason": "input page 1 is the estimator barlist itself (answer leak); found 2026-10-04",
+   "input": "data/gold/clean_examples/saturn.es.ap.construction.rfq.12.9.24.pdf"
+  }
+ ],
+ "phases": {
+  "EASY": "basic reinforcement Vista is expected to solve",
+  "HARD": "multi-family, plan+section, headwall/penetration, encasement, standees, cages, repeated marks, routing, known downstream corruption",
+  "LA4525": "blind full-plan detailer test (benchmark/blind/LA4525)"
+ },
+ "success_regression": {
+  "category": "SUCCESS_REGRESSION",
+  "added": "2026-10-06",
+  "dir": "benchmark/gauntlet/success_regression",
+  "runner": "python3 benchmark/gauntlet/success_regression/run_success_regression.py",
+  "cases": [
+   "SR01_carlos_light_pole_pier",
+   "SR02_crs_marana_caisson",
+   "SR03_heritage_ridge_light_pole"
+  ],
+  "gold_quality": "NO_GOLD (drawing-fact + arithmetic checks, frozen characterization)",
+  "never_blended_with": [
+   "EASY",
+   "HARD",
+   "LA4525"
+  ],
+  "note": "Separate from 'cases' on purpose so the E2E runner and scoring never pick these up."
+ }
+}

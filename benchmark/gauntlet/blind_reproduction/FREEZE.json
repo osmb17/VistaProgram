@@ -1,0 +1,8 @@
+{
+ "frozen_utc": "2026-10-08T04:18:52+00:00",
+ "rule": "criteria and grading manifest frozen before any blind run; edits after a run starts require a new versioned file",
+ "SCORING_CRITERIA_FROZEN.md": "4547527a1959813c8b39072b9bb9e6ee5a985b352da25c0919f9cb8c30b6d86b",
+ "GRADING_MANIFEST.json": "da5911ce3f33ea5b91d949cd9178486eb2a0c20d1999c2bb446af3b623403e04",
+ "BLIND_PACKAGE_MANIFEST.json": "37c03b6ed0d6151f79d3545e69731c24af9397b2c9667bc3a2943e615b668179",
+ "blind_runs_started": false
+}

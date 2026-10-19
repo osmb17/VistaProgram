@@ -1,0 +1,356 @@
+{
+ "case_id": "G09_sb3153_p1_tank_pad",
+ "quality": "A_RECONCILED",
+ "source": "data/gold/barlistexpected/SB3153 - P1 - REBAR DETAILS.pdf (aSa table, text layer)",
+ "reconciliation": "12 line weights 172+1922+1663+144+339+284+569+1663+1922+385+1093+385 = 10541 lb = stated sheet weight 10541 lb",
+ "transcribed": "2026-10-04 by Claude from the PDF text layer; values copied verbatim, no inference",
+ "input_note": "Input data/gold/clean_examples/Transverse.sectionP1rebar.clean.pdf = plan view + transverse section of the same sheet with the table/detail S-04 removed (marks 810/811/813/814/615/512 and callouts match).",
+ "families": [
+  {
+   "family_id": "F01",
+   "label": "#8 @12 bottom transverse (810)",
+   "mark": "810",
+   "size": "#8",
+   "qty": 34,
+   "length": "21-2",
+   "shape": "U",
+   "legs": {
+    "B": "2-11",
+    "C": "15-4",
+    "D": "2-11"
+   },
+   "spacing": 12,
+   "mat": "bottom",
+   "direction": "transverse",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "SCORABLE",
+    "direction": "SCORABLE",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "'34 MK 810 @12 (B)' plan; '#8@12 EW T&B' section"
+  },
+  {
+   "family_id": "F02",
+   "label": "#8 @12 bottom longitudinal (811)",
+   "mark": "811",
+   "size": "#8",
+   "qty": 16,
+   "length": "38-11",
+   "shape": "U",
+   "legs": {
+    "B": "2-11",
+    "C": "33-1",
+    "D": "2-11"
+   },
+   "spacing": 12,
+   "mat": "bottom",
+   "direction": "longitudinal",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "SCORABLE",
+    "direction": "SCORABLE",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "'16 MK 811 @12 (B)'"
+  },
+  {
+   "family_id": "F03",
+   "label": "#8 @12 top longitudinal (811, repeated mark)",
+   "mark": "811",
+   "size": "#8",
+   "qty": 16,
+   "length": "38-11",
+   "shape": "U",
+   "legs": {
+    "B": "2-11",
+    "C": "33-1",
+    "D": "2-11"
+   },
+   "spacing": 12,
+   "mat": "top",
+   "direction": "longitudinal",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "SCORABLE",
+    "direction": "SCORABLE",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "'16 MK 811 @12 (T)'"
+  },
+  {
+   "family_id": "F04",
+   "label": "#8 @12 top transverse (810, repeated mark)",
+   "mark": "810",
+   "size": "#8",
+   "qty": 34,
+   "length": "21-2",
+   "shape": "U",
+   "legs": {
+    "B": "2-11",
+    "C": "15-4",
+    "D": "2-11"
+   },
+   "spacing": 12,
+   "mat": "top",
+   "direction": "transverse",
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "SCORABLE",
+    "mat": "SCORABLE",
+    "direction": "SCORABLE",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "'34 MK 810 @12 (T)'"
+  },
+  {
+   "family_id": "F05",
+   "label": "2#8 side horizontal, short sides (813)",
+   "mark": "813",
+   "size": "#8",
+   "qty": 6,
+   "length": "17-9",
+   "shape": "U",
+   "legs": {
+    "A": "1-4",
+    "B": "15-1",
+    "G": "1-4"
+   },
+   "spacing": null,
+   "mat": "side",
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "SCORABLE",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "OBSERVED_ONLY",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "'3 MK 813 AT SIDE' x2 ends; '3#8' in section"
+  },
+  {
+   "family_id": "F06",
+   "label": "side horizontal, long sides (814)",
+   "mark": "814",
+   "size": "#8",
+   "qty": 6,
+   "length": "35-6",
+   "shape": "U",
+   "legs": {
+    "A": "1-4",
+    "B": "32-10",
+    "G": "1-4"
+   },
+   "spacing": null,
+   "mat": "side",
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "SCORABLE",
+    "qty": "GOLD_REVIEW",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "OBSERVED_ONLY",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "SCORABLE",
+    "length": "SCORABLE"
+   },
+   "evidence": "Drawing prints '34 MK 814 AT SIDE' but the fabricated answer is 6 (3 per side): qty GOLD_REVIEW"
+  },
+  {
+   "family_id": "F07",
+   "label": "standees (512)",
+   "mark": "512",
+   "size": "#5",
+   "qty": 36,
+   "length": "9-0½",
+   "shape": "Standee",
+   "legs": {
+    "B": "1-6",
+    "C": "2-8¼",
+    "D": "0-8",
+    "E": "2-8¼",
+    "F": "1-6"
+   },
+   "spacing": null,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "OBSERVED_ONLY",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "NOT_ON_INPUT",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "OBSERVED_ONLY",
+    "length": "OBSERVED_ONLY"
+   },
+   "evidence": "'MK 512 STANDEES' in section; count/legs are company convention (9 rows x 4), not printed"
+  },
+  {
+   "family_id": "F08",
+   "label": "#5 x 15-4 top support",
+   "mark": "",
+   "size": "#5",
+   "qty": 9,
+   "length": "15-4",
+   "shape": "Str",
+   "legs": {},
+   "spacing": null,
+   "mat": "top",
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "OBSERVED_ONLY",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'#5 X 15-4 TOP SUPPORT' in section; count not printed"
+  },
+  {
+   "family_id": "F09",
+   "label": "#6 x 8-0 hold bars at tank anchor bolts",
+   "mark": "",
+   "size": "#6",
+   "qty": 32,
+   "length": "8-0",
+   "shape": "Str",
+   "legs": {},
+   "spacing": null,
+   "mat": "both",
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "NOT_ON_INPUT",
+    "size": "SCORABLE",
+    "qty": "OBSERVED_ONLY",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "OBSERVED_ONLY",
+    "direction": "NOT_ON_INPUT",
+    "shape": "SCORABLE",
+    "legs": "NOT_ON_INPUT",
+    "length": "SCORABLE"
+   },
+   "evidence": "'ADD'L REBAR AT TANK AB'S 4#6 X 8-0 T&B ... TYP. 8 SPOTS'; whether 4 is per layer or total is interpretation -> qty OBSERVED_ONLY"
+  },
+  {
+   "family_id": "F10",
+   "label": "#6 stirrups at anchor bolts (615)",
+   "mark": "615",
+   "size": "#6",
+   "qty": 96,
+   "length": "7-7",
+   "shape": "Closed",
+   "legs": {
+    "A": "0-8",
+    "B": "2-7½",
+    "C": "1-0",
+    "D": "2-7½",
+    "G": "0-8"
+   },
+   "spacing": null,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "SCORABLE",
+   "scoring": {
+    "family": "SCORABLE",
+    "mark": "SCORABLE",
+    "size": "OBSERVED_ONLY",
+    "qty": "SCORABLE",
+    "spacing": "NOT_ON_INPUT",
+    "mat": "NOT_ON_INPUT",
+    "direction": "NOT_ON_INPUT",
+    "shape": "OBSERVED_ONLY",
+    "legs": "OBSERVED_ONLY",
+    "length": "OBSERVED_ONLY"
+   },
+   "evidence": "'12 MK 615 TYP. 8 SPOTS' -> 96; size/shape/legs come from detail S-04, which is NOT on the clean input"
+  },
+  {
+   "family_id": "F11",
+   "label": "bury bars",
+   "mark": "",
+   "size": "#5",
+   "qty": 5,
+   "length": "32-11",
+   "shape": "Str",
+   "legs": {},
+   "spacing": null,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "NOT_ON_INPUT",
+   "scoring": {
+    "family": "SCORABLE"
+   },
+   "evidence": "Not shown on the clean input"
+  },
+  {
+   "family_id": "F12",
+   "label": "mark 616 (stirrup hook bars)",
+   "mark": "616",
+   "size": "#6",
+   "qty": 96,
+   "length": "2-8",
+   "shape": "U",
+   "legs": {
+    "A": "0-8",
+    "B": "1-0",
+    "G": "1-0"
+   },
+   "spacing": null,
+   "mat": null,
+   "direction": null,
+   "row_scoring": "NOT_ON_INPUT",
+   "scoring": {
+    "family": "SCORABLE"
+   },
+   "evidence": "Detail S-04 only; not on the clean input"
+  }
+ ]
+}

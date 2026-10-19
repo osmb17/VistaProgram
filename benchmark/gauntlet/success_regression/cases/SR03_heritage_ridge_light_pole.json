@@ -1,0 +1,293 @@
+{
+ "case_id": "SR03_heritage_ridge_light_pole",
+ "title": "Heritage Ridge Apartments light pole footing \u2014 24\" dia, raised (sheet 1) and flush (sheet 2)",
+ "source_pdf": {
+  "path": "tests/260831_Raised Light Pole Footingcnstrcuttest.pdf",
+  "sha256": "d9c34c59f240b3d6a1e27ccbca32125a32c3b71aea490c7c40d2345feaaf50c7",
+  "pages": 2,
+  "producer": "Bluebeam (vector)"
+ },
+ "structure": {
+  "family": "round_cage",
+  "name": "Light pole footing (Gouvis Engineering, project 66335)",
+  "views_used": [
+   "elevation sheet 1 (raised)",
+   "elevation sheet 2 (flush)",
+   "general notes 1-8"
+  ],
+  "count_on_job": "not stated"
+ },
+ "expected_families": [
+  "V1 vertical #5",
+  "H1 tie #3 incl. top band",
+  "B1 rack brace #4 (engine convention, not drawn)"
+ ],
+ "verbatim_callout": "(4) #5 VERT. BARS EQUALLY SPACED AROUND FOOTING PERIMETER, (3)#3 CIRCULAR TIES AT FIRST 5\", #3 CIRCULAR TIES @ 12\" O.C. MAX, 3\" MIN.",
+ "lingo_should_yield": {
+  "vert_count": 4,
+  "vert_bar_size": "#5",
+  "cover_in": 3.0,
+  "ring_schedule": "__present__"
+ },
+ "drawing_facts": {
+  "hole_diameter": "24\" dia",
+  "raised_depth": "24\" above grade + 54\" MIN below",
+  "flush_depth": "54\" MIN",
+  "verticals": "note 1: (4) #5 VERT. equally spaced",
+  "ties": "note 3: (3)#3 circular ties at first 5\"; note 4: #3 circular ties @ 12\" O.C. MAX",
+  "clearances": "2\" dim at top (model read as top clearance to cage), 3\" bottom, 3\" MIN side",
+  "excluded": "anchor bolts, base cover (per manufacturer)"
+ },
+ "unresolved": [
+  "Count of raised vs flush footings (site/electrical plan)",
+  "Note: enlarge footing for anchor-bolt edge distance may change diameter",
+  "Rack braces on a short 4-bar cage \u2014 ask Dane",
+  "No bottom tie: ~9 3/4\" gap below last tie (inside 12\" max)",
+  "2\" top dim interpreted as top clearance"
+ ],
+ "field_provenance": {
+  "structure_recognition": "MODEL_EXTRACTED",
+  "template_selection": "MODEL_DERIVED_OUTSIDE_VISTA (manual choice; no Vista router ran)",
+  "hole_diameter / vert count / vert size / tie size / tie spacing / cover": "MODEL_EXTRACTED (transcribed from the drawing)",
+  "ring_schedule string": "MODEL_DERIVED_OUTSIDE_VISTA (drawing note rewritten into Vista's schedule dialect; Vista's own reader cannot parse the verbatim notes)",
+  "top/bottom clearance": "MODEL_DERIVED_OUTSIDE_VISTA unless noted (engine default 3/3 kept or set by the model)",
+  "transverse_type T3/T13": "MODEL_DERIVED_OUTSIDE_VISTA (drawing does not state lap vs hook)",
+  "vertical length": "VISTA_DETERMINISTIC (depth - top clr - bottom clr)",
+  "ring OD / ID": "VISTA_DETERMINISTIC (hole - 2 x cover)",
+  "ring count": "VISTA_DETERMINISTIC (rings_from_schedule)",
+  "ring cut length": "VISTA_DETERMINISTIC (pi x OD + 36\" lap [+ 2 hooks])",
+  "rack braces (B1)": "VISTA_DETERMINISTIC engine default (brace_count=2, legs 12\"); NOT on any drawing",
+  "marks (S500/300/400)": "VISTA_DETERMINISTIC",
+  "weight per scenario": "VISTA_DETERMINISTIC (barlist_total_weight_lb)",
+  "per-row weight in HTML report": "MODEL_DERIVED_OUTSIDE_VISTA (build.py, same ASTM lb/ft table)",
+  "ft-in strings in HTML report": "MODEL_DERIVED_OUTSIDE_VISTA (build.py formatter, not Vista's fmt_inches)",
+  "validator / warning lines": "VISTA_DETERMINISTIC",
+  "unresolved items": "MODEL_EXTRACTED",
+  "top_clear_in = 2": "MODEL_DERIVED_OUTSIDE_VISTA (from the 2\" dim at the top of the footing)",
+  "raised depth 6.5 ft": "MODEL_DERIVED_OUTSIDE_VISTA (24 + 54 in, summed by the model)"
+ },
+ "scenarios": [
+  {
+   "id": "S1_raised",
+   "label": "Raised footing, sheet 1 (6'-6\")",
+   "drawing_supported": "drawing-supported",
+   "engine_inputs": {
+    "hole_diameter_ft": 2.0,
+    "vert_bar_size": "#5",
+    "vert_count": 4,
+    "cover_in": 3.0,
+    "ring_bar_size": "#3",
+    "ring_schedule": "3 #3 ties in the top 5in, #3 ties @12in oc",
+    "top_clear_in": 2.0,
+    "bot_clear_in": 3.0,
+    "transverse_type": "T3 Rings",
+    "cage_depth_ft": 6.5,
+    "description": "Heritage Ridge light pole footing, raised"
+   },
+   "reference_output": {
+    "bars": [
+     {
+      "rule_mark": "V1",
+      "mark": "S500",
+      "size": "#5",
+      "qty": 4,
+      "shape": "Str",
+      "bend_type": "",
+      "length_in": 73.0
+     },
+     {
+      "rule_mark": "H1",
+      "mark": "300",
+      "size": "#3",
+      "qty": 8,
+      "shape": "Rng",
+      "bend_type": "T3",
+      "length_in": 92.549
+     },
+     {
+      "rule_mark": "B1",
+      "mark": "400",
+      "size": "#4",
+      "qty": 2,
+      "shape": "U",
+      "bend_type": "2",
+      "length_in": 41.0
+     }
+    ],
+    "weight_lb": 53.1
+   },
+   "reference_provenance": "VISTA_DETERMINISTIC output captured 2026-10-04 (RebarGenerator 2193179). CHARACTERIZATION, NOT GOLD.",
+   "drawing_fact_checks": [
+    {
+     "id": "vert_count",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "qty",
+     "value": 4,
+     "evidence": "drawing"
+    },
+    {
+     "id": "vert_size",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#5",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_size",
+     "rule_mark": "H1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#3",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_spacing_zones",
+     "rule_mark": "H1",
+     "kind": "notes_contains",
+     "value": "3@1.66667\" oc, 5@12\" oc",
+     "evidence": "drawing spacing as placed"
+    },
+    {
+     "id": "ring_od_from_drawn_cover",
+     "rule_mark": "H1",
+     "kind": "od_from_cover",
+     "hole_diameter_in": 24,
+     "cover_in": 3.0,
+     "evidence": "drawing diameter + clear cover"
+    }
+   ],
+   "known_warnings": [
+    "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+    "CAGE_LINGO_REAL_CALLOUT_MISS"
+   ]
+  },
+  {
+   "id": "S2_flush",
+   "label": "Flush footing, sheet 2 (4'-6\")",
+   "drawing_supported": "drawing-supported",
+   "engine_inputs": {
+    "hole_diameter_ft": 2.0,
+    "vert_bar_size": "#5",
+    "vert_count": 4,
+    "cover_in": 3.0,
+    "ring_bar_size": "#3",
+    "ring_schedule": "3 #3 ties in the top 5in, #3 ties @12in oc",
+    "top_clear_in": 2.0,
+    "bot_clear_in": 3.0,
+    "transverse_type": "T3 Rings",
+    "cage_depth_ft": 4.5,
+    "description": "Heritage Ridge light pole footing, flush"
+   },
+   "reference_output": {
+    "bars": [
+     {
+      "rule_mark": "V1",
+      "mark": "S500",
+      "size": "#5",
+      "qty": 4,
+      "shape": "Str",
+      "bend_type": "",
+      "length_in": 49.0
+     },
+     {
+      "rule_mark": "H1",
+      "mark": "300",
+      "size": "#3",
+      "qty": 6,
+      "shape": "Rng",
+      "bend_type": "T3",
+      "length_in": 92.549
+     },
+     {
+      "rule_mark": "B1",
+      "mark": "400",
+      "size": "#4",
+      "qty": 2,
+      "shape": "U",
+      "bend_type": "2",
+      "length_in": 41.0
+     }
+    ],
+    "weight_lb": 39.0
+   },
+   "reference_provenance": "VISTA_DETERMINISTIC output captured 2026-10-04 (RebarGenerator 2193179). CHARACTERIZATION, NOT GOLD.",
+   "drawing_fact_checks": [
+    {
+     "id": "vert_count",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "qty",
+     "value": 4,
+     "evidence": "drawing"
+    },
+    {
+     "id": "vert_size",
+     "rule_mark": "V1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#5",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_size",
+     "rule_mark": "H1",
+     "kind": "equals",
+     "field": "size",
+     "value": "#3",
+     "evidence": "drawing"
+    },
+    {
+     "id": "tie_spacing_zones",
+     "rule_mark": "H1",
+     "kind": "notes_contains",
+     "value": "3@1.66667\" oc, 3@12\" oc",
+     "evidence": "drawing spacing as placed"
+    },
+    {
+     "id": "ring_od_from_drawn_cover",
+     "rule_mark": "H1",
+     "kind": "od_from_cover",
+     "hole_diameter_in": 24,
+     "cover_in": 3.0,
+     "evidence": "drawing diameter + clear cover"
+    }
+   ],
+   "known_warnings": [
+    "CAGE_SPACING_VALIDATION_STALE_DEFAULT",
+    "CAGE_LINGO_REAL_CALLOUT_MISS"
+   ]
+  }
+ ],
+ "category": "SUCCESS_REGRESSION",
+ "phase": "SUCCESS_REGRESSION (not EASY/HARD; not blended into accuracy)",
+ "gold_quality": "NO_GOLD \u2014 drawing-fact checks + independent arithmetic + frozen characterization",
+ "solver": {
+  "repo": "RebarGenerator",
+  "template": "Circular Cage",
+  "template_version": "3.0",
+  "entry": "vistadetail.engine.calculator.generate_barlist(template, params, ReasoningLogger(None), call_ai=False)",
+  "store": null,
+  "commit_at_run": "2193179fcbcee9afe892fa625b8d0bd108405141",
+  "not_used": [
+   "VistaProgram src/pipeline.py",
+   "page_classifier / region_propose crops",
+   "vista_engine_adapter",
+   "param_solver_bridge",
+   "caltrans_cage.solve_cage",
+   "rebar_calculator",
+   "api/main.py HTTP layer"
+  ]
+ },
+ "captured_on": "2026-10-04",
+ "execution_path": [
+  "PDF uploaded to a Cowork chat (Claude desktop app); same file later copied by the user to VistaSteel/tests/",
+  "Cloud container: pdftoppm rasterised the WHOLE page (no crops) -> Read tool -> the model viewed the full sheet",
+  "Model identified the structure and chose RebarGenerator template 'Circular Cage' v3.0 by reading vistadetail/engine/templates/cage.py (no routing code ran)",
+  "Model transcribed the callouts and rewrote them as engine inputs (dict) \u2014 including normalising the tie note into the ring_schedule dialect",
+  "User's VM (device_bash): python3 3.10.12 (system, not the venv), cwd=RebarGenerator, PYTHONPATH=. ; a throwaway driver (/tmp/run_*.py, since deleted) imported vistadetail.engine.templates.cage.TEMPLATE and called vistadetail.engine.calculator.generate_barlist(TEMPLATE, params, ReasoningLogger(None), call_ai=False) \u2014 the same function and arguments api/main.py::_generate_bars uses for Classic",
+  "Engine output (BarRow list, ReasoningLogger text, barlist_total_weight_lb) dumped to 'Claude outputs/<case>_run.json'",
+  "Cloud container: build.py rendered the HTML report from that JSON (ft-in formatting, per-row lb, any job multiplier) and published it as a claude.ai Artifact"
+ ]
+}
