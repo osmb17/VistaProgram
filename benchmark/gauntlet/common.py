@@ -129,3 +129,35 @@ def fmt_len(v: Optional[float]) -> str:
     ft, inch = divmod(round(v * 8) / 8, 12)
     i = int(inch) if float(inch).is_integer() else inch
     return f"{int(ft)}'-{i}\""
+
+
+# ── Contract-checked template inputs (2026-10-23) ─────────────────────────────
+INPUT_MISSING = "INPUT_MISSING"
+
+
+def contract_inputs(solver, given):
+    """For a VistaTemplateSolver with a required-input contract (`_required_inputs`,
+    e.g. the Classic Slab on Grade engine), check manifest inputs exactly as production
+    does: no template-default pre-fill. Returns (ok, unknown_names, missing_names).
+    Unknown names (e.g. retired 'pad_length_ft') are never silently ignored."""
+    t = solver._template_cls()
+    fields = {f.name: f for f in t.inputs}
+    given = dict(given or {})
+    unknown = sorted(k for k in given if k not in fields and k not in solver._dim_aliases)
+    provided = {solver._dim_aliases.get(k, k) for k, v in given.items() if v is not None}
+    missing = sorted(n for n in solver._required_inputs if n not in provided)
+    for name, f in fields.items():
+        if name in provided or name in missing:
+            continue
+        flag = (name.startswith(("has_", "is_", "use_")) or name == "num_structures"
+                or name in solver._default_ok or getattr(f, "optional", False))
+        if f.dtype in (float, int) and not flag:
+            missing.append(name)
+        elif f.default is None and not getattr(f, "optional", False):
+            missing.append(name)
+    ok = not unknown and not missing and solver._resolve_inputs(given) is not None
+    return ok, unknown, sorted(missing)
+
+
+def has_input_contract(solver) -> bool:
+    return bool(getattr(solver, "_required_inputs", None)) and hasattr(solver, "_template_cls")

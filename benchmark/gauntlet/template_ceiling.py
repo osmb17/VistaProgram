@@ -123,7 +123,30 @@ def _direct_preds(spec) -> Dict[str, Any]:
     from src.topology.tap import EngineRowTap
     from . import score as S
     solver = _solver(spec["plan_code"])
-    if hasattr(solver, "_template_cls"):
+    from .common import INPUT_MISSING, contract_inputs, has_input_contract
+    if hasattr(solver, "_template_cls") and has_input_contract(solver):
+        # Contract-checked solver (Classic Slab on Grade): the manifest inputs go in
+        # exactly as given, through the adapter's own required-input check — never
+        # pre-filled with template defaults (that silently produced a 20' x 10' slab).
+        t = solver._template_cls()
+        names = [f.name for f in t.inputs]
+        inputs = dict(spec.get("direct_inputs") or {})
+        ok, unknown, missing = contract_inputs(solver, inputs)
+        if not ok:
+            return {"kind": "vistadetail template", "template": type(t).__name__, "template_inputs": names,
+                    "inputs_used": inputs, "inputs_defaulted": [], "preds": [], "n_callouts": 0,
+                    "not_expressible": [], "matches_dane_golden": None, "status": INPUT_MISSING,
+                    "unknown_inputs": unknown, "missing_inputs": missing}
+        defaults_used = [n for n in names if n not in {solver._dim_aliases.get(k, k) for k in inputs}]
+        tap = EngineRowTap()
+        A.add_engine_row_observer(tap)
+        try:
+            callouts = solver.solve(inputs)
+        finally:
+            A.remove_engine_row_observer(tap)
+        preds = _engine_preds(tap.generations[-1], callouts)
+        kind, tname = "vistadetail template", type(t).__name__
+    elif hasattr(solver, "_template_cls"):
         t = solver._template_cls()
         names = [f.name for f in t.inputs]
         inputs = {f.name: f.default for f in t.inputs if f.default is not None}
@@ -191,6 +214,13 @@ def _direct(case, spec) -> Dict[str, Any]:
             seen.add(x["fact"])
             uniq.append(x)
     first = parts[0]
+    input_missing = [{"instance": p["instance"], "unknown_inputs": p.get("unknown_inputs") or [],
+                      "missing_inputs": p.get("missing_inputs") or []}
+                     for p in parts if p.get("status") == "INPUT_MISSING"]
+    if input_missing:
+        sc = {**sc, "input_missing": input_missing}
+        if not preds:
+            sc = {**sc, "status": "INPUT_MISSING"}
     return {"template": first["template"], "kind": first["kind"], "template_inputs": first["template_inputs"],
             "inputs_used": first["inputs_used"] if len(parts) == 1 else [p["inputs_used"] for p in parts],
             "inputs_defaulted": first["inputs_defaulted"], "instances": parts,
