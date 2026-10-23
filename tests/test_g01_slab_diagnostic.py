@@ -153,11 +153,12 @@ def test_final_barlist_matches_gold(res):
     assert res["scorecard"]["E_final_barlist"]["status"] == "PASS"
 
 
-def test_known_failure_review_reason_lost_in_record_conversion(res):
-    """The bridge's review reason reaches the calculator rows but BarRecord
-    conversion keeps only the needs_review flag (downstream, not engine parity)."""
+def test_review_reason_survives_record_conversion(res):
+    """The bridge's review reason reaches the calculator rows AND the BarRecords
+    (fixed 2026-10-23: engine rows carry parametric_plan through the calculator)."""
     assert all(b.get("needs_review_reason") for b in res["pipeline"]["calculator"])
-    assert all(r.get("needs_review") and not r.get("needs_review_reason") for r in res["pipeline"]["records"])
+    assert all(r.get("needs_review") and "mat count not stated on the drawing" in (r.get("needs_review_reason") or "")
+               for r in res["pipeline"]["records"])
 
 
 # ── adapter / evidence / calculator (downstream, unchanged by engine parity) ──
@@ -178,13 +179,14 @@ def test_adapter_keeps_g01_engine_lengths(res):
     assert caps == [244.0, 374.0] and adap == caps
 
 
-def test_known_failure_final_evidence_is_engine_text(res):
-    ev = sorted(r.get("evidence_text") for r in res["pipeline"]["records"])
-    assert ev == ["14 #4 @18oc ew; raw 31'-1 1/2\"; fabrication length rounded up to 31'-2\" by vista mat-bar policy",
-                  "22 #4 @18oc ew"]
+def test_final_evidence_is_not_engine_text(res):
+    """Was a known failure until 2026-10-23: the records quoted the engine's own
+    description ("22 #4 @18oc ew") as evidence. The description stays separate."""
+    for r in res["pipeline"]["records"]:
+        assert "@18oc" not in (r.get("evidence_text") or "")
+        assert "@18oc" in (r.get("description") or "")
 
 
-@pytest.mark.xfail(reason="template rows replace the drawing evidence", **STRICT)
 def test_expected_final_evidence_quotes_the_drawing(res):
     note = G.truth()["evidence"]
     assert all(note in (r.get("evidence_text") or "") for r in res["pipeline"]["records"])

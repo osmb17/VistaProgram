@@ -32,6 +32,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from .engine_evidence import attach as attach_drawing_evidence
+from .engine_evidence import collect_sources as collect_drawing_evidence
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -849,10 +852,14 @@ def apply_parametric_solvers(
                 structure_label,
                 result.plan_code,
             )
-            struct["rebar_callouts"] = [
+            # Link each engine row to the drawing text that governs it (or
+            # record that none does) BEFORE the Vision callouts are replaced.
+            # Kept in its own key: the calculator never reads it.
+            _evidence_sources = collect_drawing_evidence(struct)
+            struct["rebar_callouts"] = attach_drawing_evidence([
                 _stamp_parametric(row, result.plan_code, "parametric_replace")
                 for row in parametric_rows
-            ]
+            ], _evidence_sources)
             struct["parametric_plan"] = result.plan_code
             struct["parametric_confidence"] = conf
 
@@ -862,6 +869,7 @@ def apply_parametric_solvers(
             existing = struct.get("rebar_callouts") or []
             added = _augment_without_duplicates(existing, parametric_rows, result.plan_code)
             if added:
+                added = attach_drawing_evidence(added, collect_drawing_evidence(struct))
                 struct["rebar_callouts"] = existing + added
                 struct["parametric_plan_augment"] = result.plan_code
                 logger.info(

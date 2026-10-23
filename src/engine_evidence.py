@@ -1,0 +1,306 @@
+"""
+Drawing evidence for engine-generated (parametric) barlist rows.
+
+When the parametric dispatcher replaces or augments a structure's Vision
+callouts with rows from a deterministic engine (vista_engine_adapter
+templates), those rows are *computed*, not read. Their text ("@18oc EW ...")
+is an engineering description, not drawing evidence. This module links each
+engine row back to the drawing text that actually governs it, or says that
+no defensible link exists.
+
+Design rules
+------------
+* Evidence travels in its own key (``DRAWING_EVIDENCE_KEY``). It is never
+  written into ``evidence_text`` / ``notes`` / ``location`` of a callout,
+  because rebar_calculator reads those fields for quantity and shape
+  decisions. Only ``convert_barlist_to_records`` maps it to the BarRecord's
+  EvidenceText / BBox / source_evidence columns.
+* Only drawing-read sources are used: the structure's own Vision callouts
+  (text + bbox + source_evidence) and, when no Vision callout matches, the
+  verbatim text the schema extraction recorded as OBSERVED for bar_size.
+  Model notes, engine notes and company defaults are never evidence.
+* A row matches a source only on bar size AND spacing (or, for counted rows
+  without spacing, bar size AND an explicitly stated quantity). A stated
+  top/bottom layer must not conflict. Anything weaker is not a match.
+* One distinct source -> MATCHED. Several distinct sources -> AMBIGUOUS,
+  unless the row explicitly covers both layers (T&B / double mat) and the
+  candidates are its layers. No source -> UNAVAILABLE. AMBIGUOUS and
+  UNAVAILABLE rows get no evidence text or bbox and are flagged for review.
+* A bbox is kept only when it is a valid [x, y, w, h] on the record's page.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+DRAWING_EVIDENCE_KEY = "drawing_evidence"
+
+MATCHED = "MATCHED"
+AMBIGUOUS = "AMBIGUOUS"
+UNAVAILABLE = "UNAVAILABLE"
+
+REASON_UNAVAILABLE = "engine_row_evidence_unavailable"
+REASON_AMBIGUOUS = "engine_row_evidence_ambiguous"
+REASON_NO_LOCATION = "engine_row_evidence_location_unavailable"
+REASON_PAGE_MISMATCH = "engine_row_evidence_page_mismatch"
+
+_SIZE_RE = re.compile(r"#\s*(\d{1,2})\b")
+_ROW_SPACING_RE = re.compile(r"@\s*(\d+(?:\.\d+)?)\s*(?:\"|''|in\b|inch(?:es)?\b|oc\b|o\.c\.?)", re.I)
+_TEXT_SPACING_RE = re.compile(r"#\s*\d{1,2}\s*@\s*(\d+(?:\.\d+)?)\s*(?:\"|''|in\b|o\.?c\.?)?", re.I)
+_PLAIN_SPACING_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:\"|''|in\.?|inch(?:es)?|o\.?c\.?)?\s*$", re.I)
+_BOTH_RE = re.compile(r"\bT\s*&\s*B\b|\btop\s*(?:&|and)\s*bot(?:tom|t)?\b|\bdouble[\s\-]*mat\b|\beach\s+mat\b|\bEM\b", re.I)
+_TOP_RE = re.compile(r"\btop\b", re.I)
+_BOT_RE = re.compile(r"\bbot(?:tom|t)?\b", re.I)
+_PAGE_FRAME_RE = re.compile(r"^page_(\d+):")
+_ENGINE_SOURCE_PREFIXES = ("vista_engine", "parametric", "cage_engine", "rect_cage_engine")
+
+
+# ── small parsers ─────────────────────────────────────────────────────────
+
+def _norm_size(raw: Any) -> Optional[str]:
+    s = str(raw or "").strip()
+    m = _SIZE_RE.search(s) or re.fullmatch(r"(\d{1,2})", s)
+    return f"#{int(m.group(1))}" if m else None
+
+
+def _spacing_in(raw: Any) -> Optional[float]:
+    """Spacing in inches from a structured spacing field ("18in", '18"', "1'-6\"")."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw) if raw > 0 else None
+    s = str(raw).strip()
+    m = _PLAIN_SPACING_RE.match(s)
+    if m:
+        v = float(m.group(1))
+        return v if v > 0 else None
+    try:
+        from .param_extract import normalize_dim
+        v = normalize_dim(s)
+    except Exception:
+        v = None
+    return float(v) if v and v > 0 else None
+
+
+def _layer(text: str) -> Optional[str]:
+    t = text or ""
+    if _BOTH_RE.search(t):
+        return "both"
+    top, bot = bool(_TOP_RE.search(t)), bool(_BOT_RE.search(t))
+    if top and bot:
+        return "both"
+    if top:
+        return "top"
+    if bot:
+        return "bottom"
+    return None
+
+
+def valid_bbox(raw: Any) -> Optional[List[float]]:
+    """[x, y, w, h] with finite, non-negative origin and positive size, else None."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    try:
+        vals = [float(v) for v in raw]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in vals):
+        return None
+    x, y, w, h = vals
+    if x < 0 or y < 0 or w <= 0 or h <= 0:
+        return None
+    return vals
+
+
+def _bbox_page(callout: Dict[str, Any]) -> Optional[int]:
+    """Page number of the callout's row_bbox frame, from its coordinate provenance."""
+    for prov in callout.get("_coordinate_provenance") or []:
+        if not isinstance(prov, dict):
+            continue
+        if not str(prov.get("pointer") or "").endswith("/row_bbox"):
+            continue
+        m = _PAGE_FRAME_RE.match(str(prov.get("target_frame") or ""))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _is_engine_callout(callout: Dict[str, Any]) -> bool:
+    src = str(callout.get("source") or "").lower()
+    return (src.startswith(_ENGINE_SOURCE_PREFIXES) or bool(callout.get("parametric_plan"))
+            or isinstance(callout.get("classic_engine_row"), dict))
+
+
+# ── sources ───────────────────────────────────────────────────────────────
+
+def collect_sources(struct: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Drawing-read evidence sources of one structure, captured BEFORE the
+    dispatcher replaces its callouts. Vision callouts first, then the schema
+    extraction's OBSERVED bar_size text (no bbox)."""
+    sources: List[Dict[str, Any]] = []
+    for idx, c in enumerate(struct.get("rebar_callouts") or []):
+        if not isinstance(c, dict) or _is_engine_callout(c):
+            continue
+        text = str(c.get("evidence_text") or "").strip()
+        if not text:
+            continue
+        size = _norm_size(c.get("bar_size")) or _norm_size(text)
+        spacing = _spacing_in(c.get("spacing"))
+        if spacing is None:
+            m = _TEXT_SPACING_RE.search(text)
+            spacing = float(m.group(1)) if m else None
+        qty = c.get("quantity")
+        try:
+            qty = int(qty) if qty not in (None, "") else None
+        except (TypeError, ValueError):
+            qty = None
+        sources.append({
+            "kind": "vision_callout",
+            "callout_index": idx,
+            "text": text,
+            "bbox": valid_bbox(c.get("row_bbox")),
+            "page": _bbox_page(c),
+            "size": size,
+            "spacing_in": spacing,
+            "quantity": qty,
+            "layer": _layer(str(c.get("location") or "")),
+            "source_evidence": copy.deepcopy([e for e in (c.get("source_evidence") or []) if isinstance(e, dict)]),
+        })
+    px = struct.get("param_extraction") if isinstance(struct.get("param_extraction"), dict) else {}
+    prov = px.get("provenance") if isinstance(px.get("provenance"), dict) else {}
+    ev = px.get("evidence") if isinstance(px.get("evidence"), dict) else {}
+    if prov.get("bar_size") == "OBSERVED" and str(ev.get("bar_size") or "").strip():
+        text = str(ev["bar_size"]).strip()
+        m = _TEXT_SPACING_RE.search(text)
+        sources.append({
+            "kind": "param_extraction",
+            "callout_index": None,
+            "text": text,
+            "bbox": None,
+            "page": None,
+            "size": _norm_size(text),
+            "spacing_in": float(m.group(1)) if m else None,
+            "quantity": None,
+            "layer": _layer(text),
+            "source_evidence": [],
+        })
+    return sources
+
+
+# ── matching ──────────────────────────────────────────────────────────────
+
+def _row_text(row: Dict[str, Any]) -> str:
+    return " ".join(str(row.get(k) or "") for k in ("description", "notes", "location"))
+
+
+def _candidates(row: Dict[str, Any], sources: Sequence[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], str]:
+    size = _norm_size(row.get("bar_size"))
+    if not size:
+        return [], ""
+    text = _row_text(row)
+    m = _ROW_SPACING_RE.search(text)
+    row_spacing = float(m.group(1)) if m else None
+    try:
+        row_qty = int(row.get("quantity") or 0)
+    except (TypeError, ValueError):
+        row_qty = 0
+    if row_spacing is not None:
+        basis = "bar_size+spacing"
+        cands = [s for s in sources if s["size"] == size and s["spacing_in"] is not None
+                 and abs(s["spacing_in"] - row_spacing) < 1e-6]
+    else:
+        basis = "bar_size+stated_quantity"
+        cands = [s for s in sources if s["size"] == size and s["spacing_in"] is None
+                 and s["quantity"] and s["quantity"] == row_qty]
+    row_layer = _layer(text)
+    if row_layer in ("top", "bottom"):
+        cands = [s for s in cands if s["layer"] in (row_layer, "both", None)]
+    return cands, basis
+
+
+def _distinct(cands: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen, out = set(), []
+    for s in cands:
+        key = (s["text"], tuple(s["bbox"]) if s["bbox"] else None)
+        if key not in seen:
+            seen.add(key)
+            out.append(s)
+    return out
+
+
+def match_row(row: Dict[str, Any], sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """The drawing-evidence record for one engine row (never raises)."""
+    vision = [s for s in sources if s["kind"] == "vision_callout"]
+    cands, basis = _candidates(row, vision)
+    if not cands:
+        cands, basis = _candidates(row, [s for s in sources if s["kind"] != "vision_callout"])
+    cands = _distinct(cands)
+    row_layer = _layer(_row_text(row))
+    status = UNAVAILABLE
+    chosen: List[Dict[str, Any]] = []
+    if len(cands) == 1:
+        status, chosen = MATCHED, cands
+    elif len(cands) > 1:
+        layers = {s["layer"] for s in cands}
+        if row_layer == "both" and layers and layers <= {"top", "bottom", "both"}:
+            status, chosen = MATCHED, cands
+        else:
+            status = AMBIGUOUS
+    entries: List[Dict[str, Any]] = []
+    for s in cands:
+        base = {"engine_match": status, "match_basis": basis, "chosen": s in chosen,
+                "evidence_source": s["kind"], "callout_index": s["callout_index"], "page": s["page"]}
+        if s["source_evidence"]:
+            for e in s["source_evidence"]:
+                entries.append({**e, **base, "chosen": bool(e.get("chosen", True)) and s in chosen})
+        else:
+            entries.append({"source_kind": s["kind"], "text": s["text"],
+                            "bbox_xywh": s["bbox"], **base})
+    bboxes = {tuple(s["bbox"]) for s in chosen if s["bbox"]}
+    pages = {s["page"] for s in chosen if s["page"] is not None}
+    return {
+        "status": status,
+        "match_basis": basis if cands else "",
+        "text": " | ".join(dict.fromkeys(s["text"] for s in chosen)) if chosen else "",
+        "bbox": list(next(iter(bboxes))) if len(bboxes) == 1 and all(s["bbox"] for s in chosen) else None,
+        "page": next(iter(pages)) if len(pages) == 1 else None,
+        "source_evidence": entries,
+    }
+
+
+def attach(rows: List[Dict[str, Any]], sources: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Copies of `rows` with DRAWING_EVIDENCE_KEY set. Classic cage-engine rows
+    (classic_engine_row payload) are returned unchanged."""
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or isinstance(row.get("classic_engine_row"), dict):
+            out.append(row)
+            continue
+        r = dict(row)
+        r[DRAWING_EVIDENCE_KEY] = match_row(r, sources)
+        out.append(r)
+    return out
+
+
+# ── BarRecord mapping ─────────────────────────────────────────────────────
+
+def record_fields(ev: Dict[str, Any], page_number: Optional[int]) -> Tuple[str, Optional[List[float]], List[Dict[str, Any]], List[str]]:
+    """(evidence_text, bbox, source_evidence, review_reasons) for a BarRecord.
+    Generated engine text is never returned as evidence."""
+    status = ev.get("status")
+    entries = [dict(e) for e in (ev.get("source_evidence") or []) if isinstance(e, dict)]
+    if status == MATCHED:
+        reasons: List[str] = []
+        bbox = valid_bbox(ev.get("bbox"))
+        page = ev.get("page")
+        if bbox is not None and page is not None and page_number is not None and int(page) != int(page_number):
+            bbox = None
+            reasons.append(REASON_PAGE_MISMATCH)
+        if bbox is None:
+            reasons.append(REASON_NO_LOCATION)
+        return str(ev.get("text") or ""), bbox, entries, reasons
+    if status == AMBIGUOUS:
+        return "", None, entries, [REASON_AMBIGUOUS]
+    return "", None, entries, [REASON_UNAVAILABLE]
