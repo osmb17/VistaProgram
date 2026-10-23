@@ -1,0 +1,160 @@
+{
+ "schema": "gauntlet.g01_cached_ai_extraction.v1",
+ "case_id": "G01_sog_20x31",
+ "source": {
+  "run": "20261004T173712Z_EASY-replay-4353be6---methodology-v1.3-template-ceiling-uncertainty-tracking-field-confidence-",
+  "mode": "SUBSCRIPTION_ASSISTED",
+  "model_self_reported": "claude-opus-5-5",
+  "note": "cached answers replayed at $0; no model is called by the diagnostic",
+  "files_sha256": {
+   "20261004T173712Z_EASY-replay-4353be6---methodology-v1.3-template-ceiling-uncertainty-tracking-field-confidence-/cases/SUBSCRIPTION_ASSISTED/G01_sog_20x31/trace/stage_vision_001.json": "f0a64ee76fa42cd608b62eacd9c96c737a1e5d0e7127f1a5104c3abae0a177a3",
+   "20261004T173712Z_EASY-replay-4353be6---methodology-v1.3-template-ceiling-uncertainty-tracking-field-confidence-/cases/SUBSCRIPTION_ASSISTED/G01_sog_20x31/vista_out/debug/calls/20261004_173718_0004_params_equipment_pad/response_normalized.json": "6ebcb3392ac645d73667859798f3cb36a5da77e91db5d8d4e0c6972334234fe7",
+   "20261004T173712Z_EASY-replay-4353be6---methodology-v1.3-template-ceiling-uncertainty-tracking-field-confidence-/cases/SUBSCRIPTION_ASSISTED/G01_sog_20x31/trace/engine_generations.json": "c680afb77eab3aeae8774444e69477eeb3f7f7ec080d6d99321cc26cb8da1940",
+   "20261004T173712Z_EASY-replay-4353be6---methodology-v1.3-template-ceiling-uncertainty-tracking-field-confidence-/cases/SUBSCRIPTION_ASSISTED/G01_sog_20x31/trace/stage_records_004.json": "910585c0279a9a6be53b1cf55e3ab327b999470b79e19b211e793f16b07ffd2f"
+  }
+ },
+ "vision_structure": {
+  "structure_ref": "Plan View",
+  "structure_label": "6in concrete slab on grade at (N) slab depression",
+  "element_type": "slab_on_grade",
+  "plan_view_ref": "Plan View",
+  "governing_detail_ref": null,
+  "section_ref": null,
+  "source_details": "Overlay dims 20'-10\" x 31'-7 1/2\"; slab note in plan",
+  "dimensions": {
+   "length": "31-7.5",
+   "width": "20-10",
+   "thickness": "6in",
+   "footing_extension": null
+  },
+  "rebar_callouts": [
+   {
+    "bar_size": "#4",
+    "quantity": null,
+    "spacing": "18in",
+    "spacing_direction": "each way",
+    "location": "slab single mat",
+    "bar_type": "grid",
+    "bar_marks": [],
+    "shape_type": "straight",
+    "bend_chart_type": "0",
+    "dim_a": null,
+    "dim_b": null,
+    "dim_c": null,
+    "dim_g": null,
+    "hoop_od_in": null,
+    "lap_length_in": null,
+    "table_family": null,
+    "family_source": "section_callout",
+    "notes": "Note gives EA WAY spacing only; no T&B stated, so single mat assumed. No section for depression edge/step, cover or laps. TOC EL = -0'-8\" (N) slab depression. Dashed lines and circle symbols unlabeled - not treated as reinforcement.",
+    "evidence_text": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY",
+    "row_bbox": [
+     430.0,
+     1265.0,
+     680.0,
+     125.0
+    ],
+    "resolved_from_source": "primary_extraction",
+    "source_evidence": [
+     {
+      "source_kind": "primary_extraction",
+      "source_name": null,
+      "text": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY",
+      "bbox_xywh": [
+       430,
+       1265,
+       680,
+       125
+      ],
+      "chosen": true
+     }
+    ],
+    "conflicts": []
+   }
+  ]
+ },
+ "params": {
+  "archetype": "equipment_pad",
+  "plan_hint": "VISTA_SLAB_ON_GRADE",
+  "response": {
+   "structure_label": "(N) SLAB DEPRESSION",
+   "pad_length": "31'-7 1/2\"",
+   "pad_width": "20'-10\"",
+   "pad_thickness": "6\"",
+   "mats": [
+    {
+     "bar_size": "#4",
+     "spacing": "18\"",
+     "distribution": "EA WAY",
+     "verbatim": "6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY",
+     "evidence_view": "Plan View"
+    }
+   ],
+   "edge_condition": "unknown",
+   "footing_depth": "",
+   "dowels": [],
+   "cover_notes": [],
+   "notes": [
+    "TOC EL = -0' - 8\" (N) SLAB DEPRESSION",
+    "Only a plan view is shown; no section, so edge condition, mat count (single vs double) and cover are not stated.",
+    "Plan dimensions 31'-7 1/2\" and 20'-10\" are red overlay annotations; assigned length = longer dimension, width = shorter.",
+    "Two circle-with-crosshair symbols and dashed lines appear in the plan; their meaning is not labeled on this crop (not identified as penetrations or rebar)."
+   ]
+  }
+ },
+ "cached_downstream": {
+  "engine_generation": {
+   "plan_code": "VISTA_SLAB_ON_GRADE",
+   "template": "SlabOnGradeTemplate",
+   "inputs": {
+    "slab_length_ft": 31.1667,
+    "slab_width_ft": 20.8333,
+    "slab_thickness_in": 6.0
+   },
+   "captures": [
+    {
+     "index": 0,
+     "mark": "",
+     "size": "#4",
+     "qty": 20,
+     "length": "30'-11\"",
+     "shape": "Str",
+     "bend_type": "",
+     "legs": {},
+     "source_rule": "rule_sog_long_bars"
+    },
+    {
+     "index": 1,
+     "mark": "",
+     "size": "#4",
+     "qty": 31,
+     "length": "20'-7\"",
+     "shape": "Str",
+     "bend_type": "",
+     "legs": {},
+     "source_rule": "rule_sog_short_bars"
+    }
+   ]
+  },
+  "final_records": [
+   {
+    "bar_size": "#4",
+    "quantity": "20",
+    "spacing": "12in",
+    "location": "@12oc ew",
+    "description": "@12oc ew (fixed qty=20)",
+    "cut_length_final": "30-11",
+    "evidence_text": "20 #4 @12oc ew"
+   },
+   {
+    "bar_size": "#4",
+    "quantity": "31",
+    "spacing": "12in",
+    "location": "@12oc ew",
+    "description": "@12oc ew (fixed qty=31)",
+    "cut_length_final": "20-7",
+    "evidence_text": "31 #4 @12oc ew"
+   }
+  ]
+ }
+}

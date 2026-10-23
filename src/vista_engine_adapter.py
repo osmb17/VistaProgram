@@ -196,6 +196,7 @@ class VistaTemplateSolver(StandardPlanSolver):
         dim_aliases: Optional[Dict[str, str]] = None,
         plan_description: str = "",
         default_ok: Optional[List[str]] = None,
+        required_inputs: Optional[List[str]] = None,
     ) -> None:
         self.plan_code = plan_code
         self.plan_description = plan_description or plan_code
@@ -208,6 +209,10 @@ class VistaTemplateSolver(StandardPlanSolver):
         # Type D/E only — a straight A/B/C wall never reads it). Never list
         # real geometry here; the anti-fabrication guard below stays the rule.
         self._default_ok = set(default_ok or [])
+        # Inputs that must be PROVIDED even though the template has a default
+        # for them (e.g. a slab's bar_size: a "#4" default would be fabricated
+        # reinforcement). Missing -> no solve, same as a missing numeric input.
+        self._required_inputs = set(required_inputs or [])
 
     # -- input resolution --------------------------------------------------
 
@@ -221,6 +226,14 @@ class VistaTemplateSolver(StandardPlanSolver):
                 continue
             name = self._dim_aliases.get(key, key)
             provided[name] = value
+
+        missing_required = sorted(n for n in self._required_inputs if n not in provided)
+        if missing_required:
+            logger.debug(
+                "vista_engine[%s]: required input(s) %s not provided — no solve",
+                self.plan_code, missing_required,
+            )
+            return None
 
         raw: Dict[str, Any] = {}
         for f in template.inputs:
@@ -266,6 +279,9 @@ class VistaTemplateSolver(StandardPlanSolver):
 
     def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
         from vistadetail.engine.calculator import generate_barlist
+        from vistadetail.engine.classic_parity import (
+            UPSTREAM_PARITY_TEMPLATES, generate_barlist_classic,
+        )
 
         raw = self._resolve_inputs(dimensions)
         if raw is None:
@@ -275,7 +291,12 @@ class VistaTemplateSolver(StandardPlanSolver):
             )
         template = self._template_cls()
         # _SilentReasoningLog is an intentional duck-typed ReasoningLogger stand-in.
-        rows = generate_barlist(template, raw, cast(Any, _SilentReasoningLog()), call_ai=False)
+        if template.name in UPSTREAM_PARITY_TEMPLATES:
+            # Classic (RebarGenerator) post-processing, pinned for parity —
+            # see vistadetail/engine/classic_parity.py and UPSTREAM_SLAB.json.
+            rows = generate_barlist_classic(template, raw, cast(Any, _SilentReasoningLog()))
+        else:
+            rows = generate_barlist(template, raw, cast(Any, _SilentReasoningLog()), call_ai=False)
         row_refs: Optional[tuple] = None
         if _ENGINE_ROW_OBSERVERS:
             event: Dict[str, Any] = {
@@ -336,7 +357,17 @@ def _register_all() -> None:
         dim_aliases={"length_ft": "slab_length_ft", "width_ft": "slab_width_ft",
                      "thickness_in": "slab_thickness_in",
                      "L_ft": "slab_length_ft", "W_ft": "slab_width_ft", "T_in": "slab_thickness_in"},
-        plan_description="Slab on grade (RebarGenerator engine)",
+        plan_description="Slab on grade (CNStruct Classic engine, pinned in UPSTREAM_SLAB.json)",
+        # Bar size and spacing come from the drawing, never the template's
+        # #4@12 defaults (spacing_in is numeric, so it is already required).
+        required_inputs=["bar_size"],
+        # Cover falls back to the Classic company default (3", cast against
+        # earth); every other numeric default leaves hooks, edge bars and
+        # standees OFF. None of them is geometry read from the drawing.
+        default_ok=["cover_in", "hooked_edge_depth_in", "mat_hook_leg_in",
+                    "bottom_mat_hook_leg_in", "min_bars_each_way", "edge_bars_per_side",
+                    "edge_return_in", "standee_qty", "standee_top_in", "standee_leg_in",
+                    "standee_foot_in"],
     ))
     register_solver(VistaTemplateSolver(
         "VISTA_FLAT_SLAB", FlatSlabTemplate,

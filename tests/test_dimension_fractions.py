@@ -12,6 +12,7 @@ import pytest
 
 from src.export import _parse_dim_token_to_inches, _parse_structure_dims_text
 from src.param_extract import normalize_dim
+from src.param_solver_bridge import params_to_solver_dims
 
 
 # ── the G01 defect ─────────────────────────────────────────────────────────
@@ -25,6 +26,16 @@ def test_g01_long_dimension_is_379_5_inches(verbatim):
 @pytest.mark.parametrize("verbatim", ["20'-10\"", "20-10", "20ft 10in", "20' 10\""])
 def test_g01_short_dimension_is_250_inches(verbatim):
     assert normalize_dim(verbatim) == 250.0
+
+
+def test_g01_bridge_receives_the_full_length():
+    dims = params_to_solver_dims("VISTA_SLAB_ON_GRADE",
+                                 {"pad_length": "31'-7 1/2\"", "pad_width": "20'-10\"", "pad_thickness": "6\""})
+    # exact feet since the Classic slab bridge (2026-10-19); no mats -> no reinforcement keys
+    assert {k: v for k, v in dims.items() if not k.startswith("_")} == {"L_ft": 31.625, "W_ft": 250 / 12, "T_in": 6.0}
+    # the flat map itself still rounds to 4 dp for the other pad/slab plans
+    assert params_to_solver_dims("VISTA_EQUIPMENT_PAD", {"pad_length": "31'-7 1/2\"", "pad_width": "20'-10\""}) == {
+        "L_ft": 31.625, "W_ft": 20.8333}
 
 
 # ── fractions ──────────────────────────────────────────────────────────────

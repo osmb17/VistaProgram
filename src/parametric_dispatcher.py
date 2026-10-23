@@ -695,6 +695,16 @@ def apply_parametric_solvers(
                             "conflicts": px.get("conflicts") or [],
                             "needs_review": bool(px.get("needs_review")),
                         }
+                        # Slab bridge (Classic Slab on Grade): record where each input
+                        # came from (drawing / company default / unresolved) and carry
+                        # its review items onto the struct and any engine rows.
+                        bridge_review = solver_dims.pop("_review", None) if isinstance(solver_dims, dict) else None
+                        if hint[0] == "VISTA_SLAB_ON_GRADE" and isinstance(solver_dims, dict):
+                            struct["param_extraction"]["provenance"] = dict(solver_dims.get("_provenance") or {})
+                            struct["param_extraction"]["evidence"] = dict(solver_dims.get("_evidence") or {})
+                        if bridge_review:
+                            struct["param_extraction"]["review"] = list(bridge_review)
+                            struct["needs_review"] = True
                         if hint[0] in _CAGE_ARCHETYPE_PLANS.values() and isinstance(px.get("params"), dict):
                             cage_plan = hint[0]
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
@@ -736,6 +746,9 @@ def apply_parametric_solvers(
                                     f"{len(px.get('conflicts') or [])} conflict(s) — verify"
                                     + _problem_detail(px.get("problems"), px.get("conflicts"))
                                 )
+                            if bridge_review:
+                                schema_review_reason = "; ".join(
+                                    r for r in [schema_review_reason, *bridge_review] if r)
             except Exception as exc:
                 logger.warning(
                     "parametric_dispatcher: schema param fallback failed for %r "

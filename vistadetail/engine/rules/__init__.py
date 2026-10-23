@@ -118,6 +118,7 @@ from vistadetail.engine.rules.slab_on_grade_rules import (
     rule_sog_long_bars,
     rule_sog_short_bars,
     rule_sog_edge_bars,
+    rule_sog_standees,
     rule_validate_sog,
 )
 from vistadetail.engine.rules.pipe_encasement_rules import (
@@ -360,6 +361,7 @@ RULE_REGISTRY: dict = {
     "rule_sog_long_bars":            rule_sog_long_bars,
     "rule_sog_short_bars":           rule_sog_short_bars,
     "rule_sog_edge_bars":            rule_sog_edge_bars,
+    "rule_sog_standees":             rule_sog_standees,
     "rule_validate_sog":             rule_validate_sog,
     # Pipe Encasement
     "rule_encasement_hoops":           rule_encasement_hoops,

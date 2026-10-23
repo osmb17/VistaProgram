@@ -18,8 +18,8 @@ bend chart are the re-vendored upstream files themselves. ``_apply_refs`` and
 ``_validate_bend_dims`` are imported from the vendored calculator because they
 are byte-identical to upstream.
 
-Parity is enforced by tests/test_cage_engine.py, which compares this pipeline
-with the sibling RebarGenerator checkout when one is present.
+Parity is enforced by tests/test_cage_engine.py and tests/test_slab_classic_parity.py,
+which compare this pipeline with the sibling RebarGenerator checkout when one is present.
 
 Do not edit the copied functions here: fix upstream, then re-copy and re-pin.
 """
@@ -34,7 +34,10 @@ from vistadetail.engine.schema import BarRow
 from vistadetail.engine.templates.base import BaseTemplate
 
 UPSTREAM_COMMIT = "d6d2c41"  # latest cage-file commit; per-file commits in vistadetail/UPSTREAM_CAGE.json
-UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage", "Rectangular Cage"})
+# "Slab on Grade" (v2.5) is pinned separately in vistadetail/UPSTREAM_SLAB.json;
+# upstream calculator.py is unchanged between UPSTREAM_COMMIT and that pin, so
+# the post-processing below is the same for both.
+UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage", "Rectangular Cage", "Slab on Grade"})
 
 
 def generate_barlist_classic(
