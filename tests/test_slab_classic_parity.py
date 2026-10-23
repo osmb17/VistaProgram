@@ -415,9 +415,12 @@ def test_13_equipment_pad_wording_is_not_classified_slab_on_grade():
     assert any("pad wording" in r for r in d["_review"])
 
 
-def test_13b_equipment_pad_plan_bridge_unchanged():
+def test_13b_equipment_pad_plan_uses_the_same_slab_bridge():
+    """Changed 2026-10-23 (was: pad bridge unchanged). VISTA_EQUIPMENT_PAD now runs the
+    same Classic Slab on Grade engine, so both plans read identical inputs."""
     from src.param_solver_bridge import params_to_solver_dims
-    assert params_to_solver_dims("VISTA_EQUIPMENT_PAD", G01_PARAMS) == {"L_ft": 31.625, "W_ft": 20.8333, "T_in": 6.0}
+    assert params_to_solver_dims("VISTA_EQUIPMENT_PAD", G01_PARAMS) == params_to_solver_dims(
+        "VISTA_SLAB_ON_GRADE", G01_PARAMS)
 
 
 def test_13c_negated_slab_on_grade_is_not_positive():

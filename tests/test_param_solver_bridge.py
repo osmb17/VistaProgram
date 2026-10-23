@@ -36,7 +36,9 @@ def test_unparseable_and_nonpositive_params_are_omitted_not_guessed():
         "pad_width": "0'-0\"",        # non-positive → omitted
         "pad_thickness": "6\"",
     })
-    assert dims == {"T_in": 6.0}
+    # since 2026-10-23 the pad plan also carries the slab bridge's provenance /
+    # review keys ("_..."); the solver-facing values are unchanged
+    assert {k: v for k, v in dims.items() if not k.startswith("_")} == {"T_in": 6.0}
 
 
 def test_nested_verbatim_form_accepted():

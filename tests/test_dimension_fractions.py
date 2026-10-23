@@ -33,9 +33,10 @@ def test_g01_bridge_receives_the_full_length():
                                  {"pad_length": "31'-7 1/2\"", "pad_width": "20'-10\"", "pad_thickness": "6\""})
     # exact feet since the Classic slab bridge (2026-10-19); no mats -> no reinforcement keys
     assert {k: v for k, v in dims.items() if not k.startswith("_")} == {"L_ft": 31.625, "W_ft": 250 / 12, "T_in": 6.0}
-    # the flat map itself still rounds to 4 dp for the other pad/slab plans
-    assert params_to_solver_dims("VISTA_EQUIPMENT_PAD", {"pad_length": "31'-7 1/2\"", "pad_width": "20'-10\""}) == {
-        "L_ft": 31.625, "W_ft": 20.8333}
+    # VISTA_EQUIPMENT_PAD runs the same Classic slab bridge since 2026-10-23: exact feet,
+    # and no reinforcement keys without mats (the solver then refuses)
+    pad = params_to_solver_dims("VISTA_EQUIPMENT_PAD", {"pad_length": "31'-7 1/2\"", "pad_width": "20'-10\""})
+    assert {k: v for k, v in pad.items() if not k.startswith("_")} == {"L_ft": 31.625, "W_ft": 250 / 12}
 
 
 # ── fractions ──────────────────────────────────────────────────────────────

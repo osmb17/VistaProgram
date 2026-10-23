@@ -194,13 +194,33 @@ def _g10_pad_a():
                                    "pad mat, hooked down at thickened edge")]}]}
 
 
+def _g10_params_stub(struct, archetype):
+    return {"params": {"structure_label": "NEW AT&T WALK-UP-CABINET (W.U.C.) ON CONCRETE PAD",
+                       "pad_length": "8'-6\"", "pad_width": "6'-6\"", "pad_thickness": "8\"",
+                       "mats": [{"bar_size": "#4", "spacing": "12\"", "distribution": "EACH WAY",
+                                 "verbatim": '#4 REINFORCING BAR @ 12" O.C. EACH WAY', "evidence_view": "SECTION"}],
+                       # flat edge: a turned-down edge without total depth is withheld (no engine rows)
+                       "edge_condition": "flat", "footing_depth": "",
+                       "dowels": [], "cover_notes": [], "notes": []},
+            "problems": [], "conflicts": [], "needs_review": False}
+
+
 def test_g10_pad_a_engine_rows_identical_with_and_without_evidence(monkeypatch):
-    with_ev = _records(PD.apply_parametric_solvers(copy.deepcopy(_g10_pad_a())))
+    """Corrected 2026-10-23: the first version passed no param_extractor, so the pad
+    never reached an engine and the test compared Vision rows. It now asserts the
+    engine path is taken before comparing."""
+    def run():
+        out = PD.apply_parametric_solvers(copy.deepcopy(_g10_pad_a()), None, param_extractor=_g10_params_stub)
+        assert out["structures"][0]["parametric_plan"] == "VISTA_EQUIPMENT_PAD"
+        assert all(c.get("source", "").startswith("vista_engine") for c in out["structures"][0]["rebar_callouts"])
+        return _records(out)
+    with_ev = run()
     monkeypatch.setattr(PD, "attach_drawing_evidence", lambda rows, sources: rows)
-    without = _records(PD.apply_parametric_solvers(copy.deepcopy(_g10_pad_a())))
+    without = run()
     assert with_ev and _numeric(with_ev) == _numeric(without)
-    engine = [r for r in with_ev if "@12" in (r.get("description") or "")]
-    assert engine and all(r["evidence_text"] == '#4 REINFORCING BAR @ 12" O.C. EACH WAY' for r in engine)
+    assert all(r["evidence_text"] == '#4 REINFORCING BAR @ 12" O.C. EACH WAY' for r in with_ev)
+    # ...and that note came from the evidence link, not from anywhere else
+    assert all(r["evidence_text"] != '#4 REINFORCING BAR @ 12" O.C. EACH WAY' for r in without)
 
 
 def test_vision_only_structure_is_untouched():

@@ -309,6 +309,23 @@ class VistaTemplateSolver(StandardPlanSolver):
             _notify_engine_rows(event)
             row_refs = _valid_row_refs(event.get("row_refs"), len(rows))
         callouts = [_bar_row_to_callout(r, self.plan_code) for r in rows]
+        if template.name == _SLAB_TEMPLATE_NAME:
+            # Classic slab rows: an engine review flag (unset structure type,
+            # blank hook legs, estimated depth, ...) must reach the barlist as
+            # a review reason, not only as note text.
+            for r, c in zip(rows, callouts):
+                # Bent Classic slab rows (hooked / turned-down mat bars): B is
+                # the main segment (leg_b_in), not the row's total length;
+                # writing the total into B made the calculator add the hook
+                # legs a second time (an 8'-0" main with 1'-0" legs became 11'-8"
+                # instead of Classic's 9'-10").
+                leg_b = getattr(r, "leg_b_in", None)
+                if leg_b and str(getattr(r, "shape", "") or "Str") != "Str":
+                    c["dim_b"] = to_ft_in(float(leg_b))
+                flag = str(getattr(r, "review_flag", "") or "").strip()
+                if flag:
+                    c["needs_review"] = True
+                    c["needs_review_reason"] = f"engine review: {flag}"
         if row_refs is not None:
             # Opaque metadata stamped right after conversion, 1:1 by row index.
             for callout, ref in zip(callouts, row_refs):
@@ -321,10 +338,28 @@ class VistaTemplateSolver(StandardPlanSolver):
 # Aliases let Claude emit generic dimension names in caltrans_params.
 # ---------------------------------------------------------------------------
 
+# Classic Slab on Grade solver settings, shared by VISTA_SLAB_ON_GRADE and
+# VISTA_EQUIPMENT_PAD.
+_SLAB_DIM_ALIASES = {"length_ft": "slab_length_ft", "width_ft": "slab_width_ft",
+                     "thickness_in": "slab_thickness_in",
+                     "L_ft": "slab_length_ft", "W_ft": "slab_width_ft", "T_in": "slab_thickness_in"}
+# Bar size and spacing come from the drawing, never the template's #4@12
+# defaults (spacing_in is numeric, so it is already required).
+_SLAB_REQUIRED_INPUTS = ("bar_size",)
+# Cover falls back to the Classic company default (3", cast against earth);
+# every other numeric default leaves hooks, edge bars and standees OFF (a 0
+# edge depth leaves hook legs blank and flagged). None of them is geometry
+# read from the drawing.
+_SLAB_DEFAULT_OK = ("cover_in", "hooked_edge_depth_in", "mat_hook_leg_in",
+                    "bottom_mat_hook_leg_in", "min_bars_each_way", "edge_bars_per_side",
+                    "edge_return_in", "standee_qty", "standee_top_in", "standee_leg_in",
+                    "standee_foot_in")
+_SLAB_TEMPLATE_NAME = "Slab on Grade"
+
+
 def _register_all() -> None:
     try:
         from vistadetail.engine.templates.collar import CollarTemplate
-        from vistadetail.engine.templates.equipment_pad import EquipmentPadTemplate
         from vistadetail.engine.templates.slab_on_grade import SlabOnGradeTemplate
         from vistadetail.engine.templates.flat_slab import FlatSlabTemplate
         from vistadetail.engine.templates.seatwall import SeatwallTemplate
@@ -343,31 +378,26 @@ def _register_all() -> None:
                      "L_ft": "collar_length_ft", "W_ft": "collar_width_ft"},
         plan_description="Concrete pipe collar — #4@9oc both ways (RebarGenerator engine)",
     ))
+    # Equipment / concrete pads run the SAME pinned Classic Slab on Grade
+    # engine (2026-10-23). The vendored Equipment Pad template hard-codes
+    # #4 @ 12" straight bars and has no bar-size or spacing input, so it
+    # silently replaced drawn reinforcement; it is no longer routed. Pad type,
+    # hooks and edge depth come only from drawing evidence via the bridge.
     register_solver(VistaTemplateSolver(
-        "VISTA_EQUIPMENT_PAD", EquipmentPadTemplate,
+        "VISTA_EQUIPMENT_PAD", SlabOnGradeTemplate,
         keywords=["equipment pad", "concrete pad", "switchboard pad"],
-        dim_aliases={"length_ft": "pad_length_ft", "width_ft": "pad_width_ft",
-                     "thickness_in": "pad_thickness_in",
-                     "L_ft": "pad_length_ft", "W_ft": "pad_width_ft", "T_in": "pad_thickness_in"},
-        plan_description="Equipment / concrete pad (RebarGenerator engine)",
+        dim_aliases=dict(_SLAB_DIM_ALIASES),
+        plan_description="Equipment / concrete pad (CNStruct Classic Slab on Grade engine, pinned)",
+        required_inputs=list(_SLAB_REQUIRED_INPUTS),
+        default_ok=list(_SLAB_DEFAULT_OK),
     ))
     register_solver(VistaTemplateSolver(
         "VISTA_SLAB_ON_GRADE", SlabOnGradeTemplate,
         keywords=["slab on grade", "slab-on-grade", "slabongrade", "sog"],
-        dim_aliases={"length_ft": "slab_length_ft", "width_ft": "slab_width_ft",
-                     "thickness_in": "slab_thickness_in",
-                     "L_ft": "slab_length_ft", "W_ft": "slab_width_ft", "T_in": "slab_thickness_in"},
+        dim_aliases=dict(_SLAB_DIM_ALIASES),
         plan_description="Slab on grade (CNStruct Classic engine, pinned in UPSTREAM_SLAB.json)",
-        # Bar size and spacing come from the drawing, never the template's
-        # #4@12 defaults (spacing_in is numeric, so it is already required).
-        required_inputs=["bar_size"],
-        # Cover falls back to the Classic company default (3", cast against
-        # earth); every other numeric default leaves hooks, edge bars and
-        # standees OFF. None of them is geometry read from the drawing.
-        default_ok=["cover_in", "hooked_edge_depth_in", "mat_hook_leg_in",
-                    "bottom_mat_hook_leg_in", "min_bars_each_way", "edge_bars_per_side",
-                    "edge_return_in", "standee_qty", "standee_top_in", "standee_leg_in",
-                    "standee_foot_in"],
+        required_inputs=list(_SLAB_REQUIRED_INPUTS),
+        default_ok=list(_SLAB_DEFAULT_OK),
     ))
     register_solver(VistaTemplateSolver(
         "VISTA_FLAT_SLAB", FlatSlabTemplate,

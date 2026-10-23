@@ -138,9 +138,11 @@ def extracted_values(item: Dict[str, Any]) -> List[Dict[str, Any]]:
 def describe(items: List[Dict[str, Any]], has_bars: bool = False) -> str:
     """One readable message for the review UI: what was withheld, why, and from what."""
     items = unique_items(items)
-    head = (f"{len(items)} cage(s) withheld from fabrication for detailer review"
+    # Cage-only jobs keep their exact wording; slab/pad items (2026-10-23) use "structure(s)".
+    noun = "cage(s)" if all(str(it.get("plan_code") or "").startswith("CAGE") for it in items) else "structure(s)"
+    head = (f"{len(items)} {noun} withheld from fabrication for detailer review"
             if has_bars else
-            f"No fabrication rows were produced: {len(items)} cage(s) withheld for detailer review")
+            f"No fabrication rows were produced: {len(items)} {noun} withheld for detailer review")
     parts = [head + "."]
     for it in items:
         vals = "; ".join(
