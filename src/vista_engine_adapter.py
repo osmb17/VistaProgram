@@ -418,7 +418,17 @@ def _register_all() -> None:
     # hooks and edge depth come only from drawing evidence via the bridge.
     register_solver(VistaTemplateSolver(
         "VISTA_EQUIPMENT_PAD", SlabOnGradeTemplate,
-        keywords=["equipment pad", "concrete pad", "switchboard pad"],
+        # Not "switchboard pad": this template is a single straight bottom mat,
+        # while every switchboard pad on file is a hooked #5@12 double mat.
+        # Matching it replaced the drawing's own callouts (HIGH_CONF) and
+        # dropped the top mat. See parametric_dispatcher.is_switchboard_pad.
+        #
+        # Conflict resolution note (cherry-pick of b127586 onto this branch):
+        # b127586 wired this to EquipmentPadTemplate. This branch had since
+        # moved it to the pinned Classic SlabOnGradeTemplate (47893d4) with
+        # required_inputs / default_ok. Both are kept: HEAD's engine wiring,
+        # b127586's keyword removal.
+        keywords=["equipment pad", "concrete pad"],
         dim_aliases=dict(_SLAB_DIM_ALIASES),
         plan_description="Equipment / concrete pad (CNStruct Classic Slab on Grade engine, pinned)",
         required_inputs=list(_SLAB_REQUIRED_INPUTS),
