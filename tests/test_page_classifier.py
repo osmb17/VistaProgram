@@ -25,10 +25,12 @@ def test_d84_routes_to_wingwall() -> None:
     assert r.structure_class == "wingwall"
 
 
-def test_swbd_is_equipment_pad() -> None:
+def test_swbd_is_switchboard_pad_with_no_solver() -> None:
+    # Recognised, but no plan: the equipment-pad template cannot represent the
+    # hooked double mat every switchboard pad on file carries.
     r = classify_drawing_page(text="Detail for SWBD2A School Canyon EQUIPMENT 7ft 4in SWBD FOUNDATION PLAN")
-    assert r.structure_class == "equipment_pad"
-    assert r.plan_code == "VISTA_EQUIPMENT_PAD"
+    assert r.structure_class == "switchboard_pad"
+    assert r.plan_code is None
 
 
 def test_cage_vocabulary_without_title() -> None:

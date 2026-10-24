@@ -324,7 +324,12 @@ def _register_all() -> None:
     ))
     register_solver(VistaTemplateSolver(
         "VISTA_EQUIPMENT_PAD", EquipmentPadTemplate,
-        keywords=["equipment pad", "concrete pad", "switchboard pad"],
+        # Not "switchboard pad": this template is a single straight bottom mat
+        # at a hardcoded #4@12, while every switchboard pad on file is a hooked
+        # #5@12 double mat. Matching it replaced the drawing's own callouts
+        # (HIGH_CONF) with the wrong bar size and dropped the top mat. See
+        # parametric_dispatcher.is_switchboard_pad.
+        keywords=["equipment pad", "concrete pad"],
         dim_aliases={"length_ft": "pad_length_ft", "width_ft": "pad_width_ft",
                      "thickness_in": "pad_thickness_in",
                      "L_ft": "pad_length_ft", "W_ft": "pad_width_ft", "T_in": "pad_thickness_in"},

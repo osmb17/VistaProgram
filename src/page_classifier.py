@@ -67,7 +67,11 @@ _RULES: List[Tuple[str, Optional[str], str, float]] = [
     (r"\bPIPE\s+ENCASEMENT\b|\bENCASEMENT\b", "VISTA_PIPE_ENCASEMENT", "pipe_encasement", 0.7),
     (r"\bSEAT\s?WALL\b",                  "VISTA_SEATWALL",       "seatwall",       0.7),
     (r"\bCONCRETE\s+HEADER\b",            "VISTA_CONCRETE_HEADER","concrete_header",0.7),
-    (r"\bEQUIPMENT\s+PAD\b|\bSWITCHBOARD\b|\bSWBD\w*\b|\bW\.?U\.?C\.?\b.{0,30}\bPAD\b",
+    # Switchboard pads are recognised but have no solver: the equipment-pad
+    # template cannot represent their hooked double mat (see
+    # parametric_dispatcher.is_switchboard_pad), so no plan is suggested.
+    (r"\bSWITCHBOARD\b|\bSWBD\w*\b",    None,                   "switchboard_pad", 0.7),
+    (r"\bEQUIPMENT\s+PAD\b|\bW\.?U\.?C\.?\b.{0,30}\bPAD\b",
                                           "VISTA_EQUIPMENT_PAD",  "equipment_pad",  0.7),
     (r"\bEQUIPMENT\b.{0,80}\bFOUNDATION\b|\bFOUNDATION\b.{0,80}\bEQUIPMENT\b",
                                           "VISTA_EQUIPMENT_PAD",  "equipment_pad",  0.6),

@@ -577,6 +577,17 @@ def apply_parametric_solvers(
             out_structures.append(struct)
             continue
 
+        # ── Switchboard pads: recognised, never sent to a pad solver ───────
+        # No registered solver represents their hooked double mat, and the
+        # pad templates would replace the drawing's own callouts. Keep the
+        # callouts as extracted and put the structure in front of the
+        # estimator instead.
+        if is_switchboard_pad(struct) and _normalize_plan_code(
+                str((_caltrans_params_of(struct) or {}).get("plan_code") or "")) in _SWBD_BLOCKED_PLANS:
+            _flag_switchboard_pad(struct)
+            out_structures.append(struct)
+            continue
+
         # ── Check for structured caltrans_params (highest priority) ─────────
         # When Claude outputs caltrans_params: {"plan_code": "D89A", "L_ft": 8, ...}
         # we use it directly — no dimension string parsing needed.
@@ -876,6 +887,52 @@ def apply_parametric_solvers(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+_SWBD_RE = re.compile(r"\bSWITCH\s?BOARD\b|\bSWBD\w*\b", re.IGNORECASE)
+
+# Plans a switchboard pad must not be solved by: none of them represents a
+# hooked double mat ("" = no explicit plan, i.e. label matching / schema
+# fallback, which reach the same pad templates).
+_SWBD_BLOCKED_PLANS = {"", "VISTA_EQUIPMENT_PAD", "VISTA_SLAB_ON_GRADE", "VISTA_FLAT_SLAB"}
+
+SWITCHBOARD_PAD_REVIEW = (
+    "Switchboard pad: no PRO solver for its hooked double mat. Bars are as read "
+    "off the drawing; check both mats are listed, the bar ends turn down (U-bars), "
+    "and whether standees are needed"
+)
+
+
+def _caltrans_params_of(struct: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    cp = struct.get("caltrans_params")
+    return cp if isinstance(cp, dict) else None
+
+
+def is_switchboard_pad(struct: Dict[str, Any]) -> bool:
+    """True when the structure itself is named a switchboard pad (SWBD, SWBD2A,
+    SWITCHBOARD). Only the structure's own fields count: a page-level cross-ref
+    to a switchboard must not capture the other structures on that sheet."""
+    text = " ".join(str(struct.get(f) or "") for f in
+                    ("structure_label", "structure_ref", "element_type", "element_label"))
+    return bool(_SWBD_RE.search(text.replace("_", " ")))
+
+
+def _flag_switchboard_pad(struct: Dict[str, Any]) -> None:
+    """Keep the extracted callouts (and their evidence) unchanged, flag each one
+    and the structure for review with the reason the solver was not run."""
+    struct["needs_review"] = True
+    struct["switchboard_pad_review"] = {
+        "status": "NO_SOLVER",
+        "reason": SWITCHBOARD_PAD_REVIEW,
+        "structure_ref": struct.get("structure_ref"),
+        "structure_label": struct.get("structure_label") or struct.get("element_label"),
+    }
+    struct["rebar_callouts"] = [
+        _with_review_reason(c, SWITCHBOARD_PAD_REVIEW) if isinstance(c, dict) else c
+        for c in (struct.get("rebar_callouts") or [])
+    ]
+    logger.info("parametric_dispatcher: switchboard pad %r kept as extracted, flagged for review",
+                struct.get("structure_label") or struct.get("structure_ref"))
+
 
 def _problem_detail(problems: Any, conflicts: Any) -> str:
     """': <problem>; <conflict>' — the explanation behind a problem count."""
