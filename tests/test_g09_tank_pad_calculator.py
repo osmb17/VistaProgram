@@ -95,9 +95,9 @@ def test_legend_row_repeating_the_same_drawn_callout_merges_with_a_conflict():
     assert len([c for c in out["structures"][0]["rebar_callouts"] if c["bar_size"] == "#6"]) == 2
 
 
-def test_a_default_hook_on_an_unknown_shape_is_flagged():
-    """Live run 2 read B 15-4 for MK 810 but no legs; the generic path still hooks the
-    "top mat" bar 12 x db. The hook is flagged; the straight rows are not."""
+def test_a_default_hook_on_an_unknown_shape_is_removed_and_flagged():
+    """Live run 2 read B 15-4 for MK 810 but no legs; the generic path used to hook the
+    "top mat" bar 12 x db while the same mark's bottom row stayed straight."""
     from src import bar_takeoff as BT
 
     fix = Path(__file__).parent / "fixtures/g09_tank_pad"
@@ -112,8 +112,9 @@ def test_a_default_hook_on_an_unknown_shape_is_flagged():
     # gold B 15-4 / 33-1; the #6 hold bars are one row with the 32-vs-64 count kept as a conflict
     six = [r for r in recs if r["bar_size"] == "#6" and r["bar_mark"] != "615"]
     assert len(six) == 1 and "source_conflict" in six[0]["needs_review_reason"]
-    hooked = [r for r in rows if r["bar_shape"] == "u_bar"]
-    straight = [r for r in rows if r["bar_shape"] == "straight"]
-    assert [(r["dim_a"], r["dim_b"]) for r in hooked] == [("1-0", "15-4")]
-    assert all("hooks_not_drawn" in r["needs_review_reason"] for r in hooked)
-    assert straight and all("hooks_not_drawn" not in (r["needs_review_reason"] or "") for r in straight)
+    # No default 12 x db hook any more: same mark, same (assumed straight) shape, both flagged.
+    assert {(r["bar_mark"], r["bar_shape"], r["dim_a"]) for r in rows} == {("810", "straight", None),
+                                                                          ("811", "straight", None)}
+    top810 = [r for r in rows if r["bar_mark"] == "810" and r["location"].startswith("top")]
+    assert top810 and "default_hook_removed" in top810[0]["needs_review_reason"]
+    assert all("shape_not_drawn_straight_assumed" in r["needs_review_reason"] for r in rows)

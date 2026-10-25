@@ -1365,6 +1365,155 @@ def _normalize_bar_row(bar: Dict[str, Any]) -> Dict[str, Any]:
     return b
 
 
+# ── Evidence-first wrapper (2026-10-24, G09) ───────────────────────────────
+# The generic geometry above fills gaps with defaults: span - 3" for a body
+# length, 12 x db hooks on a "top mat", straight when a length is printed. The
+# wrapper keeps what the drawing (as Vision read it) actually states and marks
+# what it does not, without changing the arithmetic for callouts that carry no
+# shape_type (legacy extractions).
+_OBSERVED_BENT = {"bent_type_2": ("u_bar", "2"), "l_bar": ("right_angle", "1")}
+_CHART_BENT = {"2": ("u_bar", "2"), "1": ("right_angle", "1")}
+_CUT_FIELDS = ("estimated_cut_length", "fabricator_cut_length", "cut_length_raw", "cut_length_final",
+               "cut_length")
+
+
+def _observed_shape(callout: Dict[str, Any]) -> Tuple[str, Optional[Tuple[str, str]]]:
+    """("bent" | "unknown" | "other", (bar_shape, bend_chart)) from Vision's own fields."""
+    shape = str(callout.get("shape_type") or "").strip().lower()
+    chart = str(callout.get("bend_chart_type") or "").strip()
+    if shape in _OBSERVED_BENT:
+        return "bent", _OBSERVED_BENT[shape]
+    if shape in ("unknown", "") and chart in _CHART_BENT:
+        return "bent", _CHART_BENT[chart]
+    if shape == "unknown":
+        return "unknown", None
+    return "other", None
+
+
+def _flag(bar: Dict[str, Any], token: str) -> None:
+    bar["needs_review"] = True
+    bar.setdefault("evidence_review_tokens", [])
+    if token not in bar["evidence_review_tokens"]:
+        bar["evidence_review_tokens"].append(token)
+
+
+def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> Dict[str, Any]:
+    if callout.get("parametric_plan"):
+        return entry
+    bars = [b for b in entry.get("bars") or [] if not b.get("classic_engine_row")]
+    if not bars:
+        return entry
+    legs_drawn = any(_format_explicit_dimension_text(callout.get(k)) for k in ("dim_a", "dim_g"))
+    kind, shape = _observed_shape(callout)
+
+    # Drawn body length: kept over the calculated span when it is the only bar
+    # family in the entry (one row, so the dimension cannot belong elsewhere).
+    drawn_b = _format_explicit_dimension_text(callout.get("dim_b"))
+    if drawn_b and len(bars) == 1:
+        bar = bars[0]
+        drawn_in, calc_in = parse_dimension(drawn_b), _length_text_to_inches(bar.get("length"))
+        support = _detect_support_type(location=callout.get("location"), notes=callout.get("notes"))
+        if drawn_in > 0 and calc_in is not None and abs(drawn_in - calc_in) > 0.01:
+            if support:
+                # Standee/hairpin heights follow the field support-height rule;
+                # a different printed length is kept as the alternative, not applied.
+                _flag(bar, f"drawn_length_{drawn_b}_differs_from_{support}_rule")
+            else:
+                bar["length_calculated_alternative"] = bar.get("length")
+                bar["length"] = drawn_b
+                _flag(bar, f"drawn_length_kept_calculated_was_{bar['length_calculated_alternative']}")
+
+    # Observed count on a spacing-derived (grid) callout: a printed count that
+    # Vision read for this one family is kept over the spacing count; any other
+    # disagreement keeps the calculated count and records the observed one.
+    try:
+        observed_qty = int(callout.get("quantity") or 0)
+    except (TypeError, ValueError):
+        observed_qty = 0
+    if str(callout.get("bar_type") or "").strip().lower() == "grid" and observed_qty > 0:
+        lead = re.match(r"\s*\(?(\d+)\)?\s", str(callout.get("evidence_text") or ""))
+        printed = bool(lead) and int(lead.group(1)) == observed_qty
+        for bar in bars:
+            calc_qty = bar.get("quantity")
+            if calc_qty in (None, observed_qty):
+                continue
+            if printed and len(bars) == 1:
+                bar["quantity"] = observed_qty
+                _flag(bar, f"printed_quantity_kept_calculated_was_{calc_qty}")
+            else:
+                _flag(bar, f"observed_quantity_{observed_qty}_differs_from_calculated_{calc_qty}")
+
+    for bar in bars:
+        if legs_drawn:
+            continue
+        if kind in ("bent", "unknown"):
+            # No leg is dimensioned: a default hook is never added.
+            if any(str(bar.get(h) or "none").strip().lower() not in ("none", "", "null", "0-0")
+                   for h in ("hook_left", "hook_right")):
+                bar["hook_left"] = bar["hook_right"] = "none"
+                _flag(bar, "default_hook_removed")
+    renormalized = []
+    for bar in entry.get("bars") or []:
+        if any(bar is b for b in bars):
+            keep = {k: bar[k] for k in ("needs_review", "evidence_review_tokens", "length_calculated_alternative")
+                    if k in bar}
+            if bar.get("quantity") is None:
+                keep["quantity"] = None
+            bar = {**_normalize_bar_row(bar), **keep}
+            if not legs_drawn and kind == "bent":
+                # The drawing (as read) shows a bent bar but no leg: keep the
+                # shape, leave the legs and the cut length open.
+                bar["bar_shape"], bar["bend_type"] = shape[0], "2"
+                bar["bend_chart_type"] = shape[1]
+                bar["dim_a"] = bar["dim_g"] = None
+                bar["hook_left"] = bar["hook_right"] = "unresolved"
+                for f in _CUT_FIELDS:
+                    bar[f] = None
+                _flag(bar, "bend_legs_not_dimensioned")
+            elif not legs_drawn and kind == "unknown":
+                _flag(bar, "shape_not_drawn_straight_assumed")
+        renormalized.append(bar)
+    entry["bars"] = renormalized
+    return entry
+
+
+def generate_bar_list_entry(
+    structure_ref: Optional[str],
+    structure_label: Optional[str],
+    dimensions: Dict[str, str],
+    rebar_callout: Dict[str, Any],
+    bar_marks: Optional[List[str]] = None,
+    mat_top_bar_size: Optional[str] = None,
+    mat_bottom_bar_size: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Bar rows for one callout (see _generate_bar_list_entry_impl), then the
+    evidence-first pass: drawn dimensions over calculated ones, observed bent
+    shapes kept with open legs, no default hooks on shapes Vision could not
+    read. A fixed-count callout whose count is not printed but whose size and
+    length are keeps its row with the quantity open, instead of vanishing."""
+    args = (structure_ref, structure_label, dimensions)
+    kw = dict(bar_marks=bar_marks, mat_top_bar_size=mat_top_bar_size, mat_bottom_bar_size=mat_bottom_bar_size)
+    entry = _generate_bar_list_entry_impl(*args, rebar_callout, **kw)
+    if entry is None and _unprinted_count_with_drawn_length(rebar_callout):
+        entry = _generate_bar_list_entry_impl(*args, dict(rebar_callout, quantity=1), **kw)
+        for bar in (entry or {}).get("bars") or []:
+            bar["quantity"] = None
+            _flag(bar, "quantity_not_printed")
+    if not entry:
+        return entry
+    return _apply_drawing_evidence(entry, rebar_callout)
+
+
+def _unprinted_count_with_drawn_length(callout: Dict[str, Any]) -> bool:
+    if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
+        return False
+    if callout.get("quantity") not in (None, "", 0, "0"):
+        return False
+    if not re.fullmatch(r"#\s*(?:[3-9]|1[0-8])", str(callout.get("bar_size") or "").strip()):
+        return False
+    return bool(_format_explicit_dimension_text(callout.get("dim_b")))
+
+
 def _should_skip_callout(
     bar_type: str,
     length_inches: int,
@@ -2114,7 +2263,7 @@ def _get_hook_lengths(
         return ('none', 'none')
 
 
-def generate_bar_list_entry(
+def _generate_bar_list_entry_impl(
     structure_ref: Optional[str],
     structure_label: Optional[str],
     dimensions: Dict[str, str],

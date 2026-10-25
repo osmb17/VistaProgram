@@ -1924,7 +1924,10 @@ def convert_barlist_to_records(
             review_reasons = []
             qty = bar.get('quantity', 0)
             length = bar.get('length', '0-0')
-            if qty == 0:
+            qty_open = qty is None          # count not printed: kept open, never defaulted
+            if qty_open:
+                qty = 0
+            if qty == 0 and not qty_open:
                 needs_review = True
                 review_reasons.append("zero_quantity")
             # Suspiciously large quantity usually means a dimension parse error
@@ -2029,6 +2032,9 @@ def convert_barlist_to_records(
             if bar.get("hooks_not_drawn"):
                 needs_review = True
                 review_reasons.append("hooks_not_drawn")
+            for _tok in bar.get("evidence_review_tokens") or []:
+                needs_review = True
+                review_reasons.append(str(_tok))
             if field_conflicts:
                 needs_review = True
                 review_reasons.append("source_conflict")
@@ -2120,7 +2126,7 @@ def convert_barlist_to_records(
                 # Bar identity
                 bar_mark=bar_mark,
                 bar_size=bar_size,
-                quantity=str(qty),
+                quantity=None if qty_open else str(qty),
                 spacing=spacing,
                 location=location,
                 description=description,
