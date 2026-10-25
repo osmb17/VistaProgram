@@ -1,0 +1,266 @@
+{
+ "legend_rows": [
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "side bars - long side (top edge in plan)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "814"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row. Size #8 is inferred from the 8xx mark convention and the #8@12 EW note. The 12in spacing is assumed from 34 bars over 33'-5\"; no spacing is written in the label.",
+   "evidence_text": "34 MK 814 AT SIDE",
+   "row_bbox": [
+    388,
+    270,
+    270,
+    32
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "side bars - long side (bottom edge in plan)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "814"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row for the opposite long side. Size #8 is inferred from the mark series. The 12in spacing is assumed from 34 bars over 33'-5\"; no spacing is written in the label.",
+   "evidence_text": "34 MK 814 AT SIDE",
+   "row_bbox": [
+    388,
+    1022,
+    270,
+    32
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 3,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side bars - short side (left end in plan)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "813"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row. Likely the same bars as the '3#8' side-face callout in the transverse section; do not double count.",
+   "evidence_text": "3 MK 813 AT SIDE",
+   "row_bbox": [
+    235,
+    345,
+    35,
+    253
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 3,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side bars - short side (right end in plan)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "813"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row for the opposite short side. Corresponds to the '3#8' side-face callout in the transverse section.",
+   "evidence_text": "3 MK 813 AT SIDE",
+   "row_bbox": [
+    1785,
+    345,
+    35,
+    253
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "transverse",
+   "location": "top mat - transverse bars spanning 15'-8\" width",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "810"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row, top layer (T). Size is confirmed by the section note '#8@12 EW T&B'.",
+   "evidence_text": "34 MK 810 @12 (T)",
+   "row_bbox": [
+    995,
+    380,
+    35,
+    270
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "transverse",
+   "location": "bottom mat - transverse bars spanning 15'-8\" width",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "810"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row, bottom layer (B).",
+   "evidence_text": "34 MK 810 @12 (B)",
+   "row_bbox": [
+    1130,
+    380,
+    35,
+    270
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 16,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "top mat - longitudinal bars spanning 33'-5\" length",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "811"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row, top layer (T).",
+   "evidence_text": "16 MK 811 @12 (T)",
+   "row_bbox": [
+    870,
+    668,
+    270,
+    32
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#8",
+   "quantity": 16,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "bottom mat - longitudinal bars spanning 33'-5\" length",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "811"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "Explicit counted row, bottom layer (B).",
+   "evidence_text": "16 MK 811 @12 (B)",
+   "row_bbox": [
+    872,
+    806,
+    270,
+    32
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#6",
+   "quantity": 64,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "add'l rebar at tank anchor bolts - top & bottom",
+   "bar_type": "fixed_qty",
+   "bar_marks": [],
+   "dim_a": null,
+   "dim_b": "8-0",
+   "dim_g": null,
+   "notes": "4#6 x 8-0 in each of top and bottom, repeated at 8 spots: 4 x 2 x 8 = 64 total. The same note appears in the transverse section; counted once here.",
+   "evidence_text": "ADD'L REBAR AT TANK AB'S 4#6 X 8-0 T&B ... TYP. 8 SPOTS",
+   "row_bbox": [
+    1265,
+    1070,
+    390,
+    135
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "PLAN VIEW",
+   "bar_size": "#6",
+   "quantity": 96,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "add'l rebar at tank anchor bolts - MK 615 bars (likely ties/stirrups)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "615"
+   ],
+   "dim_a": null,
+   "dim_b": null,
+   "dim_g": null,
+   "notes": "12 MK 615 per spot x 8 spots = 96. Size #6 is inferred from the 6xx mark series. Shape and length are not shown (no barlist). The same note appears in the section; do not double count.",
+   "evidence_text": "12 MK 615 ... TYP. 8 SPOTS",
+   "row_bbox": [
+    1265,
+    1070,
+    390,
+    135
+   ]
+  },
+  {
+   "structure_label_hint": "Two-Tank Foundation Mat",
+   "structure_ref_hint": "TRANSVERSE SECTION",
+   "bar_size": "#5",
+   "quantity": null,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "top support bars / standees",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "512"
+   ],
+   "dim_a": null,
+   "dim_b": "15-4",
+   "dim_g": null,
+   "notes": "Marked row with no explicit count. Read as #5 x 15-4 top support bars together with MK 512 standees; these may be separate items.",
+   "evidence_text": "#5 X 15-4 TOP SUPPORT MK 512 STANDEES",
+   "row_bbox": [
+    715,
+    1422,
+    200,
+    115
+   ]
+  }
+ ]
+}

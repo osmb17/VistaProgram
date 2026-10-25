@@ -1631,6 +1631,27 @@ def _normalize_recovered_legend_row(
     return target_idx, normalized
 
 
+def _evidence_key(text: Any) -> str:
+    return re.sub(r"[^a-z0-9#]+", " ", str(text or "").lower()).strip()
+
+
+def _same_evidence_callout_idx(callouts: List[Dict[str, Any]], recovered: Dict[str, Any]) -> Optional[int]:
+    """Index of the one existing callout that carries the same drawn text as
+    `recovered` (same bar size, same marks, identical normalized evidence_text
+    of at least 12 characters). None when there is no such callout or more than
+    one (e.g. a top and a bottom row split from one "EW T&B" note)."""
+    ev = _evidence_key(recovered.get("evidence_text"))
+    if len(ev) < 12:
+        return None
+    size = str(recovered.get("bar_size") or "").strip().upper()
+    marks = tuple(_normalize_mark_list(recovered.get("bar_marks")))
+    hits = [i for i, c in enumerate(callouts)
+            if _evidence_key(c.get("evidence_text")) == ev
+            and str(c.get("bar_size") or "").strip().upper() == size
+            and tuple(_normalize_mark_list(c.get("bar_marks"))) == marks]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _merge_recovered_legend_rows(
     extracted_data: Dict[str, Any],
     normalized_rows: List[Tuple[int, Dict[str, Any]]],
@@ -1668,6 +1689,13 @@ def _merge_recovered_legend_rows(
         matched_by_family = False
         if existing_idx is None:
             existing_idx = existing_idx_by_family.get(_build_legend_family_key(recovered))
+            matched_by_family = existing_idx is not None
+        if existing_idx is None:
+            # Same drawn callout read twice (the location wording differs, e.g.
+            # "double mat" vs "add'l rebar at tank anchor bolts T&B"): one row,
+            # with any count disagreement kept as a source conflict instead of
+            # two rows that double count.
+            existing_idx = _same_evidence_callout_idx(callouts, recovered)
             matched_by_family = existing_idx is not None
         if existing_idx is None:
             callouts.append(recovered)
@@ -1995,6 +2023,12 @@ def convert_barlist_to_records(
                 review_reasons.append("missing_location_and_description")
             if bool(bar.get("needs_review")):
                 needs_review = True
+            if bar.get("shape_and_length_not_drawn"):
+                needs_review = True
+                review_reasons.append("shape_and_length_not_drawn")
+            if bar.get("hooks_not_drawn"):
+                needs_review = True
+                review_reasons.append("hooks_not_drawn")
             if field_conflicts:
                 needs_review = True
                 review_reasons.append("source_conflict")

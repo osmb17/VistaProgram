@@ -1808,6 +1808,28 @@ def _recover_grid_width_hint_inches(notes: Optional[str]) -> int:
     return 0
 
 
+# Rebar placed AT anchor bolts ("ADD'L REBAR AT TANK AB'S 4#6 X 8-0", "12 MK 615
+# at anchor bolts") is still rebar: the hardware word only says where the bars
+# go. A positional mention is ignored by the hardware filters only when the
+# callout itself names a rebar size; an anchor-rod line has no #N bar size.
+_REBAR_SIZE_RE = re.compile(r"^#\s*(?:[3-9]|1[0-8])$")
+_POSITIONAL_HARDWARE_RE = re.compile(
+    r"\b(?:at|around|near|adjacent\s+to|next\s+to|by|between|@)\b[^.;:,()]{0,30}?"
+    r"\b(?:anchor[\s\-]+(?:rod|bolt)s?|a\.?\s?b\.?'?s)\b|"
+    r"@[^.;:,()]{0,30}?\b(?:anchor[\s\-]+(?:rod|bolt)s?|a\.?\s?b\.?'?s)\b",
+    re.I,
+)
+
+
+def _hardware_text(rebar_callout: Dict[str, Any], text: str) -> str:
+    """`text` with positional anchor-bolt phrases removed when the callout is a
+    sized rebar callout; unchanged otherwise."""
+    size = str(rebar_callout.get("bar_size") or "").strip()
+    if not _REBAR_SIZE_RE.match(size):
+        return text
+    return _POSITIONAL_HARDWARE_RE.sub(" ", text)
+
+
 def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
     """
     Detect hardware/anchor callouts that should not be treated as rebar bars.
@@ -1826,10 +1848,10 @@ def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
       bottom", "135° seismic hooks at end of spiral") and must NOT cause a
       valid spiral or hoop callout to be dropped.
     """
-    full_text = " ".join(
+    full_text = _hardware_text(rebar_callout, " ".join(
         str(rebar_callout.get(k) or "").lower()
         for k in ("notes", "location", "description", "evidence_text")
-    )
+    ))
     # Strong tokens: if present anywhere → hardware
     strong_hardware_tokens = [
         "anchor rod",
@@ -3819,8 +3841,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         rebar_callouts = [
             _c for _c in rebar_callouts
             if not any(
-                _hw in str(_c.get('location') or '').lower() or
-                _hw in str(_c.get('notes') or '').lower()
+                _hw in _hardware_text(_c, str(_c.get('location') or '').lower()) or
+                _hw in _hardware_text(_c, str(_c.get('notes') or '').lower())
                 for _hw in _HARDWARE_PATTERNS
             )
         ]
@@ -4293,7 +4315,33 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             if entry:
                 # Inject traceability + bbox into every bar row.
                 _row_bbox = callout.get("row_bbox")  # [x,y,w,h] pixels from LLM
+                # Vision said it could not tell the shape and read no bar
+                # dimension: whatever shape/length the generic path produced
+                # (span - clearance, default hooks) is not from the drawing.
+                _undrawn = (
+                    str(callout.get("shape_type") or "").strip().lower() == "unknown"
+                    and not callout.get("parametric_plan")
+                    and not any(str(callout.get(_k) or "").strip()
+                                for _k in ("dim_a", "dim_b", "dim_c", "dim_g", "length"))
+                )
+                # Same callout, length read but no leg dimensioned: a hook the
+                # generic path added (e.g. 12 x db on a "top mat") is assumed.
+                _legs_undrawn = (
+                    str(callout.get("shape_type") or "").strip().lower() == "unknown"
+                    and not callout.get("parametric_plan")
+                    and not any(str(callout.get(_k) or "").strip() for _k in ("dim_a", "dim_g"))
+                )
                 for bar_row in entry.get("bars", []):
+                    if bar_row.get("classic_engine_row"):
+                        continue
+                    if _undrawn:
+                        bar_row["needs_review"] = True
+                        bar_row["shape_and_length_not_drawn"] = True
+                    elif _legs_undrawn and any(
+                            str(bar_row.get(_h) or "none").strip().lower() not in ("none", "", "null")
+                            for _h in ("hook_left", "hook_right")):
+                        bar_row["needs_review"] = True
+                        bar_row["hooks_not_drawn"] = True
                     if _plan_view_ref:
                         bar_row.setdefault("plan_view_ref", _plan_view_ref)
                     if _governing_detail_ref:

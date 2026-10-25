@@ -1,0 +1,334 @@
+{
+ "structure_ref": "PLAN VIEW / TRANSVERSE SECTION",
+ "structure_label": "Two-Tank Foundation Mat",
+ "element_type": "equipment_pad",
+ "plan_view_ref": "PLAN VIEW",
+ "governing_detail_ref": null,
+ "section_ref": "TRANSVERSE SECTION",
+ "source_details": "Plan view gives the length, width and bar marks. Transverse section gives the depth, cover and bar sizes.",
+ "dimensions": {
+  "length": "33-5",
+  "width": "15-8",
+  "thickness": "3-6",
+  "footing_extension": null
+ },
+ "rebar_callouts": [
+  {
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "top mat - transverse bars spanning 15-8 width",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "810"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Bar size #8 comes from the section note '#8@12 EW T&B, SEE PLAN'. Bar length is not shown; the barlist is external (approx. 15-4 out-to-out at 2in cover). Ends appear hooked in plan.",
+   "evidence_text": "34 MK 810 @12 (T)",
+   "row_bbox": [
+    990,
+    380,
+    50,
+    270
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "bottom mat - transverse bars spanning 15-8 width",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "810"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Same mark as the top mat, listed separately for the bottom. Length is per the external barlist.",
+   "evidence_text": "34 MK 810 @12 (B)",
+   "row_bbox": [
+    1130,
+    380,
+    50,
+    270
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 16,
+   "spacing": "12in",
+   "spacing_direction": "transverse",
+   "location": "top mat - longitudinal bars spanning 33-5 length",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "811"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Bar size #8 comes from the section EW T&B note. Length is not shown; the barlist is external (approx. 33-1 at 2in cover). Ends appear hooked in plan.",
+   "evidence_text": "16 MK 811 @12 (T)",
+   "row_bbox": [
+    870,
+    668,
+    270,
+    35
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 16,
+   "spacing": "12in",
+   "spacing_direction": "transverse",
+   "location": "bottom mat - longitudinal bars spanning 33-5 length",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "811"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Bottom mat counterpart of MK 811 (T).",
+   "evidence_text": "16 MK 811 @12 (B)",
+   "row_bbox": [
+    870,
+    806,
+    270,
+    35
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side face - top long side (33-5 face)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "814"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "The callout appears at each long side; this row is one side. The 8xx mark series implies #8, but the size is not explicitly printed. Shape and length are per the external barlist.",
+   "evidence_text": "34 MK 814 AT SIDE",
+   "row_bbox": [
+    385,
+    270,
+    275,
+    32
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 34,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side face - bottom long side (33-5 face)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "814"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Opposite long side; separately labeled on the plan. Size is inferred from the mark series.",
+   "evidence_text": "34 MK 814 AT SIDE",
+   "row_bbox": [
+    385,
+    1022,
+    275,
+    32
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 3,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side face - left short end (15-8 face)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "813"
+   ],
+   "shape_type": "straight",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Likely the same family as '3#8' shown at the side face in the transverse section, so it is not counted separately. Length is per the external barlist.",
+   "evidence_text": "3 MK 813 AT SIDE",
+   "row_bbox": [
+    235,
+    345,
+    35,
+    255
+   ]
+  },
+  {
+   "bar_size": "#8",
+   "quantity": 3,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "side face - right short end (15-8 face)",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "813"
+   ],
+   "shape_type": "straight",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Opposite end; separately labeled on the plan.",
+   "evidence_text": "3 MK 813 AT SIDE",
+   "row_bbox": [
+    1785,
+    345,
+    35,
+    255
+   ]
+  },
+  {
+   "bar_size": "#6",
+   "quantity": 32,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "double mat",
+   "bar_type": "fixed_qty",
+   "bar_marks": [],
+   "shape_type": "straight",
+   "bend_chart_type": "0",
+   "dim_a": null,
+   "dim_b": "8-0",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Additional bars at the tank anchor bolts: 4 per face T&B per spot x 8 spots = 32 per mat (64 total for both mats). The callout repeats in plan and section and is counted once.",
+   "evidence_text": "ADD'L REBAR AT TANK AB'S 4#6 X 8-0 T&B ... TYP. 8 SPOTS",
+   "row_bbox": [
+    1265,
+    1070,
+    390,
+    135
+   ]
+  },
+  {
+   "bar_size": "#6",
+   "quantity": 96,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "at tank anchor bolts",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "615"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "12 per spot x 8 spots = 96. Shown as vertical ties/stirrups in the section. Shape and length are per the external barlist.",
+   "evidence_text": "12 MK 615 TYP. 8 SPOTS",
+   "row_bbox": [
+    1265,
+    1135,
+    200,
+    70
+   ]
+  },
+  {
+   "bar_size": "#5",
+   "quantity": null,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "top mat support",
+   "bar_type": "fixed_qty",
+   "bar_marks": [
+    "512"
+   ],
+   "shape_type": "straight",
+   "bend_chart_type": "0",
+   "dim_a": null,
+   "dim_b": "15-4",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "#5 x 15-4 top support bar. MK 512 standees are referenced but no quantity is shown; the count is per the external barlist. These are support bars, not structural.",
+   "evidence_text": "#5 X 15-4 TOP SUPPORT MK 512 STANDEES",
+   "row_bbox": [
+    715,
+    1420,
+    205,
+    120
+   ]
+  }
+ ]
+}
