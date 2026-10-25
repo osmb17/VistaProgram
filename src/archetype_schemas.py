@@ -256,6 +256,49 @@ RECTANGULAR_CAGE = _schema(
 
 
 # ── equipment_pad ──────────────────────────────────────────────────────────
+
+# One mat layer of a pad, as the section draws it (structured double mats,
+# 2026-10-24). Every field is read, never inferred: "unknown" when the drawing
+# does not say.
+PAD_MAT_LAYER = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "layer": {"type": "string", "enum": ["top", "bottom", "single", "unknown"],
+                  "description": "which mat this callout leader points to"},
+        "direction": {"type": "string", "enum": ["each_way", "long_direction", "short_direction", "unknown"],
+                      "description": "each_way for \"EW\" / \"each way\"; unknown if not stated"},
+        "bar_size": {"type": "string", "description": "bar size exactly as drawn, e.g. \"#5\""},
+        "spacing": {"type": "string", "description": "spacing exactly as drawn, e.g. \"12\"; empty if none"},
+        "end_condition": {
+            "type": "string",
+            "enum": ["straight", "turned_both_ends", "turned_one_end", "unknown"],
+            "description": "what the section DRAWS at the bar ends: turned (bent down or up) at "
+                           "both pad faces, at one face, or straight; unknown if not drawn",
+        },
+        "turn_direction": {"type": "string", "enum": ["down", "up", "not_applicable", "unknown"],
+                           "description": "down for a top mat bent down, up for a bottom mat bent up"},
+        "end_leg": {**DIM, "description": "turned leg length only if dimensioned; empty otherwise"},
+        "verbatim": {"type": "string", "description": "the callout text exactly as written"},
+        "evidence_view": {"type": "string", "description": "view it was read from, e.g. \"SECTION A\""},
+    },
+    "required": ["layer", "direction", "bar_size", "end_condition", "verbatim", "evidence_view"],
+}
+
+# Clear cover as stated per face. Empty when that face's clear is not written.
+PAD_CLEAR_COVER = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "top": {**DIM, "description": "clear cover to the top mat, e.g. \"2\\\"\"; empty if not stated"},
+        "bottom": {**DIM, "description": "clear cover to the bottom mat; empty if not stated"},
+        "sides": {**DIM, "description": "clear cover at the pad sides/ends (e.g. from \"3\\\" CLR TYP\"); "
+                                        "empty if not stated"},
+        "verbatim": {"type": "array", "items": {"type": "string"},
+                     "description": "each clear-cover note exactly as written"},
+    },
+    "required": ["top", "bottom", "sides", "verbatim"],
+}
 # Mirrors vistadetail EquipmentPadTemplate inputs, with verbatim evidence.
 
 EQUIPMENT_PAD = _schema(
@@ -281,6 +324,22 @@ EQUIPMENT_PAD = _schema(
                    "description": "vertical dowels/anchor-bar callouts that are REBAR (never anchor rods)"},
         "cover_notes": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "array", "items": {"type": "string"}},
+        # ── Structured double-mat facts (2026-10-24, optional) ─────────────
+        # Read as stated; any value the drawing does not state is "unknown" or
+        # empty. The solver runs a switchboard pad only when every one of
+        # these is explicit (src/parametric_dispatcher.switchboard_pad_gate).
+        "mat_layers": {
+            "type": "array", "items": PAD_MAT_LAYER,
+            "description": "one entry per mat layer the section shows (top and bottom of a "
+                           "double mat are two entries); empty if the layers cannot be told apart",
+        },
+        "clear_cover": PAD_CLEAR_COVER,
+        "edge_depth_total": {
+            **DIM,
+            "description": "TOTAL concrete depth at the pad edge where the mat bars turn, only "
+                           "when dimensioned as the full depth there; empty otherwise (a depth "
+                           "below the slab is NOT the total depth)",
+        },
     },
     ["pad_length", "pad_width", "pad_thickness", "mats", "edge_condition"],
 )
