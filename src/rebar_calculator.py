@@ -4314,6 +4314,14 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                         bar_row.setdefault("resolved_from_source", callout.get("resolved_from_source"))
                     if callout.get(TOPOLOGY_REFS_KEY):
                         bar_row[TOPOLOGY_REFS_KEY] = tuple(callout[TOPOLOGY_REFS_KEY])
+                    # Engine (parametric) rows: carry the plan code and the
+                    # drawing-evidence link through untouched. Neither is read
+                    # by any calculation; convert_barlist_to_records uses them
+                    # for review reasons and the EvidenceText/BBox columns.
+                    if callout.get("parametric_plan"):
+                        bar_row.setdefault("parametric_plan", callout.get("parametric_plan"))
+                    if isinstance(callout.get("drawing_evidence"), dict):
+                        bar_row.setdefault("drawing_evidence", callout.get("drawing_evidence"))
                     if callout.get("needs_review"):
                         bar_row["needs_review"] = True
                     if callout.get("needs_review_reason"):

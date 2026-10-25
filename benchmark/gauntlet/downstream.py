@@ -260,7 +260,21 @@ def run_template_case(case: Dict[str, Any]) -> Dict[str, Any]:
         _ensure_solvers_loaded()
         solver = next(s for s in _REGISTRY if s.plan_code == spec["plan_code"])
         t = solver._template_cls()
-        inputs = spec.get("inputs") or {f.name: f.default for f in t.inputs if f.default is not None}
+        from .common import INPUT_MISSING, contract_inputs, has_input_contract
+        if has_input_contract(solver):
+            # Contract-checked solver (Classic Slab on Grade): explicit manifest inputs
+            # only, checked as in production — no template-default pre-fill.
+            inputs = dict(spec.get("inputs") or {})
+            ok, unknown, missing = contract_inputs(solver, inputs)
+            if not ok:
+                return {"case_id": case["case_id"], "mode": "DOWNSTREAM_FIDELITY", "status": INPUT_MISSING,
+                        "how": "registered VistaTemplateSolver: manifest inputs fail the adapter contract",
+                        "inputs": inputs, "unknown_inputs": unknown, "missing_inputs": missing,
+                        "truth_rows": 0, "preserved_rows": 0, "corrupted_rows": 0, "final_rows": 0,
+                        "extra_rows": 0, "earliest_wrong_stage_counts": {}, "fingerprint_counts": {},
+                        "dims": {}, "rows": [], "extras": []}
+        else:
+            inputs = spec.get("inputs") or {f.name: f.default for f in t.inputs if f.default is not None}
         A.add_engine_row_observer(tap)
         try:
             callouts = solver.solve(inputs)

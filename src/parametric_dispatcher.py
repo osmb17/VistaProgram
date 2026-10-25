@@ -32,6 +32,9 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from .engine_evidence import attach as attach_drawing_evidence
+from .engine_evidence import collect_sources as collect_drawing_evidence
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -416,6 +419,8 @@ def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: 
                    problems: Optional[List[str]] = None) -> None:
     """
     Keep a cage whose inputs may not drive fabrication OUT of the barlist.
+    (Also used since 2026-10-23 for slab/pad structures the slab bridge cannot
+    resolve to a definitive barlist; the record shape is the same.)
 
     The model's own callouts for this structure (its arithmetic lengths, guessed
     spiral rows) are moved to ``engine_refusal.withheld_callouts`` as evidence, so
@@ -595,6 +600,8 @@ def apply_parametric_solvers(
         direct_plan_code: Optional[str] = None
         schema_review_reason = ""
         cage_plan: Optional[str] = None       # set when this structure is routed to a cage engine
+        slab_withhold: Optional[str] = None   # slab/pad bridge: inputs cannot give a definitive barlist
+        slab_withhold_plan: Optional[str] = None
         cage_blocking: List[str] = []
         if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
             direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
@@ -686,6 +693,17 @@ def apply_parametric_solvers(
         # validated schema) and derive solver dims from its params. This is
         # the path that lets the deterministic engine fire on structures the
         # general pass under-read — the core of the takeoff architecture.
+        # Opt-in (VISTA_SLAB_PAD_PARAM_FALLBACK=1, default OFF until accuracy and
+        # cost are measured): a slab/pad whose Vision dims parsed but which
+        # carries no reinforcement inputs also gets the schema extraction —
+        # one extra model call per such structure.
+        if (param_extractor is not None and direct_plan_code is None and solver_dims
+                and _slab_pad_fallback_wanted(structure_label, solver_dims)):
+            logger.info("parametric_dispatcher: slab/pad fallback flag on — schema extraction for %r "
+                        "(Vision dims %s carry no reinforcement)", structure_label, sorted(solver_dims))
+            struct["slab_pad_fallback"] = {"reason": "vision dims without reinforcement inputs",
+                                           "vision_dims": dict(solver_dims)}
+            solver_dims = {}
         if not solver_dims and param_extractor is not None and direct_plan_code is None:
             try:
                 from .parametric_plans import best_label_match
@@ -698,7 +716,8 @@ def apply_parametric_solvers(
                 if hint and archetype:
                     px = param_extractor(struct, archetype)
                     if px and (isinstance(px.get("params"), dict) or "resolved_params" in px):
-                        solver_dims = params_to_solver_dims(hint[0], px["params"])
+                        solver_dims = params_to_solver_dims(
+                            hint[0], px["params"], context={"labels": _structure_titles(struct)})
                         struct["param_extraction"] = {
                             "archetype": archetype,
                             "plan_hint": hint[0],
@@ -706,6 +725,18 @@ def apply_parametric_solvers(
                             "conflicts": px.get("conflicts") or [],
                             "needs_review": bool(px.get("needs_review")),
                         }
+                        # Slab bridge (Classic Slab on Grade): record where each input
+                        # came from (drawing / company default / unresolved) and carry
+                        # its review items onto the struct and any engine rows.
+                        bridge_review = solver_dims.pop("_review", None) if isinstance(solver_dims, dict) else None
+                        if isinstance(solver_dims, dict) and solver_dims.get("_withhold"):
+                            slab_withhold, slab_withhold_plan = solver_dims.pop("_withhold"), hint[0]
+                        if hint[0] in _SLAB_PAD_PLANS and isinstance(solver_dims, dict):
+                            struct["param_extraction"]["provenance"] = dict(solver_dims.get("_provenance") or {})
+                            struct["param_extraction"]["evidence"] = dict(solver_dims.get("_evidence") or {})
+                        if bridge_review:
+                            struct["param_extraction"]["review"] = list(bridge_review)
+                            struct["needs_review"] = True
                         if hint[0] in _CAGE_ARCHETYPE_PLANS.values() and isinstance(px.get("params"), dict):
                             cage_plan = hint[0]
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
@@ -747,6 +778,9 @@ def apply_parametric_solvers(
                                     f"{len(px.get('conflicts') or [])} conflict(s) — verify"
                                     + _problem_detail(px.get("problems"), px.get("conflicts"))
                                 )
+                            if bridge_review:
+                                schema_review_reason = "; ".join(
+                                    r for r in [schema_review_reason, *bridge_review] if r)
             except Exception as exc:
                 logger.warning(
                     "parametric_dispatcher: schema param fallback failed for %r "
@@ -756,6 +790,16 @@ def apply_parametric_solvers(
         if cage_plan and cage_blocking:
             _withhold_cage(struct, cage_plan, INPUT_BLOCKED,
                            "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking)
+            out_structures.append(struct)
+            continue
+
+        if slab_withhold:
+            # Slab/pad whose drawn geometry cannot give a definitive barlist
+            # (e.g. turned-down edge without an established total depth): no
+            # engine rows, and the model's callouts are withheld too so the
+            # calculator cannot invent hook legs. One estimator review item.
+            _withhold_cage(struct, slab_withhold_plan or "", INPUT_BLOCKED, slab_withhold,
+                           list((struct.get("param_extraction") or {}).get("review") or []))
             out_structures.append(struct)
             continue
 
@@ -847,10 +891,14 @@ def apply_parametric_solvers(
                 structure_label,
                 result.plan_code,
             )
-            struct["rebar_callouts"] = [
+            # Link each engine row to the drawing text that governs it (or
+            # record that none does) BEFORE the Vision callouts are replaced.
+            # Kept in its own key: the calculator never reads it.
+            _evidence_sources = collect_drawing_evidence(struct)
+            struct["rebar_callouts"] = attach_drawing_evidence([
                 _stamp_parametric(row, result.plan_code, "parametric_replace")
                 for row in parametric_rows
-            ]
+            ], _evidence_sources)
             struct["parametric_plan"] = result.plan_code
             struct["parametric_confidence"] = conf
 
@@ -860,6 +908,7 @@ def apply_parametric_solvers(
             existing = struct.get("rebar_callouts") or []
             added = _augment_without_duplicates(existing, parametric_rows, result.plan_code)
             if added:
+                added = attach_drawing_evidence(added, collect_drawing_evidence(struct))
                 struct["rebar_callouts"] = existing + added
                 struct["parametric_plan_augment"] = result.plan_code
                 logger.info(
@@ -938,6 +987,36 @@ def _problem_detail(problems: Any, conflicts: Any) -> str:
     """': <problem>; <conflict>' — the explanation behind a problem count."""
     items = [str(x) for x in list(problems or []) + list(conflicts or []) if str(x).strip()]
     return (": " + "; ".join(items)) if items else ""
+
+
+# Plans that run the Classic Slab on Grade engine through param_solver_bridge._slab_extras.
+_SLAB_PAD_PLANS = ("VISTA_SLAB_ON_GRADE", "VISTA_EQUIPMENT_PAD")
+SLAB_PAD_FALLBACK_ENV = "VISTA_SLAB_PAD_PARAM_FALLBACK"
+
+
+def _slab_pad_fallback_enabled() -> bool:
+    """Read at call time so the flag can be flipped per run. Default OFF."""
+    import os
+    return str(os.environ.get(SLAB_PAD_FALLBACK_ENV, "0")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _slab_pad_fallback_wanted(structure_label: str, solver_dims: Dict[str, Any]) -> bool:
+    """True only when the flag is on, the label points at a slab/pad plan and
+    the Vision-derived dims hold no reinforcement (no bar_size / spacing_in)."""
+    if not _slab_pad_fallback_enabled():
+        return False
+    if any(k in solver_dims for k in ("bar_size", "spacing_in")):
+        return False
+    from .parametric_plans import best_label_match
+    hint = best_label_match(structure_label, min_confidence=0.35)
+    return bool(hint and hint[0] in _SLAB_PAD_PLANS)
+
+
+def _structure_titles(struct: Dict[str, Any]) -> List[str]:
+    """The Vision structure's own titles (label, ref, plan-view title) — the
+    text the pad-type cues may come from. Never notes or source_details."""
+    return [str(struct.get(k)) for k in ("structure_label", "structure_ref", "plan_view_ref")
+            if str(struct.get(k) or "").strip()]
 
 
 def _with_review_reason(row: Dict[str, Any], reason: str) -> Dict[str, Any]:

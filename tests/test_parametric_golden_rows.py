@@ -243,11 +243,15 @@ def test_vista_solver_refuses_to_fabricate_geometry() -> None:
 
 
 def test_vista_solver_allows_flag_defaults() -> None:
-    """Numeric 0/1 flags (has_*) may default; geometry may not."""
+    """Inert defaults (hooks/edge bars/standees off, company cover) may default;
+    geometry and the drawn reinforcement may not. Since 2026-10-23 the pad plan
+    runs the Classic slab engine, so geometry alone no longer yields #4 @ 12"."""
     from src.parametric_plans import solve_by_code
 
-    r = solve_by_code("VISTA_EQUIPMENT_PAD",
-                      {"length_ft": 8.5, "width_ft": 4.083, "thickness_in": 6})
+    assert solve_by_code("VISTA_EQUIPMENT_PAD",
+                         {"length_ft": 8.5, "width_ft": 4.083, "thickness_in": 6}) is None
+    r = solve_by_code("VISTA_EQUIPMENT_PAD", {"length_ft": 8.5, "width_ft": 4.083, "thickness_in": 6,
+                                              "bar_size": "#4", "spacing_in": 12.0})
     assert r is not None and r.bar_rows
     assert all(row["bar_type"] == "fixed_qty" and row["quantity"] for row in r.bar_rows)
 

@@ -79,19 +79,26 @@ def test_equipment_pad_template_no_longer_matches_switchboard_label():
     pad = next(s for s in _REGISTRY if s.plan_code == "VISTA_EQUIPMENT_PAD")
     dims = {"L_ft": 10.0, "W_ft": 6.0, "T_in": 22.0}
     assert pad.matches("Switchboard Pad", dims) == 0.0
-    assert pad.matches("Equipment Pad", dims) == 0.8         # unchanged
+    # Since 3a882e9 the pad runs the Classic Slab on Grade template, whose
+    # input names are slab_*; an equipment pad still matches.
+    assert pad.matches("Equipment Pad", dims) > 0.0
+
+
+# Since 3a882e9 the equipment pad runs the Classic Slab on Grade engine and
+# needs the drawn bar size and spacing (never the old #4 @ 12 default).
+PAD_SOLVABLE = dict(PAD_DIMS, bar_size="#5", spacing_in=12.0)
 
 
 def test_equipment_pad_still_solved():
     """Control: a real equipment pad keeps its existing deterministic route."""
-    out = _dispatch(_struct("EQUIPMENT PAD", ref="EP-1", params=PAD_DIMS))
+    out = _dispatch(_struct("EQUIPMENT PAD", ref="EP-1", params=PAD_SOLVABLE))
     assert out.get("parametric_plan") == "VISTA_EQUIPMENT_PAD"
     assert "switchboard_pad_review" not in out
 
 
 def test_page_cross_ref_does_not_capture_other_structures():
     """Only the structure's own name counts, not the sheet's cross-refs."""
-    struct = _struct("EQUIPMENT PAD", ref="EP-1", params=PAD_DIMS)
+    struct = _struct("EQUIPMENT PAD", ref="EP-1", params=PAD_SOLVABLE)
     out = apply_parametric_solvers({"structures": [struct]},
                                    {"page_type": "plan", "cross_refs": ["SEE SWBD DETAIL 2/S3"]})
     assert out["structures"][0].get("parametric_plan") == "VISTA_EQUIPMENT_PAD"

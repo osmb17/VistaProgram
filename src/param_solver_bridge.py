@@ -515,15 +515,300 @@ def _record_authority(out: Dict[str, Any], key: str, raw: Any, unit: str = "in")
         out.setdefault("_candidates", {})[key] = cands
 
 
+# ---------------------------------------------------------------------------
+# Slab on grade (Classic Slab on Grade v2.5, pinned in vistadetail/UPSTREAM_SLAB.json)
+# ---------------------------------------------------------------------------
+# Only DRAWING text is read for classification / mat count: the structure label
+# and each mat callout's verbatim + distribution. The model's own notes are
+# commentary ("mat count (single vs double) ... not stated") and are never
+# mined for facts.
+
+_SLAB_BAR_SIZES = ("#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10", "#11")
+_SLAB_NEGATION_RE = re.compile(r"\b(?:no|not|non|without|w/o)\b[\s\-]*(?:\w+[\s\-]+){0,2}$", re.I)
+_SLAB_SOG_RE = re.compile(r"\bslab[\s\-]*on[\s\-]*grade\b|\bS\.?O\.?G\b\.?", re.I)
+_SLAB_PAD_RE = re.compile(r"\bpad\b|\bequipment\b|\bswitch\s*board\b|\btransformer\b|\bgenerator\b|\bAT\s*&\s*T\b", re.I)
+_SLAB_DOUBLE_RE = re.compile(
+    r"\bT\s*&\s*B\b|\btop\s*(?:&|and)\s*bot(?:tom|t)?\b|\b(?:double|two|2)[\s\-]*(?:mats?|layers?)\b", re.I)
+_SLAB_SINGLE_RE = re.compile(
+    r"\b(?:single|one|1)[\s\-]*(?:mat|layer)\b|\bcent(?:er|re)(?:ed)?\s+(?:of|in)\s+(?:the\s+)?slab\b", re.I)
+_SLAB_COVER_RE = re.compile(
+    r"(\d+\s+\d/\d|\d+-\d/\d|\d/\d|\d+(?:\.\d+)?)\s*(?:\"|in\.?|inch(?:es)?)?\s*(?:CLR\.?|CLEAR|COVER|CL\.)", re.I)
+_SLAB_TOP_BOT_RE = re.compile(r"\b(?:top|bot(?:tom|t)?|T\s*&\s*B)\b", re.I)
+_PAD_ATT_RE = re.compile(r"\bAT\s*&\s*T\b", re.I)
+_PAD_EQUIP_RE = re.compile(r"\bSWBD\b|\bswitch[\s\-]*board\b|\btransformer\b", re.I)
+_PAD_TURNED_DOWN_EDGES = ("thickened_edge", "footing")
+_SLAB_OPTIONAL_RE = {
+    "hooks": re.compile(r"\bhook", re.I),
+    "edge bars": re.compile(r"\b(?:thicken|turn(?:ed)?[\s\-]*down|edge\s+beam|grade\s+beam)", re.I),
+    "standees": re.compile(r"\b(?:standee|chair)s?\b", re.I),
+}
+
+
+def _positive_hits(rx: "re.Pattern[str]", text: str) -> int:
+    """Matches of `rx` in `text` that are not negated ("no T&B stated")."""
+    return sum(1 for m in rx.finditer(text) if not _SLAB_NEGATION_RE.search(text[:m.start()]))
+
+
+def _slab_text(entry: Dict[str, Any]) -> str:
+    return " ".join(str(entry.get(k) or "") for k in ("verbatim", "distribution"))
+
+
+def _slab_cover(texts: List[str]) -> Tuple[Optional[float], str, Optional[str]]:
+    """(cover_in, verbatim, problem). Only an unqualified clear-cover note sets
+    the slab's edge cover; top/bottom clears are not side cover."""
+    values: Dict[float, str] = {}
+    for t in texts:
+        for m in _SLAB_COVER_RE.finditer(t):
+            window = t[max(0, m.start() - 12):m.end() + 12]
+            if _SLAB_TOP_BOT_RE.search(window):
+                continue
+            v = _dim_in(m.group(1).replace("-", " ") + '"')
+            if v is not None and 0 < v <= 12:
+                values.setdefault(v, t.strip())
+    if len(values) == 1:
+        (v, src), = values.items()
+        return v, src, None
+    if len(values) > 1:
+        return None, "", "conflicting clear-cover values on the drawing: " + "; ".join(
+            f"{v:g}\"" for v in sorted(values))
+    return None, "", None
+
+
+def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    Slab-on-grade / pad inputs for the Classic Slab on Grade template. Every value is either read
+    from the drawing (OBSERVED) or left to the Classic company default with its
+    provenance recorded; nothing is inferred from the plan code itself.
+
+    A. structure_family = slab_on_grade only when the drawing text positively
+       says slab on grade (and no pad wording competes). Otherwise left unset:
+       Classic's 'unclassified' legacy count + its own review note.
+    B. bar_size + spacing_in only as a pair, and only when every mat callout
+       agrees. Missing or conflicting -> omitted, so the solver refuses.
+    C. cover_in only from a stated (unqualified) clear cover; else the Classic
+       company default applies and is labelled COMPANY_STANDARD.
+    D. mats only from explicit wording (T&B, top and bottom, double/single mat,
+       or separate top and bottom callouts). Negated wording is ignored. Unknown
+       -> Classic default single, labelled UNRESOLVED and flagged for review.
+    E. exact feet (inches / 12, unrounded) override the 4-dp map values.
+    F. edge bars and standees are never switched on here.
+    G. pad structure type (approved 2026-10-23), only when A did not set one
+       and the drawing text names exactly one pad type:
+         "SWBD" / "switchboard" / "transformer" + an explicit double mat (D)
+           -> equipment_double_mat_pad
+       "AT&T" is CONTEXT ONLY (revised 2026-10-23): AT&T pads with turned-down
+       edges follow different estimator counts (one confirmed floor+1, one
+       pending extra-bar count) and nothing in the extracted geometry tells
+       them apart, so the name never selects a count rule. It is recorded as
+       evidence and the structure is flagged for estimator review.
+       A named type without its required drawing fact, two named types, or a
+       slab-on-grade/pad conflict -> unknown (Classic 'unclassified') + review.
+       Text read: the schema label and mat verbatims, plus the Vision
+       structure's own label/ref/plan-view title passed in `context`. Model
+       notes and commentary are never read.
+    H. turned-down mat ends only from the schema's edge_condition
+       (thickened_edge / footing): hook both ends. The hook leg needs the
+       TOTAL concrete depth at the edge (MAT_HOOK_LEG_FROM_EDGE_DEPTH), but the
+       schema's single footing_depth does not say whether it is the total or
+       the depth below the slab (one AT&T pad reads 1'-6" total, another
+       1'-0" below a 4" slab edge = 16"). No depth is ever passed: Classic
+       leaves the hook legs blank and flags them, and the drawn value is kept
+       as evidence for the estimator. `_withhold` tells the dispatcher to keep
+       the structure out of the barlist (estimator review item) rather than
+       publish bars with unknown legs. Double mats: the bottom-mat end treatment is not in the
+       schema, so Classic's "same as top" is used and flagged.
+    """
+    out: Dict[str, Any] = {}
+    prov: Dict[str, str] = {}
+    ev: Dict[str, str] = {}
+    review: List[str] = []
+
+    # E. exact dimensions
+    for key, pname in (("L_ft", "pad_length"), ("W_ft", "pad_width"), ("T_in", "pad_thickness")):
+        raw = params.get(pname)
+        if isinstance(raw, dict):
+            raw = raw.get("verbatim") or raw.get("value")
+        inches = normalize_dim(raw)
+        if inches is not None and inches > 0:
+            out[key] = inches / 12.0 if key.endswith("_ft") else inches
+            prov[key] = "OBSERVED"
+            ev[key] = str(raw)
+
+    mats = [m for m in (params.get("mats") or []) if isinstance(m, dict)]
+    mat_texts = [_slab_text(m) for m in mats]
+    label = str(params.get("structure_label") or "")
+
+    # A. structure type
+    type_text = " ".join([label, *mat_texts])
+    sog, pad = _positive_hits(_SLAB_SOG_RE, type_text), _positive_hits(_SLAB_PAD_RE, type_text)
+    if sog and not pad:
+        out["structure_family"] = "slab_on_grade"
+        prov["structure_family"] = "OBSERVED"
+        ev["structure_family"] = next((t for t in [*(str(m.get("verbatim") or "") for m in mats), label]
+                                       if _SLAB_SOG_RE.search(t)), type_text).strip()
+    else:
+        prov["structure_family"] = "UNRESOLVED"
+    type_review = ("slab structure type not confirmed by the drawing"
+                   + (" (pad wording present)" if pad else "")
+                   + ": Classic 'unclassified' count used — confirm the structure type")
+
+    # B. reinforcement: one size + spacing pair shared by every callout
+    pairs = set()
+    incomplete = False
+    for m in mats:
+        size = str(m.get("bar_size") or "").strip().replace(" ", "")
+        spacing = _dim_in(m.get("spacing"))
+        if not size and spacing is None:
+            continue
+        if size not in _SLAB_BAR_SIZES or spacing is None or spacing <= 0:
+            incomplete = True
+            continue
+        pairs.add((size, spacing))
+    if len(pairs) == 1 and not incomplete:
+        (size, spacing), = pairs
+        out["bar_size"], out["spacing_in"] = size, spacing
+        prov["bar_size"] = prov["spacing_in"] = "OBSERVED"
+        ev["bar_size"] = ev["spacing_in"] = next(
+            str(m.get("verbatim") or _slab_text(m)).strip() for m in mats if _slab_text(m).strip())
+    else:
+        prov["bar_size"] = prov["spacing_in"] = "UNRESOLVED"
+        if len(pairs) > 1:
+            why = "mat callouts disagree on bar size/spacing: " + "; ".join(
+                f"{s}@{sp:g}" for s, sp in sorted(pairs))
+        elif incomplete:
+            why = "mat callout is missing its bar size or spacing"
+        else:
+            why = "no mat bar size/spacing extracted"
+        review.append(f"{why} — slab template not run")
+
+    # D. mat count (explicit only)
+    doubles = sum(_positive_hits(_SLAB_DOUBLE_RE, t) for t in mat_texts)
+    singles = sum(_positive_hits(_SLAB_SINGLE_RE, t) for t in mat_texts)
+    dists = {str(m.get("distribution") or "").strip().lower() for m in mats}
+    if len(mats) == 2 and any(d.startswith("top") for d in dists) and any(d.startswith("bot") for d in dists):
+        doubles += 1
+    if doubles and not singles:
+        out["mats"], prov["mats"] = "double", "OBSERVED"
+    elif singles and not doubles:
+        out["mats"], prov["mats"] = "single", "OBSERVED"
+    else:
+        prov["mats"] = "UNRESOLVED"
+        if doubles and singles:
+            review.append("drawing states both single and double mats — slab template not run")
+            out.pop("bar_size", None)
+            out.pop("spacing_in", None)
+        else:
+            review.append("mat count not stated on the drawing: Classic default single mat used — verify")
+    if "mats" in out:
+        ev["mats"] = "; ".join(f"{m.get('verbatim') or ''} [{m.get('distribution') or ''}]".strip()
+                               for m in mats if _slab_text(m).strip())
+
+    # C. cover
+    cover_texts = [str(n or "") for n in (params.get("cover_notes") or [])] + mat_texts
+    cover, src, problem = _slab_cover(cover_texts)
+    if cover is not None:
+        out["cover_in"], prov["cover_in"], ev["cover_in"] = cover, "OBSERVED", src
+    elif problem:
+        prov["cover_in"] = "UNRESOLVED"
+        review.append(f"{problem} — slab template not run")
+        out.pop("bar_size", None)
+        out.pop("spacing_in", None)
+    else:
+        _apply_deferrals(params, out, prov, {"cover": ("cover_in",)})
+        if prov.get("cover_in") == "UNRESOLVED":
+            review.append("cover deferred to a referenced detail: Classic company default used — verify")
+        else:
+            prov["cover_in"] = "COMPANY_STANDARD"
+            ev["cover_in"] = "not stated on the drawing: Classic company default for the structure type"
+
+    # H. turned-down mat ends from the documented edge condition
+    edge = str(params.get("edge_condition") or "").strip().lower()
+    turned_down = edge in _PAD_TURNED_DOWN_EDGES
+    if turned_down:
+        out["mat_ends"], prov["mat_ends"] = "hook both ends", "OBSERVED"
+        ev["mat_ends"] = f"edge_condition={edge} (section at the pad edge)"
+        raw_depth = params.get("footing_depth")
+        if isinstance(raw_depth, dict):
+            raw_depth = raw_depth.get("verbatim") or raw_depth.get("value")
+        prov["hooked_edge_depth_in"] = "UNRESOLVED"
+        # No definitive barlist without the total edge depth: hook legs, cut
+        # lengths (and, for pads, which count rule applies) depend on it. The
+        # dispatcher withholds the structure for estimator review.
+        out["_withhold"] = ("turned-down mat bars are shown but the total concrete depth at the edge is "
+                            "not established: hook legs and cut lengths cannot be calculated")
+        if str(raw_depth or "").strip():
+            ev["hooked_edge_depth_in"] = f"footing_depth {raw_depth} (reference not established)"
+            review.append(f"turned-down edge depth {raw_depth} does not say whether it is the total concrete "
+                          "depth at the edge or the depth below the slab: hook legs left blank — "
+                          "estimator to supply the total edge depth (leg = total - 6\")")
+        else:
+            review.append("turned-down edge shown but its depth is not dimensioned: hook legs left blank "
+                          "— estimator to supply the total edge depth")
+        if out.get("mats") == "double":
+            prov["bottom_mat_ends"] = "UNRESOLVED"
+            review.append("bottom-mat end treatment not read from the drawing: Classic "
+                          "'same as top' used — verify the bottom mat")
+    elif edge == "flat":
+        prov["mat_ends"] = "OBSERVED"
+        ev["mat_ends"] = "edge_condition=flat"
+
+    # G. pad structure type (approved cues only; never from the plan code)
+    if "structure_family" not in out:
+        ctx = [str(t) for t in ((context or {}).get("labels") or []) if str(t or "").strip()]
+        cue_texts = [label, *(str(m.get("verbatim") or "") for m in mats), *ctx]
+        att = [t for t in cue_texts if _positive_hits(_PAD_ATT_RE, t)]
+        equip = [t for t in cue_texts if _positive_hits(_PAD_EQUIP_RE, t)]
+        sog_named = [t for t in cue_texts if _positive_hits(_SLAB_SOG_RE, t)]
+        double = out.get("mats") == "double" and prov.get("mats") == "OBSERVED"
+        if att and equip:
+            review.append("drawing names both an AT&T pad and a switchboard/transformer pad: "
+                          "structure type left unknown")
+        elif (att or equip) and sog_named:
+            review.append("drawing text names both a slab on grade and a pad: structure type left unknown")
+        elif att:
+            ev["structure_context"] = "AT&T named: " + att[0].strip()
+            review.append("AT&T pad: the drawing does not establish which AT&T pad count rule applies "
+                          "(confirmed floor+1 vs pending extra-bar count) — structure type left unknown, "
+                          "estimator review required")
+        elif equip and not double:
+            review.append("switchboard/transformer pad named but no explicit double mat: "
+                          "structure type left unknown")
+        elif equip:
+            out["structure_family"], prov["structure_family"] = "equipment_double_mat_pad", "OBSERVED"
+            ev["structure_family"] = equip[0].strip() + f"; {ev.get('mats', 'double mat')}"
+        if "structure_family" not in out:
+            review.append(type_review)
+
+    # F. optional reinforcement is reported, never generated
+    optional = {k: v for k, v in _SLAB_OPTIONAL_RE.items() if not (k == "hooks" and turned_down)}
+    shown = [name for name, rx in optional.items()
+             if any(_positive_hits(rx, t) for t in [*mat_texts, str(params.get("edge_condition") or "")])]
+    if shown:
+        review.append(f"{', '.join(shown)} shown on the drawing but not generated — detail them manually")
+
+    out["_provenance"] = prov
+    out.setdefault("_evidence", {}).update(ev)
+    if review:
+        out["_review"] = review
+    return out
+
+
 # Per-plan builders for inputs beyond the flat alias map (nested schema reads).
 _EXTRA_BUILDERS = {
     "VISTA_RECT_VAULT": _rect_vault_extras,
     "CAGE_DRILLED_PIER": _cage_extras,
     "CAGE_RECTANGULAR": _rect_cage_extras,
+    "VISTA_SLAB_ON_GRADE": _slab_extras,
+    # Same Classic Slab on Grade engine (2026-10-23): the old Equipment Pad
+    # template hard-coded #4 @ 12" and ignored the drawn reinforcement.
+    "VISTA_EQUIPMENT_PAD": _slab_extras,
 }
+# Builders that also read the Vision structure's own titles (pad-type cues).
+_CONTEXT_BUILDERS = {_slab_extras}
 
 
-def params_to_solver_dims(plan_code: str, params: Dict[str, Any]) -> Dict[str, Any]:
+def params_to_solver_dims(plan_code: str, params: Dict[str, Any],
+                          context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Convert a raw extracted params instance into solver dims for `plan_code`.
 
@@ -560,7 +845,7 @@ def params_to_solver_dims(plan_code: str, params: Dict[str, Any]) -> Dict[str, A
         _record_authority(dims, solver_key, params.get(param_name), unit)
     extras = _EXTRA_BUILDERS.get(plan_code)
     if extras:
-        more = extras(params)
+        more = extras(params, context) if extras in _CONTEXT_BUILDERS else extras(params)
         for k in ("_authority", "_candidates"):
             if k in more and k in dims:
                 dims[k].update(more.pop(k))

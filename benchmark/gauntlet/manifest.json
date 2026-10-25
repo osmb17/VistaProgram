@@ -61,8 +61,12 @@
     "direct_inputs": {
      "slab_length_ft": 31.625,
      "slab_width_ft": 20.8333,
-     "slab_thickness_in": 6.0
+     "slab_thickness_in": 6.0,
+     "bar_size": "#4",
+     "spacing_in": 18.0,
+     "structure_family": "slab_on_grade"
     },
+    "direct_inputs_note": "2026-10-23: bar_size / spacing_in from the drawing note '6\" CONC SLAB ON GRADE W/ #4@18\" EA WAY' and structure_family from its printed 'SLAB ON GRADE' (all VERIFIED). Before this, the harness pre-filled the template's #4 @ 12\" defaults; cover stays the Classic company default (not on the drawing)",
     "drawing_facts": {
      "spacing": "18\" (drawing note #4@18\" EA WAY)",
      "bar_size": "#4 (drawing note)",
@@ -666,10 +670,11 @@
      {
       "name": "pad A (walk-up cabinet)",
       "direct_inputs": {
-       "pad_length_ft": 8.5,
-       "pad_width_ft": 6.5,
-       "pad_thickness_in": 8.0,
-       "has_vertical_dowels": 0.0
+       "slab_length_ft": 8.5,
+       "slab_width_ft": 6.5,
+       "slab_thickness_in": 8.0,
+       "bar_size": "#4",
+       "spacing_in": 12.0
       },
       "ideal_vision": {
        "label": "New concrete equipment pad (AT&T walk-up cabinet)",
@@ -714,9 +719,8 @@
      {
       "name": "pad B (generator)",
       "direct_inputs": {
-       "pad_length_ft": 8.5,
-       "pad_width_ft": 4.0,
-       "has_vertical_dowels": 0.0
+       "slab_length_ft": 8.5,
+       "slab_width_ft": 4.0
       },
       "ideal_vision": {
        "label": "New concrete equipment pad (AT&T generator)",
@@ -750,22 +754,24 @@
      "hooks": "bars turned down into the thickened edge (pad A section)"
     },
     "unresolved": [
-     "pad B thickness (no section on page 2) - template default used and flagged",
-     "pad B reinforcement (no note on page 2; the gold assumes pad A's #4 @12 by inference)",
+     "pad B thickness (no section on page 2) - not established; not supplied (the harness reports INPUT_MISSING, never a template default)",
+     "pad B reinforcement (no note on page 2; the gold assumes pad A's #4 @12 by inference) - not supplied",
      "hook length (section shows the hook; length not dimensioned)"
     ],
     "input_contract_limitations": [
-     "template has no spacing input",
-     "template has no bar-size input",
-     "template has no hook/edge-condition input",
-     "pad_thickness_in required; not established for pad B"
+     "2026-10-23: VISTA_EQUIPMENT_PAD runs the Classic Slab on Grade template; inputs renamed pad_* -> slab_* and the verified #4 @ 12\" EW added for pad A",
+     "structure_family (bar-count rule) not established from the drawing: not supplied, Classic 'unclassified' count (open estimator question)",
+     "mat count not stated (one layer drawn): not supplied, Classic default single mat",
+     "turned-down hooks drawn, but the total edge depth reference and which edges turn down are not established: mat_ends / hooked_edge_depth_in not supplied",
+     "pad B: thickness, bar size and spacing not on the drawing: not supplied (INPUT_MISSING)",
+     "has_vertical_dowels 0.0 (retired Equipment Pad input) dropped: the slab template has no dowel input and the drawing shows none"
     ],
     "provenance": "page 1 plan + section; page 2 plan",
     "field_confidence": {
      "pad_A dims": "VERIFIED",
      "pad_A thickness": "VERIFIED",
      "pad_B dims": "VERIFIED",
-     "pad_B thickness": "NOT_ESTABLISHED (template default)"
+     "pad_B thickness": "NOT_ESTABLISHED (not supplied)"
     }
    }
   },
@@ -1020,7 +1026,15 @@
      "length": "10'-0\"",
      "width": "5'-0\"",
      "height": "6'-0\""
-    }
+    },
+    "inputs": {
+     "slab_length_ft": 8.5,
+     "slab_width_ft": 4.0,
+     "slab_thickness_in": 6.0,
+     "bar_size": "#4",
+     "spacing_in": 12.0
+    },
+    "inputs_note": "synthetic downstream fixture (no drawing). 2026-10-23: the values this case exercised through the retired Equipment Pad template (its defaults 8'-6\" x 4'-0\" x 6\", hard-coded #4 @ 12\"), now explicit; no template default is used"
    }
   },
   {
@@ -1032,7 +1046,15 @@
      "length": "10'-0\"",
      "width": "5'-0\"",
      "height": "6'-0\""
-    }
+    },
+    "inputs": {
+     "slab_length_ft": 20.0,
+     "slab_width_ft": 10.0,
+     "slab_thickness_in": 5.0,
+     "bar_size": "#4",
+     "spacing_in": 12.0
+    },
+    "inputs_note": "synthetic downstream fixture (no drawing). 2026-10-23: the Slab on Grade template defaults this case has always exercised, now explicit; no template default is used"
    }
   },
   {

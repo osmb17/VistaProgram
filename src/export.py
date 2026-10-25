@@ -582,6 +582,49 @@ def export_review_dashboard(bars: List[BarRecord], out_dir: Path) -> None:
     df.to_csv(out_dir / "review_dashboard.csv", index=False)
 
 
+_VULGAR_FRACTIONS = {"¼": " 1/4", "½": " 1/2", "¾": " 3/4", "⅛": " 1/8",
+                     "⅜": " 3/8", "⅝": " 5/8", "⅞": " 7/8"}
+_NOT_FRACTIONAL = object()
+# [feet (' or ft) [-]] [whole inches (- or space)] num/den [" | in | '']
+_FRACTIONAL_DIM_RE = re.compile(
+    r"(?:(?P<ft>\d+)\s*(?:'|ft)\s*-?\s*)?"
+    r"(?:(?P<whole>\d+)\s*(?:-|\s)\s*)?"
+    r"(?P<num>\d+)\s*/\s*(?P<den>\d+)\s*"
+    r"(?P<unit>\"|''|in\b|inch(?:es)?\b|'|ft\b)?"
+)
+# Unit-less feet-inches dash form with a fraction: "8-6 1/2" (as "8-6" = 8'-6").
+_DASH_FRACTION_RE = re.compile(r"(?P<ft>\d+)\s*-\s*(?P<whole>\d+)\s+(?P<num>\d+)\s*/\s*(?P<den>\d+)")
+
+
+def _parse_fractional_inches(t: str):
+    """Inches for a token whose dimension carries a fraction of an inch.
+
+    Returns a float, None when the fraction makes the token unreadable
+    (zero or improper denominator, a fraction of a foot), or _NOT_FRACTIONAL
+    when the token does not start with a fractional dimension (the caller
+    then applies its existing rules unchanged).
+    """
+    for ch, rep in _VULGAR_FRACTIONS.items():
+        t = t.replace(ch, rep)
+    t = t.strip()
+    m = _DASH_FRACTION_RE.fullmatch(t)
+    if m is None:
+        m = _FRACTIONAL_DIM_RE.match(t)
+    if m is None:
+        return _NOT_FRACTIONAL
+    num, den = int(m.group("num")), int(m.group("den"))
+    if den == 0 or num >= den:
+        return None                      # "7/0", "5/4": not an architectural fraction
+    unit = (m.groupdict().get("unit") or "").strip()
+    if unit in ("'", "ft"):
+        return None                      # fraction of a FOOT ("2 1/2'"): not supported
+    if not unit and not m.group("ft") and m.re is _FRACTIONAL_DIM_RE:
+        return None                      # bare "1/2" / "7 1/2": no unit, could be a ratio
+    feet = float(m.group("ft")) if m.group("ft") else 0.0
+    whole = float(m.group("whole")) if m.group("whole") else 0.0
+    return feet * 12.0 + whole + num / den
+
+
 def _parse_dim_token_to_inches(token: str) -> Optional[float]:
     """
     Parse one dimension token into inches.
@@ -599,6 +642,16 @@ def _parse_dim_token_to_inches(token: str) -> Optional[float]:
     t = str(token).strip().lower()
     if not t:
         return None
+
+    # Fractional inches ("31'-7 1/2\"", "7-1/2\"", "3/4\" CLR", "6¼\"").
+    # Without this branch the inch search below reads the fraction's
+    # denominator as the inch value ("31'-7 1/2\"" -> 31'-2"). Only a token
+    # that STARTS with the dimension is handled here; anything else keeps the
+    # existing behaviour below.
+    if "/" in t or any(ch in t for ch in _VULGAR_FRACTIONS):
+        frac = _parse_fractional_inches(t)
+        if frac is not _NOT_FRACTIONAL:
+            return frac
 
     # Format: "8-6" means 8 feet 6 inches.
     m_dash = re.fullmatch(r"(\d+)\s*-\s*(\d+(?:\.\d+)?)", t)

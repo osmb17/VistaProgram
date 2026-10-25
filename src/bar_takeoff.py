@@ -36,6 +36,7 @@ from .schedule_table_extractor import (
     crop_and_upscale,
 )
 from .parametric_dispatcher import apply_parametric_solvers
+from .engine_evidence import DRAWING_EVIDENCE_KEY, record_fields as engine_evidence_record_fields
 
 logger = logging.getLogger(__name__)
 
@@ -2009,6 +2010,18 @@ def convert_barlist_to_records(
             # extraction problems) verbatim after the local tokens.
             if (classic_row is not None or bar.get('parametric_plan')) and str(bar.get('needs_review_reason') or '').strip():
                 review_reasons.append(str(bar.get('needs_review_reason')).strip())
+            # Engine (parametric) rows: the dispatcher linked each row to the
+            # drawing text that governs it, or recorded that none does. The
+            # generated engineering description is never used as evidence.
+            # Classic cage-engine rows are excluded (unchanged behaviour).
+            _drawing_ev = bar.get(DRAWING_EVIDENCE_KEY) if classic_row is None else None
+            _engine_bbox = None
+            if isinstance(_drawing_ev, dict):
+                (preserved_evidence_text, _engine_bbox, source_evidence,
+                 _ev_reasons) = engine_evidence_record_fields(_drawing_ev, page_number)
+                if _ev_reasons:
+                    needs_review = True
+                    review_reasons.extend(r for r in _ev_reasons if r not in review_reasons)
 
             # ── Confidence scoring ────────────────────────────────────────────
             # Compute a numeric confidence score (0.0–1.0) rather than a crude
@@ -2101,8 +2114,10 @@ def convert_barlist_to_records(
                 cut_length_raw=bar.get('cut_length_raw'),
                 cut_length_final=bar.get('cut_length_final'),
                 # QC
-                evidence_text=preserved_evidence_text or f"{qty} {bar_size} {location}",
-                bbox_xywh=_parse_row_bbox(bar.get('row_bbox') or bar.get('bbox_xywh')),
+                evidence_text=(preserved_evidence_text if isinstance(_drawing_ev, dict)
+                               else preserved_evidence_text or f"{qty} {bar_size} {location}"),
+                bbox_xywh=(_parse_row_bbox(_engine_bbox) if isinstance(_drawing_ev, dict)
+                           else _parse_row_bbox(bar.get('row_bbox') or bar.get('bbox_xywh'))),
                 confidence=confidence_score,
                 needs_review=needs_review,
                 needs_review_reason=" ".join(review_reasons) if review_reasons else None,

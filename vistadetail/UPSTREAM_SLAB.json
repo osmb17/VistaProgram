@@ -1,0 +1,39 @@
+{
+  "upstream": "RebarGenerator (CNStruct Classic)",
+  "upstream_ref": "origin/main",
+  "upstream_commit": "0dcad4e066f551e3180528f0e7fcc52dea7da612",
+  "synced": "2026-10-19",
+  "purpose": "Slab parity: PRO's VISTA_SLAB_ON_GRADE solver runs the Classic Slab on Grade v2.5 engine (templates, rules, edge bars, standees) unchanged, through the upstream post-processing in vistadetail/engine/classic_parity.py.",
+  "method": "git -C RebarGenerator show origin/main:vistadetail/engine/<path> > vistadetail/engine/<path> (byte-for-byte; Classic checkout itself never modified)",
+  "byte_identical_files": {
+    "vistadetail/engine/templates/slab_on_grade.py": "46f38802ef4f167103de8435b76585bb840b6037e45cfefd3409b232bf4f5170",
+    "vistadetail/engine/rules/slab_on_grade_rules.py": "661b62f8785208b6cb1433134b9383f336d35b199d6e0c4606ffc3a5e8a3bd9d",
+    "vistadetail/engine/edge_bars.py": "869cb9f00cdd36634c95d548baaa14e6a6ae87f585b444fe145c9489c8887671",
+    "vistadetail/engine/standees.py": "d080b61b0445058cac0ae0a7c465bd70a5e754d81d5c9b23f0e06b8f28470932"
+  },
+  "file_commits": {
+    "vistadetail/engine/templates/slab_on_grade.py": "e82aa8d06b319806765ec871c3dca4de0e6af66d",
+    "vistadetail/engine/rules/slab_on_grade_rules.py": "e82aa8d06b319806765ec871c3dca4de0e6af66d",
+    "vistadetail/engine/edge_bars.py": "e3c701dc9be6699fcc46886a9f81dcc4cf8ed2c2",
+    "vistadetail/engine/standees.py": "e82aa8d06b319806765ec871c3dca4de0e6af66d"
+  },
+  "dependencies_byte_identical": {
+    "_note": "Already vendored (several also pinned by UPSTREAM_CAGE.json); verified identical to upstream_commit at sync. The slab files import these, so a drift here breaks parity.",
+    "vistadetail/engine/estimator_policy.py": "b3bdeb92472519a30da0bcdbeec51a4be3f4990c9d1d22c67ab7cead0ecbf374",
+    "vistadetail/engine/mat_hooks.py": "af09398ce7066cc704bbf60163ace09eac9f11f1a45449be00d161aab8dd85df",
+    "vistadetail/engine/hooks.py": "5697866dcd6507d6de307020d5c2fe25926b8a5ebba166657d1cdd5193966c5a",
+    "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
+    "vistadetail/engine/templates/base.py": "8512e3bc7f2422dbe88bcf909ac50ab88843f0c3c61b955726581eccc6784b6d",
+    "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b",
+    "vistadetail/engine/reasoning_logger.py": "535f620438fbd50a2c79530ece6a10a129761cc83354d0db7ba9a835902d79f0"
+  },
+  "post_processing": "vistadetail/engine/classic_parity.py (copied from upstream calculator.py; upstream calculator.py is unchanged between the cage pin d6d2c41 and upstream_commit)",
+  "local_edits": {
+    "vistadetail/engine/rules/__init__.py": "+ rule_sog_standees import and RULE_REGISTRY entry (upstream registry has it)",
+    "vistadetail/engine/classic_parity.py": "UPSTREAM_PARITY_TEMPLATES += Slab on Grade"
+  },
+  "known_gaps": {
+    "vistadetail/engine/calculator.py _REF_MAP": "no rule_sog_standees entry (upstream has one). A standee row would show ref 'See rule_sog_standees' instead of upstream's label. Standees are never produced by the PRO bridge (standee_qty stays 0), so no current output differs."
+  },
+  "rule": "Do not edit the pinned files. Fix upstream first, then re-copy and update the sha256 values here; tests/test_slab_classic_parity.py enforces them."
+}

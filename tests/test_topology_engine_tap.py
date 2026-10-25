@@ -63,17 +63,26 @@ def observing(*fns):
 
 @contextmanager
 def counting_engine():
+    """Counts engine runs on both adapter paths: the vendored calculator and the
+    Classic-parity pipeline (Slab on Grade since 2026-10-19)."""
+    import vistadetail.engine.classic_parity as parity
     calls = {"n": 0}
-    real = engine_calc.generate_barlist
+    real, real_classic = engine_calc.generate_barlist, parity.generate_barlist_classic
 
     def counted(*a, **k):
         calls["n"] += 1
         return real(*a, **k)
+
+    def counted_classic(*a, **k):
+        calls["n"] += 1
+        return real_classic(*a, **k)
     engine_calc.generate_barlist = counted
+    parity.generate_barlist_classic = counted_classic
     try:
         yield calls
     finally:
         engine_calc.generate_barlist = real
+        parity.generate_barlist_classic = real_classic
 
 
 def _run(code, label):

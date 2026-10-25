@@ -113,10 +113,21 @@ def test_pad_solver_output_pinned_and_gap_documented():
     result = solve_by_code("VISTA_EQUIPMENT_PAD", dims)
     assert result is not None
     gen = _signatures(result.bar_rows)
-    # Current template: straight mat bars only.
+    # Since 2026-10-23 the pad plan runs the Classic Slab on Grade engine. This pad's
+    # thickened edge turns the mat bars down, but footing_depth 1'-0" does not say it
+    # is the depth below the slab (total 16"), and its AT&T wording cannot select a
+    # count rule. The bridge therefore marks it _withhold (the dispatcher keeps it out
+    # of the barlist) and passes no edge depth. Forced through the engine here, the
+    # rows keep the drawn #4 and Classic's unclassified count, with BLANK hook legs and
+    # review flags. (Old template: 4 + 8 straight #4, unflagged.)
+    assert dims["_withhold"] and "hooked_edge_depth_in" not in dims
+    assert "structure_family" not in dims
     assert gen == Counter({(4, "#4"): 1, (8, "#4"): 1}), (
-        "Pad pins moved — thickened-edge template landed? Update pins + DANE_QUESTIONS B13-15."
+        "Pad pins moved — update pins + DANE_QUESTIONS B13-15."
     )
+    assert all(row.get("dim_a") is None and row.get("dim_g") is None for row in result.bar_rows)
+    assert all(row.get("needs_review") and "hook leg is unresolved" in row.get("needs_review_reason", "")
+               for row in result.bar_rows)
     # The documented gap (DANE_QUESTIONS B13-15): Dane's gold barlist for this
     # pad is 6 & 10 HOOKED mat bars (0'-10\" returns into the thickened edge)
     # plus 2+2 footing bars — zero overlap with the straight-bar output today.
