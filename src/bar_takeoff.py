@@ -35,7 +35,7 @@ from .schedule_table_extractor import (
     find_schedule_table_bbox,
     crop_and_upscale,
 )
-from .parametric_dispatcher import apply_parametric_solvers
+from .parametric_dispatcher import apply_parametric_solvers, SWITCHBOARD_PAD_REVIEW
 from .engine_evidence import DRAWING_EVIDENCE_KEY, record_fields as engine_evidence_record_fields
 
 logger = logging.getLogger(__name__)
@@ -2008,8 +2008,12 @@ def convert_barlist_to_records(
             # Classic engine and parametric-solver rows: keep the bar's own
             # review reasons (engine flags, assumed inputs, dispatcher
             # extraction problems) verbatim after the local tokens.
-            if (classic_row is not None or bar.get('parametric_plan')) and str(bar.get('needs_review_reason') or '').strip():
-                review_reasons.append(str(bar.get('needs_review_reason')).strip())
+            # Switchboard pads kept as extracted (no solve) carry the
+            # dispatcher's review text too, so the record says why.
+            _own_reason = str(bar.get('needs_review_reason') or '').strip()
+            if _own_reason and (classic_row is not None or bar.get('parametric_plan')
+                                or SWITCHBOARD_PAD_REVIEW in _own_reason):
+                review_reasons.append(_own_reason)
             # Engine (parametric) rows: the dispatcher linked each row to the
             # drawing text that governs it, or recorded that none does. The
             # generated engineering description is never used as evidence.
