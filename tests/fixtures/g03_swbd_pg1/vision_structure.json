@@ -1,0 +1,221 @@
+{
+ "structure_ref": "Section A / SWBD Foundation Plan",
+ "structure_label": "SWBD equipment foundation pad - School Canyon",
+ "element_type": "equipment_pad",
+ "plan_view_ref": "SWBD FOUNDATION PLAN",
+ "governing_detail_ref": "Section A",
+ "section_ref": "A",
+ "source_details": "Plan gives 10ft x 6ft; Section A gives thickness 1ft 10in (4in above grade), covers and rebar",
+ "dimensions": {
+  "length": "10-0",
+  "width": "6-0",
+  "thickness": "1-10",
+  "footing_extension": null
+ },
+ "rebar_callouts": [
+  {
+   "bar_size": "#5",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "each way",
+   "location": "top mat",
+   "bar_type": "grid",
+   "bar_marks": [],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Single '#5 @ 12 EW' callout with two leaders (top and bottom layers). Section shows top bars turned down at pad edges with legs running full depth and overlapping the upturned bottom-bar legs (drawn doubled vertical lines at both ends); exact hook vs. U-bar vs. closed-loop topology not labeled. Covers 2in CLR top, 3in CLR bottom, 3in CLR TYP sides. Derived (not printed): out-to-out ~9-6 long / ~5-6 short, vertical leg ~1-5.",
+   "evidence_text": "#5 @ 12 EW; 2\" CLR; 3\" CLR TYP",
+   "row_bbox": [
+    975.0,
+    1197.0,
+    120.0,
+    22.0
+   ],
+   "_coordinate_provenance": [
+    {
+     "pointer": "/structures/0/rebar_callouts/0/row_bbox",
+     "input": [
+      975,
+      1197,
+      120,
+      22
+     ],
+     "convention": "xywh",
+     "source_frame": {
+      "frame_id": "20261004_171255_0003_bar_takeoff_page_1:encoded",
+      "width": 1721,
+      "height": 1804,
+      "space": "API_ENCODED_PIXELS",
+      "parent": {
+       "frame_id": "page_1:raster",
+       "width": 1721,
+       "height": 1804,
+       "space": "PAGE_RASTER_PIXELS",
+       "parent": {
+        "frame_id": "page_1:pdf",
+        "width": 316.79998779296875,
+        "height": 332.1600036621094,
+        "space": "PAGE_PDF_POINTS",
+        "parent": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "source": "/sessions/rcw-01wxmwkte73kghlqhiejr989/mnt/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261004T171247Z_EASY-baseline-4353be6/cases/SUBSCRIPTION_ASSISTED/G03_swbd_pg1/vista_out/pages/page_001.png"
+       },
+       "scale_x": 0.18407901673037114,
+       "scale_y": 0.18412417054440652,
+       "offset_x": 0.0,
+       "offset_y": 0.0,
+       "source": "/sessions/rcw-01wxmwkte73kghlqhiejr989/mnt/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261004T171247Z_EASY-baseline-4353be6/cases/SUBSCRIPTION_ASSISTED/G03_swbd_pg1/vista_out/pages/page_001.png"
+      },
+      "scale_x": 1.0,
+      "scale_y": 1.0,
+      "offset_x": 0.0,
+      "offset_y": 0.0,
+      "source": "20261004_171255_0003_bar_takeoff_page_1"
+     },
+     "target_frame": "page_1:raster",
+     "output": [
+      975.0,
+      1197.0,
+      120.0,
+      22.0
+     ],
+     "page_xyxy": [
+      975.0,
+      1197.0,
+      1095.0,
+      1219.0
+     ]
+    }
+   ],
+   "resolved_from_source": "primary_extraction",
+   "source_evidence": [
+    {
+     "source_kind": "primary_extraction",
+     "source_name": null,
+     "text": "#5 @ 12 EW; 2\" CLR; 3\" CLR TYP",
+     "bbox_xywh": [
+      975,
+      1197,
+      120,
+      22
+     ],
+     "chosen": true
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "bar_size": "#5",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "each way",
+   "location": "bottom mat",
+   "bar_type": "grid",
+   "bar_marks": [],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Bottom layer of same EW callout. Bottom bars drawn turned up at pad edges overlapping top-bar legs; topology ambiguous. 3in CLR bottom and sides. Derived (not printed): out-to-out ~9-6 long / ~5-6 short, leg ~1-5. 3'-0\" TYP ALL SIDES / 3'-0\" depth dims are unreinforced structural fill, not rebar.",
+   "evidence_text": "#5 @ 12 EW; 3\" CLR",
+   "row_bbox": [
+    975.0,
+    1197.0,
+    120.0,
+    22.0
+   ],
+   "_coordinate_provenance": [
+    {
+     "pointer": "/structures/0/rebar_callouts/1/row_bbox",
+     "input": [
+      975,
+      1197,
+      120,
+      22
+     ],
+     "convention": "xywh",
+     "source_frame": {
+      "frame_id": "20261004_171255_0003_bar_takeoff_page_1:encoded",
+      "width": 1721,
+      "height": 1804,
+      "space": "API_ENCODED_PIXELS",
+      "parent": {
+       "frame_id": "page_1:raster",
+       "width": 1721,
+       "height": 1804,
+       "space": "PAGE_RASTER_PIXELS",
+       "parent": {
+        "frame_id": "page_1:pdf",
+        "width": 316.79998779296875,
+        "height": 332.1600036621094,
+        "space": "PAGE_PDF_POINTS",
+        "parent": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "source": "/sessions/rcw-01wxmwkte73kghlqhiejr989/mnt/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261004T171247Z_EASY-baseline-4353be6/cases/SUBSCRIPTION_ASSISTED/G03_swbd_pg1/vista_out/pages/page_001.png"
+       },
+       "scale_x": 0.18407901673037114,
+       "scale_y": 0.18412417054440652,
+       "offset_x": 0.0,
+       "offset_y": 0.0,
+       "source": "/sessions/rcw-01wxmwkte73kghlqhiejr989/mnt/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261004T171247Z_EASY-baseline-4353be6/cases/SUBSCRIPTION_ASSISTED/G03_swbd_pg1/vista_out/pages/page_001.png"
+      },
+      "scale_x": 1.0,
+      "scale_y": 1.0,
+      "offset_x": 0.0,
+      "offset_y": 0.0,
+      "source": "20261004_171255_0003_bar_takeoff_page_1"
+     },
+     "target_frame": "page_1:raster",
+     "output": [
+      975.0,
+      1197.0,
+      120.0,
+      22.0
+     ],
+     "page_xyxy": [
+      975.0,
+      1197.0,
+      1095.0,
+      1219.0
+     ]
+    }
+   ],
+   "resolved_from_source": "primary_extraction",
+   "source_evidence": [
+    {
+     "source_kind": "primary_extraction",
+     "source_name": null,
+     "text": "#5 @ 12 EW; 3\" CLR",
+     "bbox_xywh": [
+      975,
+      1197,
+      120,
+      22
+     ],
+     "chosen": true
+    }
+   ],
+   "conflicts": []
+  }
+ ]
+}

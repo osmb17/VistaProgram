@@ -1022,7 +1022,12 @@ def switchboard_pad_gate(dims: Dict[str, Any]) -> List[str]:
     if dims.get("_withhold"):
         problems.append(str(dims["_withhold"]))
     for key in _SWBD_REQUIRED_OBSERVED:
-        if key not in dims or prov.get(key) != "OBSERVED":
+        if key not in dims and prov.get(key) == "OBSERVED":
+            # Read from the drawing, but the bridge did not pass it on (e.g. a
+            # clear-cover conflict stopped the slab template): say so plainly.
+            problems.append(f"{key} not confirmed by the drawing (read, but withheld by the bridge: "
+                            f"see bridge_review)")
+        elif key not in dims or prov.get(key) != "OBSERVED":
             problems.append(f"{key} not confirmed by the drawing ({prov.get(key) or 'missing'})")
     if dims.get("mats") == "double" and prov.get("bottom_mat_ends") != "OBSERVED":
         problems.append(f"bottom_mat_ends not confirmed by the drawing ({prov.get('bottom_mat_ends') or 'missing'})")
@@ -1089,12 +1094,28 @@ def _solve_switchboard_pad(struct: Dict[str, Any], param_extractor: Optional[Any
         struct["switchboard_pad_review"] = {**record, "status": "ENGINE_REFUSED",
                                             "blocking": problems or ["engine produced no rows"]}
         return False
-    rows = [_stamp_parametric(r, result.plan_code, "parametric_replace") for r in result.bar_rows]
+    # Each row carries the standees note so the barlist itself (not only the
+    # structure) says it is incomplete until the estimator adds them. Plan or
+    # section dims tagged as markup run as provisional values (the Slab engine
+    # does not read authority), so the rows say that too.
+    markup = sorted(f for f, m in (dims.get("_authority") or {}).items()
+                    if isinstance(m, dict) and m.get("authority") == "MARKUP")
+    reasons = [SWITCHBOARD_STANDEES_WITHHELD]
+    if markup:
+        reasons.append(f"Dims {', '.join(markup)} are markup, not design: provisional until "
+                       f"a detailer accepts them")
+    rows = []
+    for r in result.bar_rows:
+        row = _stamp_parametric(r, result.plan_code, "parametric_replace")
+        for why in reasons:
+            row = _with_review_reason(row, why)
+        rows.append(row)
     struct["rebar_callouts"] = attach_drawing_evidence(rows, collect_drawing_evidence(struct))
     struct["parametric_plan"] = result.plan_code
     struct["parametric_confidence"] = result.confidence
     struct["needs_review"] = True                    # standees are not on this barlist
-    struct["switchboard_pad_review"] = {**record, "status": "SOLVED", "standees": SWITCHBOARD_STANDEES_WITHHELD}
+    struct["switchboard_pad_review"] = {**record, "status": "SOLVED", "standees": SWITCHBOARD_STANDEES_WITHHELD,
+                                        **({"provisional_dims": markup} if markup else {})}
     logger.info("parametric_dispatcher: switchboard pad %r solved as a hooked double mat (%d rows)",
                 struct.get("structure_label") or struct.get("structure_ref"), len(rows))
     return True
