@@ -1,0 +1,137 @@
+{
+ "structure_ref": "1/S3",
+ "structure_label": "New AT&T 102\" x 72\" x 60\" W.U.C. (Walk Up Cabinet) Concrete Pad",
+ "element_type": "equipment_pad",
+ "plan_view_ref": "Plan View (this sheet)",
+ "governing_detail_ref": "1/S3",
+ "section_ref": "1/S3 Section View",
+ "source_details": [
+  "Plan View",
+  "Detail 1/S3",
+  "Concrete and Reinforcing Steel Notes"
+ ],
+ "dimensions": {
+  "length": "8-6",
+  "width": "4-1",
+  "thickness": "6in",
+  "footing_extension": "1-0"
+ },
+ "rebar_callouts": [
+  {
+   "bar_size": "#4",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "each way",
+   "location": "mat and footing (slab bars, long direction, ends turned down into thickened edge)",
+   "bar_type": "grid",
+   "bar_marks": [
+    "400"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": "8-0",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "No bar count or A/B dimensions are printed on the sheet. Quantity is left null to be derived from the 12\" spacing across the 4'-1\" width. dim_b is computed as 8'-6\" minus 2 x 3\" cover. The hook leg into the 1'-0\" thickened edge is not dimensioned (roughly 0-9 to 0-10 by geometry). The 'and/or' annotation means mk 400 and mk 401 are separate families.",
+   "evidence_text": "@12oc mk 400 and/or mk 401; 6\" THICK CONCRETE SLAB WITH #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+   "row_bbox": [
+    295,
+    1190,
+    665,
+    175
+   ]
+  },
+  {
+   "bar_size": "#4",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "each way",
+   "location": "mat and footing (slab bars, short direction, ends turned down into thickened edge)",
+   "bar_type": "grid",
+   "bar_marks": [
+    "401"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": "3-7",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "No bar count is printed. Quantity is to be derived from the 12\" spacing along the 8'-6\" length. dim_b is computed as 4'-1\" minus 2 x 3\" cover. The hook leg is not dimensioned.",
+   "evidence_text": "@12oc mk 400 and/or mk 401; #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+   "row_bbox": [
+    295,
+    1190,
+    665,
+    175
+   ]
+  },
+  {
+   "bar_size": "#4",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "longitudinal",
+   "location": "footing (thickened edge bottom bars, long sides)",
+   "bar_type": "grid",
+   "bar_marks": [
+    "402"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": "8-0",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "The handwritten callout points to the bottom bar in the 1'-0\" x 1'-0\" thickened edge. No count or shape dimensions are printed, so count is uncertain (likely 1 per long edge, 2 total). dim_b is computed as 8'-6\" minus 2 x 3\" cover.",
+   "evidence_text": "@12oc mk 402 and mk 403",
+   "row_bbox": [
+    420,
+    1525,
+    310,
+    200
+   ]
+  },
+  {
+   "bar_size": "#4",
+   "quantity": null,
+   "spacing": "12in",
+   "spacing_direction": "transverse",
+   "location": "footing (thickened edge bottom bars, short sides)",
+   "bar_type": "grid",
+   "bar_marks": [
+    "403"
+   ],
+   "shape_type": "unknown",
+   "bend_chart_type": null,
+   "dim_a": null,
+   "dim_b": "3-7",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "The handwritten callout points to the bottom bar in the thickened edge. No count or shape dimensions are printed, so count is uncertain (likely 1 per short edge, 2 total). dim_b is computed as 4'-1\" minus 2 x 3\" cover. Note 7 allows pad dimensions to be rounded up to the nearest foot or half foot.",
+   "evidence_text": "@12oc mk 402 and mk 403",
+   "row_bbox": [
+    420,
+    1525,
+    310,
+    200
+   ]
+  }
+ ]
+}

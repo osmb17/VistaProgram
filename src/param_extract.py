@@ -259,6 +259,24 @@ Rules (all mandatory):
 """
 
 
+def _drop_echoed_schema_header(archetype: str, params: Any) -> Any:
+    """Drop the schema's own `name` / `description` when the model copies them
+    into its answer verbatim (seen on equipment_pad). They are not drawing
+    data; left in, they surface as 'unknown field' problems on every row.
+    Anything else, or a different value under those keys, is left for the
+    validator to report."""
+    if not isinstance(params, dict):
+        return params
+    schema = ARCHETYPE_PARAM_SCHEMAS[archetype]
+    props = schema.get("properties") or {}
+    if params.get("name") != schema.get("name") or "name" in props:
+        return params
+    out = {k: v for k, v in params.items() if k != "name"}
+    if "description" not in props and out.get("description") == schema.get("description"):
+        out.pop("description")
+    return out
+
+
 def extract_parameters(
     extractor: Any,
     image: Any,
@@ -287,6 +305,7 @@ def extract_parameters(
     prompt = build_extraction_prompt(archetype, schema_version=schema_version)
     params = extractor._call(prompt, image, max_tokens=max_tokens,
                              context=f"params:{archetype}")
+    params = _drop_echoed_schema_header(archetype, params)
     if archetype == "rect_vault" and schema_version == 2:
         from .vault_handoff import resolve_vault
         resolved = resolve_vault(params)
