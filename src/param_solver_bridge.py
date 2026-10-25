@@ -535,7 +535,8 @@ _SLAB_COVER_RE = re.compile(
     r"(\d+\s+\d/\d|\d+-\d/\d|\d/\d|\d+(?:\.\d+)?)\s*(?:\"|in\.?|inch(?:es)?)?\s*(?:CLR\.?|CLEAR|COVER|CL\.)", re.I)
 _SLAB_TOP_BOT_RE = re.compile(r"\b(?:top|bot(?:tom|t)?|T\s*&\s*B)\b", re.I)
 _PAD_ATT_RE = re.compile(r"\bAT\s*&\s*T\b", re.I)
-_PAD_EQUIP_RE = re.compile(r"\bSWBD\b|\bswitch[\s\-]*board\b|\btransformer\b", re.I)
+# SWBD2A..SWBD6A are the same switchboard pads (sheet numbering suffix).
+_PAD_EQUIP_RE = re.compile(r"\bSWBD\w*\b|\bswitch[\s\-]*board\b|\btransformer\b", re.I)
 _PAD_TURNED_DOWN_EDGES = ("thickened_edge", "footing")
 _SLAB_OPTIONAL_RE = {
     "hooks": re.compile(r"\bhook", re.I),
@@ -572,6 +573,140 @@ def _slab_cover(texts: List[str]) -> Tuple[Optional[float], str, Optional[str]]:
         return None, "", "conflicting clear-cover values on the drawing: " + "; ".join(
             f"{v:g}\"" for v in sorted(values))
     return None, "", None
+
+
+# Structured mat layers (archetype_schemas.PAD_MAT_LAYER, 2026-10-24) -> the
+# Classic Slab on Grade end-treatment inputs.
+_PAD_END_TO_CLASSIC = {"straight": "straight", "turned_both_ends": "hook both ends",
+                       "turned_one_end": "hook one end"}
+
+
+def _pad_layers(params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The schema's structured mat layers, or [] when the extraction has none
+    (older cached answers: the legacy `mats` reading applies unchanged)."""
+    return [m for m in (params.get("mat_layers") or []) if isinstance(m, dict)]
+
+
+def _layer_text(m: Dict[str, Any]) -> str:
+    view = str(m.get("evidence_view") or "").strip()
+    return (str(m.get("verbatim") or "").strip() + (f" [{view}]" if view else "")).strip()
+
+
+def _structured_pad_mats(layers: List[Dict[str, Any]], out: Dict[str, Any], prov: Dict[str, str],
+                         ev: Dict[str, str], review: List[str]) -> None:
+    """B + D from structured layers: one size/spacing pair each way, and the
+    mat count from the layers the section identifies. Anything the Classic
+    engine cannot represent (different mats, one direction only) removes the
+    size/spacing pair so the solver refuses instead of guessing."""
+    pairs, incomplete, directions = set(), False, set()
+    for m in layers:
+        size = str(m.get("bar_size") or "").strip().replace(" ", "")
+        spacing = _dim_in(m.get("spacing"))
+        directions.add(str(m.get("direction") or "unknown"))
+        if size not in _SLAB_BAR_SIZES or spacing is None or spacing <= 0:
+            incomplete = True
+            continue
+        pairs.add((size, spacing))
+    if len(pairs) == 1 and not incomplete and directions == {"each_way"}:
+        (size, spacing), = pairs
+        out["bar_size"], out["spacing_in"] = size, spacing
+        prov["bar_size"] = prov["spacing_in"] = "OBSERVED"
+        ev["bar_size"] = ev["spacing_in"] = "; ".join(_layer_text(m) for m in layers)
+    else:
+        prov["bar_size"] = prov["spacing_in"] = "UNRESOLVED"
+        if len(pairs) > 1:
+            why = ("mat layers differ in bar size/spacing (" + "; ".join(f"{a}@{b:g}" for a, b in sorted(pairs))
+                   + "): the slab engine places one size and spacing in every mat")
+        elif incomplete:
+            why = "a mat layer is missing its bar size or spacing"
+        else:
+            why = ("mat direction is not stated each way (" + ", ".join(sorted(directions))
+                   + "): the slab engine places the same bars each way")
+        review.append(f"{why} — slab template not run")
+
+    kinds = sorted(str(m.get("layer") or "unknown") for m in layers)
+    if kinds == ["bottom", "top"]:
+        out["mats"], prov["mats"] = "double", "OBSERVED"
+    elif kinds == ["single"]:
+        out["mats"], prov["mats"] = "single", "OBSERVED"
+    else:
+        prov["mats"] = "UNRESOLVED"
+        review.append("mat layers not identified as one top + one bottom (or one single) mat ("
+                      + ", ".join(kinds) + ") — slab template not run")
+        out.pop("bar_size", None)
+        out.pop("spacing_in", None)
+    if "mats" in out:
+        ev["mats"] = "; ".join(f"{m.get('layer')}: {_layer_text(m)}" for m in layers)
+
+
+def _structured_pad_ends(params: Dict[str, Any], layers: List[Dict[str, Any]], out: Dict[str, Any],
+                         prov: Dict[str, str], ev: Dict[str, str], review: List[str]) -> bool:
+    """H from structured layers. Returns True when any mat end is turned.
+
+    End treatment per mat only as the section draws it. A turned end needs
+    the TOTAL concrete depth at the edge (Classic MAT_HOOK_LEG_FROM_EDGE_DEPTH:
+    leg = total - 6"), established only by:
+      * `edge_depth_total` dimensioned as the full depth, or
+      * a flat (full-depth) edge: the depth there IS the stated pad thickness,
+      * or every turned layer's own dimensioned leg (`end_leg`).
+    Otherwise the structure is withheld for the estimator, as before.
+    """
+    by_layer = {str(m.get("layer") or "unknown"): m for m in layers}
+    targets = [("top", "mat_ends", "mat_hook_leg_in"), ("bottom", "bottom_mat_ends", "bottom_mat_hook_leg_in")]
+    if out.get("mats") == "single":
+        targets = [("single", "mat_ends", "mat_hook_leg_in")]
+    turned, legs, unknown = [], {}, []
+    for layer, key, leg_key in targets:
+        m = by_layer.get(layer)
+        end = str((m or {}).get("end_condition") or "unknown")
+        if end not in _PAD_END_TO_CLASSIC:
+            unknown.append(layer)
+            prov[key] = "UNRESOLVED"
+            continue
+        out[key], prov[key] = _PAD_END_TO_CLASSIC[end], "OBSERVED"
+        turn = str(m.get("turn_direction") or "unknown")
+        ev[key] = f"{layer} mat {end.replace('_', ' ')}" + (f" ({turn})" if end != "straight" else "") \
+            + f": {_layer_text(m)}"
+        if end != "straight":
+            turned.append(layer)
+            leg = _dim_in(m.get("end_leg"))
+            if leg is not None and leg > 0:
+                legs[leg_key] = (leg, str(m.get("end_leg")))
+    if unknown:
+        out["_withhold"] = ("the bar end treatment is not drawn clearly for the "
+                            + " and ".join(unknown) + " mat: straight or turned bars cannot be decided")
+        review.append(f"end condition of the {' and '.join(unknown)} mat not established — estimator review")
+        return bool(turned)
+    if not turned:
+        return False
+
+    total = _dim_in(params.get("edge_depth_total"))
+    edge = str(params.get("edge_condition") or "").strip().lower()
+    if total is not None and total > 0:
+        out["hooked_edge_depth_in"], prov["hooked_edge_depth_in"] = total, "OBSERVED"
+        ev["hooked_edge_depth_in"] = f"total edge depth {params.get('edge_depth_total')}"
+    elif edge == "flat" and prov.get("T_in") == "OBSERVED":
+        out["hooked_edge_depth_in"], prov["hooked_edge_depth_in"] = out["T_in"], "OBSERVED"
+        ev["hooked_edge_depth_in"] = (f"flat full-depth edge: total depth at the turn = pad thickness "
+                                      f"{ev.get('T_in', out['T_in'])}")
+    if "hooked_edge_depth_in" in out:
+        out["hooked_edge_depth_source"] = "from drawing"
+    if legs and len(legs) == len(turned):
+        for k, (v, raw) in legs.items():
+            out[k], prov[k], ev[k] = v, "OBSERVED", f"dimensioned leg {raw}"
+        out["hook_leg_provenance"], prov["hook_leg_provenance"] = "DRAWING", "OBSERVED"
+    elif "hooked_edge_depth_in" not in out:
+        prov["hooked_edge_depth_in"] = "UNRESOLVED"
+        out["_withhold"] = ("turned mat bars are shown but neither the total concrete depth at the edge nor "
+                            "the turned legs are established: hook legs and cut lengths cannot be calculated")
+        raw_depth = params.get("footing_depth")
+        if isinstance(raw_depth, dict):
+            raw_depth = raw_depth.get("verbatim") or raw_depth.get("value")
+        if str(raw_depth or "").strip():
+            ev["hooked_edge_depth_in"] = f"footing_depth {raw_depth} (reference not established)"
+        review.append("turned mat bars: total edge depth (or the turned legs) not established — estimator "
+                      "to supply the total edge depth (leg = total - 6\")")
+    return True
 
 
 def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -617,6 +752,11 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
        the structure out of the barlist (estimator review item) rather than
        publish bars with unknown legs. Double mats: the bottom-mat end treatment is not in the
        schema, so Classic's "same as top" is used and flagged.
+    I. Structured double mats (2026-10-24): when the extraction carries
+       `mat_layers`, B, D and H come from them (one top + one bottom layer,
+       each way, one size/spacing, each mat's own drawn end treatment; see
+       _structured_pad_mats / _structured_pad_ends), and `clear_cover.sides`
+       is the stated edge cover. Without `mat_layers` nothing changes.
     """
     out: Dict[str, Any] = {}
     prov: Dict[str, str] = {}
@@ -636,6 +776,7 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
 
     mats = [m for m in (params.get("mats") or []) if isinstance(m, dict)]
     mat_texts = [_slab_text(m) for m in mats]
+    layers = _pad_layers(params)
     label = str(params.get("structure_label") or "")
 
     # A. structure type
@@ -652,10 +793,14 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
                    + (" (pad wording present)" if pad else "")
                    + ": Classic 'unclassified' count used — confirm the structure type")
 
+    # I. structured layers replace B + D
+    if layers:
+        _structured_pad_mats(layers, out, prov, ev, review)
+
     # B. reinforcement: one size + spacing pair shared by every callout
     pairs = set()
     incomplete = False
-    for m in mats:
+    for m in ([] if layers else mats):
         size = str(m.get("bar_size") or "").strip().replace(" ", "")
         spacing = _dim_in(m.get("spacing"))
         if not size and spacing is None:
@@ -664,7 +809,9 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
             incomplete = True
             continue
         pairs.add((size, spacing))
-    if len(pairs) == 1 and not incomplete:
+    if layers:
+        pass
+    elif len(pairs) == 1 and not incomplete:
         (size, spacing), = pairs
         out["bar_size"], out["spacing_in"] = size, spacing
         prov["bar_size"] = prov["spacing_in"] = "OBSERVED"
@@ -682,12 +829,17 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
         review.append(f"{why} — slab template not run")
 
     # D. mat count (explicit only)
-    doubles = sum(_positive_hits(_SLAB_DOUBLE_RE, t) for t in mat_texts)
-    singles = sum(_positive_hits(_SLAB_SINGLE_RE, t) for t in mat_texts)
+    if layers:
+        doubles = singles = 0
+    else:
+        doubles = sum(_positive_hits(_SLAB_DOUBLE_RE, t) for t in mat_texts)
+        singles = sum(_positive_hits(_SLAB_SINGLE_RE, t) for t in mat_texts)
     dists = {str(m.get("distribution") or "").strip().lower() for m in mats}
     if len(mats) == 2 and any(d.startswith("top") for d in dists) and any(d.startswith("bot") for d in dists):
         doubles += 1
-    if doubles and not singles:
+    if layers:
+        pass
+    elif doubles and not singles:
         out["mats"], prov["mats"] = "double", "OBSERVED"
     elif singles and not doubles:
         out["mats"], prov["mats"] = "single", "OBSERVED"
@@ -699,14 +851,31 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
             out.pop("spacing_in", None)
         else:
             review.append("mat count not stated on the drawing: Classic default single mat used — verify")
-    if "mats" in out:
+    if "mats" in out and not layers:
         ev["mats"] = "; ".join(f"{m.get('verbatim') or ''} [{m.get('distribution') or ''}]".strip()
                                for m in mats if _slab_text(m).strip())
 
     # C. cover
-    cover_texts = [str(n or "") for n in (params.get("cover_notes") or [])] + mat_texts
+    cc = params.get("clear_cover") if isinstance(params.get("clear_cover"), dict) else {}
+    for face in ("top", "bottom"):
+        if str(cc.get(face) or "").strip():
+            ev[f"{face}_clear_in"] = f"{face} clear {cc.get(face)} (recorded; the leg rule is total depth - 6\")"
+    sides = _dim_in(cc.get("sides")) if str(cc.get("sides") or "").strip() else None
+    cover_texts = ([str(n or "") for n in (params.get("cover_notes") or [])] + mat_texts
+                   + [str(n or "") for n in (cc.get("verbatim") or [])])
     cover, src, problem = _slab_cover(cover_texts)
-    if cover is not None:
+    if sides is not None and 0 < sides <= 12:
+        if cover is not None and abs(cover - sides) > 1e-6:
+            prov["cover_in"] = "UNRESOLVED"
+            review.append(f"stated side clear {cc.get('sides')} disagrees with the cover note "
+                          f"{src!r} — slab template not run")
+            out.pop("bar_size", None)
+            out.pop("spacing_in", None)
+        else:
+            out["cover_in"], prov["cover_in"] = sides, "OBSERVED"
+            ev["cover_in"] = f"side clear {cc.get('sides')}" + (
+                "; " + "; ".join(str(v) for v in cc.get("verbatim") or []) if cc.get("verbatim") else "")
+    elif cover is not None:
         out["cover_in"], prov["cover_in"], ev["cover_in"] = cover, "OBSERVED", src
     elif problem:
         prov["cover_in"] = "UNRESOLVED"
@@ -724,7 +893,9 @@ def _slab_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = Non
     # H. turned-down mat ends from the documented edge condition
     edge = str(params.get("edge_condition") or "").strip().lower()
     turned_down = edge in _PAD_TURNED_DOWN_EDGES
-    if turned_down:
+    if layers:
+        turned_down = _structured_pad_ends(params, layers, out, prov, ev, review)
+    elif turned_down:
         out["mat_ends"], prov["mat_ends"] = "hook both ends", "OBSERVED"
         ev["mat_ends"] = f"edge_condition={edge} (section at the pad edge)"
         raw_depth = params.get("footing_depth")

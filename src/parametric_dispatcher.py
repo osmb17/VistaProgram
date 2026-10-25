@@ -587,9 +587,13 @@ def apply_parametric_solvers(
         # pad templates would replace the drawing's own callouts. Keep the
         # callouts as extracted and put the structure in front of the
         # estimator instead.
+        # Phase 2 (2026-10-24): solved by the Classic Slab on Grade engine only
+        # when the structured extraction confirms every input the hooked
+        # double mat needs (switchboard_pad_gate); otherwise exactly as before.
         if is_switchboard_pad(struct) and _normalize_plan_code(
                 str((_caltrans_params_of(struct) or {}).get("plan_code") or "")) in _SWBD_BLOCKED_PLANS:
-            _flag_switchboard_pad(struct)
+            if not _solve_switchboard_pad(struct, param_extractor):
+                _flag_switchboard_pad(struct)
             out_structures.append(struct)
             continue
 
@@ -967,10 +971,14 @@ def is_switchboard_pad(struct: Dict[str, Any]) -> bool:
 
 def _flag_switchboard_pad(struct: Dict[str, Any]) -> None:
     """Keep the extracted callouts (and their evidence) unchanged, flag each one
-    and the structure for review with the reason the solver was not run."""
+    and the structure for review with the reason the solver was not run.
+    A structured extraction that did not pass the gate keeps its status
+    (INPUT_UNRESOLVED), its blocking items and its evidence."""
     struct["needs_review"] = True
+    prior = struct.get("switchboard_pad_review") or {}
     struct["switchboard_pad_review"] = {
-        "status": "NO_SOLVER",
+        **prior,
+        "status": prior.get("status") or "NO_SOLVER",
         "reason": SWITCHBOARD_PAD_REVIEW,
         "structure_ref": struct.get("structure_ref"),
         "structure_label": struct.get("structure_label") or struct.get("element_label"),
@@ -981,6 +989,115 @@ def _flag_switchboard_pad(struct: Dict[str, Any]) -> None:
     ]
     logger.info("parametric_dispatcher: switchboard pad %r kept as extracted, flagged for review",
                 struct.get("structure_label") or struct.get("structure_ref"))
+
+
+# ---------------------------------------------------------------------------
+# Switchboard pads, Phase 2: structured hooked double mats (2026-10-24)
+# ---------------------------------------------------------------------------
+
+SWITCHBOARD_PAD_PLAN = "VISTA_EQUIPMENT_PAD"     # runs the pinned Classic Slab on Grade engine
+
+# Inputs that must come from the drawing (provenance OBSERVED) before a
+# switchboard pad is solved. Nothing here may be a template or company default.
+_SWBD_REQUIRED_OBSERVED = ("L_ft", "W_ft", "T_in", "bar_size", "spacing_in", "mats",
+                           "cover_in", "mat_ends", "structure_family")
+
+SWITCHBOARD_STANDEES_WITHHELD = (
+    "Standees withheld: no standee rule is confirmed for switchboard pads yet "
+    "(pending Dane). Add the estimator's standees by hand")
+
+
+def switchboard_pad_gate(dims: Dict[str, Any]) -> List[str]:
+    """Why the structured inputs are NOT enough to solve a switchboard pad
+    ([] = every required input is confirmed from the drawing).
+
+    Required, all OBSERVED: plan dims, one bar size + spacing each way, an
+    explicit mat count (top + bottom double mat), the stated edge cover, each
+    mat's drawn end treatment, the equipment double-mat pad family and, when
+    any end is turned, the total edge depth or dimensioned legs. A withheld
+    bridge result (unknown end treatment / depth) always blocks.
+    """
+    prov = dims.get("_provenance") or {}
+    problems: List[str] = []
+    if dims.get("_withhold"):
+        problems.append(str(dims["_withhold"]))
+    for key in _SWBD_REQUIRED_OBSERVED:
+        if key not in dims or prov.get(key) != "OBSERVED":
+            problems.append(f"{key} not confirmed by the drawing ({prov.get(key) or 'missing'})")
+    if dims.get("mats") == "double" and prov.get("bottom_mat_ends") != "OBSERVED":
+        problems.append(f"bottom_mat_ends not confirmed by the drawing ({prov.get('bottom_mat_ends') or 'missing'})")
+    if dims.get("mats") not in (None, "double"):
+        problems.append(f"mat configuration {dims.get('mats')!r}: switchboard pads are solved only as double mats")
+    if dims.get("structure_family") not in (None, "equipment_double_mat_pad"):
+        problems.append(f"structure_family {dims.get('structure_family')!r} is not the equipment double-mat pad")
+    turned = [k for k in ("mat_ends", "bottom_mat_ends") if str(dims.get(k) or "").startswith("hook")]
+    if turned:
+        depth_ok = prov.get("hooked_edge_depth_in") == "OBSERVED" and dims.get("hooked_edge_depth_in")
+        legs_ok = dims.get("hook_leg_provenance") == "DRAWING"
+        if not (depth_ok or legs_ok):
+            problems.append("turned mat ends without a confirmed total edge depth or dimensioned legs")
+    return list(dict.fromkeys(problems))
+
+
+def _switchboard_params(struct: Dict[str, Any], param_extractor: Optional[Any]) -> Optional[Dict[str, Any]]:
+    """Structured equipment_pad params: the structure's own `pad_params` (same
+    schema, main Vision) or one schema extraction through the caller's
+    extractor. None when neither is available."""
+    if isinstance(struct.get("pad_params"), dict):
+        return struct["pad_params"]
+    if param_extractor is None:
+        return None
+    try:
+        px = param_extractor(struct, "equipment_pad")
+    except Exception as exc:                        # non-fatal: falls back to the review flag
+        logger.warning("parametric_dispatcher: switchboard pad schema extraction failed for %r: %s",
+                       struct.get("structure_label"), exc)
+        return None
+    return px.get("params") if isinstance(px, dict) and isinstance(px.get("params"), dict) else None
+
+
+def _solve_switchboard_pad(struct: Dict[str, Any], param_extractor: Optional[Any]) -> bool:
+    """Solve a switchboard pad as a hooked double mat when, and only when, the
+    structured extraction confirms every required input. Returns True when
+    engine rows replaced the callouts; False leaves the callouts untouched
+    (the caller flags the structure) with the blocking items recorded."""
+    params = _switchboard_params(struct, param_extractor)
+    if params is None:
+        return False
+    from .param_solver_bridge import params_to_solver_dims
+    dims = params_to_solver_dims(SWITCHBOARD_PAD_PLAN, params, context={"labels": _structure_titles(struct)})
+    review = list(dims.pop("_review", None) or [])
+    problems = switchboard_pad_gate(dims)
+    record = {
+        "plan_code": SWITCHBOARD_PAD_PLAN,
+        "provenance": dict(dims.get("_provenance") or {}),
+        "evidence": dict(dims.get("_evidence") or {}),
+        "bridge_review": review,
+        "structured_params": params,
+    }
+    if problems:
+        struct["switchboard_pad_review"] = {**record, "status": "INPUT_UNRESOLVED", "blocking": problems}
+        return False
+    dims.pop("_withhold", None)
+    try:
+        from .parametric_plans import solve_by_code
+        result = solve_by_code(SWITCHBOARD_PAD_PLAN, dims)
+    except Exception as exc:
+        result = None
+        problems = [f"engine refused: {exc}"]
+    if result is None or not result.bar_rows:
+        struct["switchboard_pad_review"] = {**record, "status": "ENGINE_REFUSED",
+                                            "blocking": problems or ["engine produced no rows"]}
+        return False
+    rows = [_stamp_parametric(r, result.plan_code, "parametric_replace") for r in result.bar_rows]
+    struct["rebar_callouts"] = attach_drawing_evidence(rows, collect_drawing_evidence(struct))
+    struct["parametric_plan"] = result.plan_code
+    struct["parametric_confidence"] = result.confidence
+    struct["needs_review"] = True                    # standees are not on this barlist
+    struct["switchboard_pad_review"] = {**record, "status": "SOLVED", "standees": SWITCHBOARD_STANDEES_WITHHELD}
+    logger.info("parametric_dispatcher: switchboard pad %r solved as a hooked double mat (%d rows)",
+                struct.get("structure_label") or struct.get("structure_ref"), len(rows))
+    return True
 
 
 def _problem_detail(problems: Any, conflicts: Any) -> str:
