@@ -1,0 +1,76 @@
+{
+  "name": "equipment_pad",
+  "description": "Rectangular concrete equipment/utility pad, single or double mat, optionally thickened edge/footing. Solver computes bar counts from spacing over plan dims and lengths from dims minus cover (plus hooks when the section shows bent mat bars).",
+  "structure_label": "CONCRETE PAD",
+  "pad_length": "8'-6\"",
+  "pad_width": "4'-1\"",
+  "pad_thickness": "6\"",
+  "mats": [
+    {
+      "bar_size": "#4",
+      "spacing": "12\" O.C.",
+      "distribution": "EACH WAY",
+      "verbatim": "6\" THICK CONCRETE SLAB WITH #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+      "evidence_view": "SECTION VIEW (DETAIL 1/S3)"
+    }
+  ],
+  "edge_condition": "thickened_edge",
+  "footing_depth": "1'-0\"",
+  "dowels": [],
+  "cover_notes": [
+    "3\" MIN. (bottom of thickened edge, left side)",
+    "3\" MIN. (side cover at thickened edge, right side)",
+    "CONCRETE CAST AGAINST EARTH........3 IN.",
+    "CONCRETE EXPOSED TO EARTH OR WEATHER: #6 AND LARGER ....2 IN. #5 AND SMALLER & WWF ....1 1/2 IN.",
+    "CONCRETE NOT EXPOSED TO EARTH OR WEATHER OR NOT CAST AGAINST THE GROUND: SLAB AND WALL....3/4 IN. BEAMS AND COLUMNS....1 1/2 IN."
+  ],
+  "notes": [
+    "@12oc mk 400 and/or mk 401 (annotation pointing to top mat bars turned down at edge)",
+    "@12oc mk 402 and mk 403 (annotation pointing to bars at bottom of thickened edge)",
+    "Thickened edge width 1'-0\"",
+    "4\" MIN. top of pad above grade",
+    "10 MILS MOISTURE BARRIER AND 2 1/2\" SAND BED FOR SLAB ON GRADE",
+    "UPPER 3'-0\" BELOW THE EXISTING SURFACE TO BE OVER-EXCAVATED AND RE-COMPACTED TO MINIMUM 90% RELATIVE COMPACTION PER ASTM D1557 AT MOISTURE CONTENTS 1% TO 3% ABOVE OPTIMUM MOISTURE.",
+    "REINFORCING STEEL SHALL CONFORM TO ASTM A615, GRADE 60, DEFORMED UNLESS NOTED OTHERWISE. WELDED WIRE FABRIC SHALL CONFORM TO ASTM A185 WELDED STEEL WIRE FABRIC UNLESS NOTED OTHERWISE. SPLICES SHALL BE CLASS \"B\" AND ALL HOOKS SHALL BE STANDARD, UNO.",
+    "ALL CONCRETE SHALL HAVE A MINIMUM COMPRESSIVE STRENGTH OF 2500 PSI AT 28 DAYS, UNLESS NOTED OTHERWISE.",
+    "A CHAMFER 3/4\" SHALL BE PROVIDED AT ALL EXPOSED EDGES OF CONCRETE, UNO, IN ACCORDANCE WITH ACI 301 SECTION 4.2.4.",
+    "DIMENSIONS SHOWN ARE EXACT MINIMUM PAD SIZES REQUIRED FOR EQUIPMENT LAYOUTS - CONTRACTOR MAY ROUND UP TO THE NEAREST FOOT (OR HALF FOOT) IF LEASE AREA AND SPACE PERMIT.",
+    "NEW AT&T 102\" X 72\" X 60\" W.U.C. (WALK UP CABINET) ON NEW CONCRETE PAD"
+  ],
+  "mat_layers": [
+    {
+      "layer": "single",
+      "direction": "each_way",
+      "bar_size": "#4",
+      "spacing": "12\"",
+      "end_condition": "turned_both_ends",
+      "turn_direction": "down",
+      "end_leg": "",
+      "verbatim": "6\" THICK CONCRETE SLAB WITH #4 REINFORCING BAR @ 12\" O.C. EACH WAY",
+      "evidence_view": "SECTION VIEW (DETAIL 1/S3)"
+    }
+  ],
+  "clear_cover": {
+    "top": "",
+    "bottom": "3\"",
+    "sides": "3\"",
+    "verbatim": [
+      "3\" MIN.",
+      "3\" MIN.",
+      "CONCRETE CAST AGAINST EARTH........3 IN."
+    ]
+  },
+  "edge_depth_total": "",
+  "edge_depth_chain": [
+    {
+      "dimension": "4\" MIN.",
+      "from_ref": "top_of_pad",
+      "to_ref": "grade"
+    },
+    {
+      "dimension": "1'-0\"",
+      "from_ref": "grade",
+      "to_ref": "bottom_of_edge"
+    }
+  ]
+}

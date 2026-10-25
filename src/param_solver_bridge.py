@@ -639,6 +639,45 @@ def _structured_pad_mats(layers: List[Dict[str, Any]], out: Dict[str, Any], prov
         ev["mats"] = "; ".join(f"{m.get('layer')}: {_layer_text(m)}" for m in layers)
 
 
+_PAD_DIM_QUALIFIER_RE = re.compile(r"\b(?:MIN|MAX|MINIMUM|MAXIMUM)\b|\u00b1|\+/-|\bAPPROX", re.I)
+_PAD_CHAIN_START, _PAD_CHAIN_END = "top_of_pad", "bottom_of_edge"
+
+
+def _pad_edge_chain(segments: Any) -> Tuple[Optional[float], str, Optional[str]]:
+    """(total_in, text, problem) for the edge dimension string. A total only
+    when the string runs unbroken from the top of the pad to the bottom of the
+    turned-down edge (each segment ends where the next starts) and every
+    dimension parses; otherwise (None, text, why). No string -> (None, "", None)."""
+    segs = [x for x in (segments or []) if isinstance(x, dict)]
+    if not segs:
+        return None, "", None
+    parts, total, problem = [], 0.0, None
+    for i, sg in enumerate(segs):
+        raw = sg.get("dimension")
+        if isinstance(raw, dict):
+            raw = raw.get("verbatim") or raw.get("value")
+        raw = str(raw or "").strip()
+        frm, to = str(sg.get("from_ref") or "unknown"), str(sg.get("to_ref") or "unknown")
+        parts.append(f"{raw} ({frm.replace('_', ' ')} to {to.replace('_', ' ')})")
+        v = _dim_in(_PAD_DIM_QUALIFIER_RE.sub("", raw).strip())
+        if v is None or v <= 0:
+            problem = problem or f"dimension {raw!r} does not parse"
+            continue
+        total += v
+        if i == 0 and frm != _PAD_CHAIN_START:
+            problem = problem or "the string does not start at the top of the pad"
+        if i > 0 and frm != str(segs[i - 1].get("to_ref") or ""):
+            problem = problem or "the dimensions do not join end to end"
+        if frm in ("other", "unknown") or to in ("other", "unknown"):
+            problem = problem or "a dimension's end lines are not identified"
+    if str(segs[-1].get("to_ref") or "") != _PAD_CHAIN_END:
+        problem = problem or "the string does not reach the bottom of the edge"
+    text = " + ".join(parts)
+    if problem:
+        return None, text, problem
+    return total, f"{text} = {total:g}\"", None
+
+
 def _structured_pad_ends(params: Dict[str, Any], layers: List[Dict[str, Any]], out: Dict[str, Any],
                          prov: Dict[str, str], ev: Dict[str, str], review: List[str]) -> bool:
     """H from structured layers. Returns True when any mat end is turned.
@@ -648,6 +687,7 @@ def _structured_pad_ends(params: Dict[str, Any], layers: List[Dict[str, Any]], o
     leg = total - 6"), established only by:
       * `edge_depth_total` dimensioned as the full depth, or
       * a flat (full-depth) edge: the depth there IS the stated pad thickness,
+      * an unbroken `edge_depth_chain` (top of pad -> bottom of edge), summed,
       * or every turned layer's own dimensioned leg (`end_leg`).
     Otherwise the structure is withheld for the estimator, as before.
     """
@@ -682,9 +722,27 @@ def _structured_pad_ends(params: Dict[str, Any], layers: List[Dict[str, Any]], o
 
     total = _dim_in(params.get("edge_depth_total"))
     edge = str(params.get("edge_condition") or "").strip().lower()
+    chain, chain_text, chain_problem = _pad_edge_chain(params.get("edge_depth_chain"))
+    if chain_problem:
+        review.append(f"edge dimension string not used: {chain_problem}")
+    if total is not None and total > 0 and chain is not None and abs(total - chain) > 1e-6:
+        prov["hooked_edge_depth_in"] = "UNRESOLVED"
+        out["_withhold"] = (f"the total edge depth {params.get('edge_depth_total')} disagrees with the edge "
+                            f"dimension string {chain_text}: hook legs cannot be calculated")
+        review.append(f"edge depth conflict: {params.get('edge_depth_total')} vs {chain_text} — estimator review")
+        return True
     if total is not None and total > 0:
         out["hooked_edge_depth_in"], prov["hooked_edge_depth_in"] = total, "OBSERVED"
         ev["hooked_edge_depth_in"] = f"total edge depth {params.get('edge_depth_total')}"
+    elif chain is not None:
+        # MAT_HOOK_LEG_FROM_EDGE_DEPTH: the depth is the drawn geometry, here an
+        # unbroken dimension string from the top of the pad to the bottom of
+        # the edge (e.g. 4" MIN + 1'-0" = 16").
+        out["hooked_edge_depth_in"], prov["hooked_edge_depth_in"] = chain, "OBSERVED"
+        ev["hooked_edge_depth_in"] = f"edge dimension string {chain_text}"
+        if _PAD_DIM_QUALIFIER_RE.search(chain_text):
+            review.append(f"total edge depth from dimensions marked MIN/MAX ({chain_text}): hook legs use "
+                          f"the drawn values — confirm")
     elif edge == "flat" and prov.get("T_in") == "OBSERVED":
         out["hooked_edge_depth_in"], prov["hooked_edge_depth_in"] = out["T_in"], "OBSERVED"
         ev["hooked_edge_depth_in"] = (f"flat full-depth edge: total depth at the turn = pad thickness "

@@ -299,6 +299,22 @@ PAD_CLEAR_COVER = {
     },
     "required": ["top", "bottom", "sides", "verbatim"],
 }
+# One dimension of a continuous dimension string drawn at the turned-down
+# edge (2026-10-24). The bridge sums the string to the total edge depth only
+# when it runs unbroken from the top of the pad to the bottom of the edge.
+PAD_EDGE_DEPTH_SEGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "dimension": {**DIM, "description": "one dimension exactly as drawn, e.g. \"6\\\"\" or \"1'-6\\\" MIN\""},
+        "from_ref": {"type": "string", "enum": ["top_of_pad", "grade", "slab_underside", "other", "unknown"],
+                     "description": "the line this dimension starts at (upper end)"},
+        "to_ref": {"type": "string", "enum": ["grade", "slab_underside", "bottom_of_edge", "other", "unknown"],
+                   "description": "the line this dimension ends at (lower end)"},
+    },
+    "required": ["dimension", "from_ref", "to_ref"],
+}
+
 # Mirrors vistadetail EquipmentPadTemplate inputs, with verbatim evidence.
 
 EQUIPMENT_PAD = _schema(
@@ -339,6 +355,15 @@ EQUIPMENT_PAD = _schema(
             "description": "TOTAL concrete depth at the pad edge where the mat bars turn, only "
                            "when dimensioned as the full depth there; empty otherwise (a depth "
                            "below the slab is NOT the total depth)",
+        },
+        "edge_depth_chain": {
+            "type": "array", "items": PAD_EDGE_DEPTH_SEGMENT,
+            "description": "when the depth at the turned-down edge is drawn as a STRING of stacked "
+                           "vertical dimensions (e.g. 6\" from the top of the pad to grade, then "
+                           "1'-6\" MIN from grade to the bottom of the edge), each dimension of that one "
+                           "string in order from the top down, with the lines it runs between; empty "
+                           "if the edge depth is a single dimension or not drawn. Never mix in widths, "
+                           "the slab thickness from another place, or covers",
         },
     },
     ["pad_length", "pad_width", "pad_thickness", "mats", "edge_condition"],
