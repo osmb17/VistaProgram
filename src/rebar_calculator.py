@@ -1673,11 +1673,15 @@ def _open_unsupported_lengths(entry: Dict[str, Any], callout: Dict[str, Any],
             bar["quantity"] = None
             _flag(bar, "count_basis_not_on_view")
         src = (prov.get("length") or {}).get("source", "calculated")
+        # A vertical bar's run is a height. In a section view (no structure
+        # length) without a stated height, thickness/width are cross-section
+        # sizes, so no length can be calculated for it.
+        vertical_open = vertical and (height_missing or (length_missing and not height_keys))
         if "dim_b" in symbolic:
             prov["length"] = {"source": "symbolic_unresolved", "expression": symbolic["dim_b"],
                               "evidence": callout.get("evidence_text")}
             _flag(bar, "symbolic_length_unresolved")
-        elif src != "calculated" or not ((runs_along and length_missing) or (vertical and height_missing)):
+        elif src != "calculated" or not ((runs_along and length_missing) or vertical_open):
             continue
         else:
             prov["length"] = {"source": "not_on_view",

@@ -2200,9 +2200,15 @@ def _flag_same_callout_in_other_views(records: List[BarRecord]) -> List[BarRecor
         views = {str(r.structure_ref or r.structure_label or "") for r in rows}
         if len(views) < 2:
             continue
+        # The same callout read differently in the two views is an AI
+        # disagreement: name the fields so the estimator sees it.
+        differ = [f for f in ("quantity", "bar_shape", "dim_a", "dim_b", "dim_g")
+                  if len({str(getattr(r, f, None) or "") for r in rows}) > 1]
         for r in rows:
             others = sorted(v for v in views if v != str(r.structure_ref or r.structure_label or ""))
             token = "same_callout_in_other_view: " + "; ".join(others)
+            if differ:
+                token += " (read differently: " + ", ".join(differ) + ")"
             r.needs_review = True
             r.needs_review_reason = (f"{r.needs_review_reason} {token}".strip()
                                      if token not in (r.needs_review_reason or "") else r.needs_review_reason)

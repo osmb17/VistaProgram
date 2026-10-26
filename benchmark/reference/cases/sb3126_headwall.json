@@ -1,0 +1,211 @@
+{
+ "case_id": "SB3126_HEADWALL",
+ "title": "Bella Vista low-water crossing: slab, headwall and curb (SB3126)",
+ "pdf": "data/gold/clean_examples/SB3126 - SLAB & HEADWALL DETAILS.pdf",
+ "prediction_pages": [
+  2
+ ],
+ "prediction_note": "Page 2 = the engineer's sections (B-B, C-C, Detail 1, slab schedule). Only this page is given to PRO.",
+ "reference_pages": [
+  1
+ ],
+ "reference": {
+  "fixture": "benchmark/expected/sb3126_reference.json",
+  "reader": "benchmark.reference.asa_barlist.read_asa_barlist",
+  "status": "ESTIMATOR_SHOP_BARLIST_NOT_DANE_APPROVED"
+ },
+ "drawing_variables": [
+  {
+   "name": "L",
+   "value": "22'-0\"",
+   "evidence": "SLAB DIMENSIONS & REINFORCING SCHEDULE: \"L\" 22'-0\"",
+   "scope": {
+    "kind": "structure",
+    "refs": [
+     "SLAB DIMENSIONS & REINFORCING SCHEDULE"
+    ]
+   }
+  },
+  {
+   "name": "T",
+   "value": "12\"",
+   "evidence": "SLAB DIMENSIONS & REINFORCING SCHEDULE: \"T\" 12\"",
+   "scope": {
+    "kind": "structure",
+    "refs": [
+     "SLAB DIMENSIONS & REINFORCING SCHEDULE"
+    ]
+   }
+  }
+ ],
+ "reference_variables_note": "The shop barlist states HEADWALL L = 21-5 (item 0008); the engineering page defines \"L\" only in the slab schedule (22'-0\"). The sections that use \"L\" (B-B, C-C) do not say which applies.",
+ "associations": [
+  {
+   "id": "tow_bar",
+   "items": [
+    "0031"
+   ],
+   "bar_size": "#8",
+   "views": [
+    "SECTION B-B",
+    "SECTION C-C"
+   ],
+   "formula": "\"L\"-6\"",
+   "drawing_callouts": [
+    "#8 CONT (L=\"L\"-6\")"
+   ]
+  },
+  {
+   "id": "over_culvert",
+   "items": [
+    "0022"
+   ],
+   "bar_size": "#8",
+   "views": [
+    "SECTION C-C"
+   ],
+   "drawing_callouts": [
+    "#8 CONT (TOTAL 3)"
+   ]
+  },
+  {
+   "id": "curb_horiz",
+   "items": [
+    "0046",
+    "0047"
+   ],
+   "bar_size": "#6",
+   "views": [
+    "SECTION B-B",
+    "SECTION C-C"
+   ],
+   "drawing_callouts": [
+    "#6 CONT (BETWEEN CURB GA"
+   ]
+  },
+  {
+   "id": "wall_each_way",
+   "items": [
+    "0024",
+    "0025",
+    "0026",
+    "0027",
+    "0028",
+    "0029"
+   ],
+   "bar_size": "#6",
+   "views": [
+    "SECTION B-B",
+    "SECTION C-C"
+   ],
+   "note": "the each-way callout covers horizontals (0024-0029) and verticals; verticals are associated with the FULL HT callout",
+   "drawing_callouts": [
+    "#6 @ 12\" MAX EACH WAY"
+   ]
+  },
+  {
+   "id": "wall_vert_hooked",
+   "items": [
+    "0011",
+    "0012",
+    "0013",
+    "0014",
+    "0015",
+    "0016",
+    "0017",
+    "0018",
+    "0019",
+    "0020"
+   ],
+   "bar_size": "#6",
+   "views": [
+    "SECTION B-B",
+    "SECTION C-C"
+   ],
+   "note": "the elevation that sets each mark's height (611-620) is on the reference page only",
+   "drawing_callouts": [
+    "#6 1'-6\" FULL HT.",
+    "#6 FULL HT. 1'-6\"",
+    "#6 FULL HT. @ 12\" 1'-6\""
+   ]
+  },
+  {
+   "id": "curb_dowels",
+   "items": [
+    "0045"
+   ],
+   "bar_size": "#6",
+   "views": [
+    "SECTION B-B",
+    "SECTION C-C"
+   ],
+   "note": "B-B reads 1'-6\" + 1'-5\", C-C reads 1'-3\" + 1'-6\"; reference 623 is B 1-6, C 1-5",
+   "drawing_callouts": [
+    "@ 18\""
+   ]
+  },
+  {
+   "id": "slab_a_bars",
+   "items": [
+    "0036"
+   ],
+   "bar_size": "#10",
+   "views": [
+    "SLAB DIMENSIONS & REINFORCING SCHEDULE"
+   ],
+   "drawing_callouts": [
+    "#10 @ 6\""
+   ]
+  },
+  {
+   "id": "slab_ew",
+   "items": [
+    "0037",
+    "0042",
+    "0043"
+   ],
+   "bar_size": "#5",
+   "views": [
+    "DETAIL 1"
+   ],
+   "drawing_callouts": [
+    "#5 @ 12\" EACH WAY"
+   ]
+  },
+  {
+   "id": "footing_longl",
+   "items": [
+    "0004"
+   ],
+   "on_prediction_pages": false
+  },
+  {
+   "id": "footing_stirrups",
+   "items": [
+    "0005"
+   ],
+   "on_prediction_pages": false
+  },
+  {
+   "id": "bury_bars",
+   "items": [
+    "0034"
+   ],
+   "on_prediction_pages": false
+  },
+  {
+   "id": "top_support",
+   "items": [
+    "0039"
+   ],
+   "on_prediction_pages": false
+  },
+  {
+   "id": "standees",
+   "items": [
+    "0040"
+   ],
+   "on_prediction_pages": false
+  }
+ ]
+}
