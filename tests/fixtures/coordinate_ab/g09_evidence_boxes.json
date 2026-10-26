@@ -1,0 +1,48 @@
+{
+ "source": "A/B live runs 2026-10-26, same code dfc841d; old = 7900px encoder (API rescaled), new = budget encoder",
+ "page_raster": [
+  2158,
+  2362
+ ],
+ "sent_image": {
+  "old": {
+   "w": 2158,
+   "h": 2362
+  },
+  "new": {
+   "w": 1813,
+   "h": 1985
+  }
+ },
+ "evidence_boxes": {
+  "34 MK 810 @12 (T)": {
+   "old": [
+    995.0,
+    380.0,
+    40.0,
+    270.0
+   ],
+   "new": [
+    1164.0,
+    446.0,
+    47.0,
+    315.0
+   ]
+  },
+  "34 MK 810 @12 (B)": {
+   "old": [
+    1132.0,
+    380.0,
+    40.0,
+    270.0
+   ],
+   "new": [
+    1323.0,
+    446.0,
+    47.0,
+    315.0
+   ]
+  }
+ },
+ "visual_check": "new boxes contain the callout text; old boxes point beside it (Claude outputs/coordinate_ab_2026-10-26/bbox_old_vs_new.png)"
+}

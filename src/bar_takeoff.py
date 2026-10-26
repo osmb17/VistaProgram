@@ -2212,6 +2212,28 @@ def _flag_same_callout_in_other_views(records: List[BarRecord]) -> List[BarRecor
             r.needs_review = True
             r.needs_review_reason = (f"{r.needs_review_reason} {token}".strip()
                                      if token not in (r.needs_review_reason or "") else r.needs_review_reason)
+    # Rows without drawn callout text (engine-solved rows) that are identical in
+    # every fabrication field but come from two views of one page: one structure
+    # extracted twice (1/S3 plan "1/S3" and "Detail 1/S3" both solved). Flagged,
+    # not merged; the estimator removes the copy.
+    twins: Dict[Tuple[Any, ...], List[BarRecord]] = {}
+    for r in records:
+        mark = str(r.bar_mark or "").strip()
+        if str(r.evidence_text or "").strip() or not mark or mark.upper() == "AUTO" or not r.bar_size:
+            continue
+        key = (r.page_number, mark, str(r.bar_size), str(r.quantity), str(r.dim_a), str(r.dim_b),
+               str(r.dim_g), str(r.cut_length))
+        twins.setdefault(key, []).append(r)
+    for rows in twins.values():
+        views = {str(r.structure_ref or r.structure_label or "") for r in rows}
+        if len(views) < 2:
+            continue
+        for r in rows:
+            others = sorted(v for v in views if v != str(r.structure_ref or r.structure_label or ""))
+            token = "identical_row_in_other_view: " + "; ".join(others)
+            r.needs_review = True
+            if token not in (r.needs_review_reason or ""):
+                r.needs_review_reason = f"{r.needs_review_reason or ''} {token}".strip()
     return records
 
 

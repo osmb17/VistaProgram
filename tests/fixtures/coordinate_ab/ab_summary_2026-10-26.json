@@ -1,0 +1,594 @@
+{
+ "G06_old": {
+  "calls": 4,
+  "max_image": [
+   2481,
+   3508
+  ],
+  "input_tokens": 29189,
+  "output_tokens": 4612,
+  "secs": 56,
+  "rows": 0,
+  "families": [],
+  "bbox_text": null,
+  "engine_review": [
+   [
+    "ENGINE_REFUSED",
+    "CAGE_DRILLED_PIER",
+    "dimension authority: cage_depth_ft is in CONFLICT (2 different design dimension values: [10.0, 11.0]); no value chosen"
+   ]
+  ],
+  "score": {
+   "exit": 1,
+   "tail": [
+    "FAIL  classic_barlist.json missing: the Classic cage engine produced no rows for this run"
+   ]
+  }
+ },
+ "G06_new": {
+  "calls": 4,
+  "max_image": [
+   1595,
+   2256
+  ],
+  "input_tokens": 28661,
+  "output_tokens": 4403,
+  "secs": 64,
+  "rows": 3,
+  "families": [
+   [
+    "400",
+    "#4",
+    "1",
+    "spiral",
+    "9-7",
+    "2-0",
+    "",
+    "270-2"
+   ],
+   [
+    "401",
+    "#4",
+    "2",
+    "u_bar",
+    "1-0",
+    "1-11",
+    "1-0",
+    "3-11"
+   ],
+   [
+    "S400",
+    "#4",
+    "18",
+    "straight",
+    "",
+    "9-7",
+    "",
+    "9-7"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  },
+  "score": {
+   "exit": 1,
+   "tail": [
+    "PASS  401 flagged: company standard         True",
+    "PASS  source_details stored as text         {'Top view plus broken elevation on the same sheet; base plate detail referenced (SEE DETAIL) but not shown'}",
+    "48/52 checks passed; FAILED: ['400 length', 'total weight', 'input spiral_end_turns', 'provenance spiral_end_turns OBSERVED']"
+   ]
+  }
+ },
+ "G07_old": {
+  "calls": 4,
+  "max_image": [
+   2481,
+   3508
+  ],
+  "input_tokens": 32787,
+  "output_tokens": 5475,
+  "secs": 62,
+  "rows": 3,
+  "families": [
+   [
+    "400",
+    "#4",
+    "7",
+    "closed_tie",
+    "2-0",
+    "1-6",
+    "",
+    "7-8"
+   ],
+   [
+    "401",
+    "#4",
+    "2",
+    "u_bar",
+    "2-0",
+    "2-9",
+    "2-0",
+    "6-9"
+   ],
+   [
+    "S600",
+    "#6",
+    "12",
+    "straight",
+    "",
+    "4-9",
+    "",
+    "4-9"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  },
+  "score": {
+   "exit": 1,
+   "tail": [
+    "PASS  AUTH  barlist.csv rows match the Classic rows                                                              ['400', '401', 'S600']",
+    "PASS  AUTH  every row needs review                                                                               {'400': 'True', '401': 'True', 'S600': 'True'}",
+    "38/42 checks passed; FAILED: ['DANE*:stirrup legs 2\\'-0\" x 2\\'-0\" (observed only)', 'DANE*:stirrup 8\\'-8\" = 4 x 2\\'-0\" + 2 x 4\" ears (Dane: 4\" ears; engine default, UNRESOLVED)', 'DRAW:input section_depth_in = 30.0', 'DRAW:total weight 135.2 lb (engine, these inputs)']"
+   ]
+  }
+ },
+ "G07_new": {
+  "calls": 4,
+  "max_image": [
+   1595,
+   2256
+  ],
+  "input_tokens": 32105,
+  "output_tokens": 5159,
+  "secs": 74,
+  "rows": 3,
+  "families": [
+   [
+    "400",
+    "#4",
+    "7",
+    "closed_tie",
+    "2-0",
+    "1-6",
+    "",
+    "7-8"
+   ],
+   [
+    "401",
+    "#4",
+    "2",
+    "u_bar",
+    "2-0",
+    "2-9",
+    "2-0",
+    "6-9"
+   ],
+   [
+    "S600",
+    "#6",
+    "12",
+    "straight",
+    "",
+    "4-9",
+    "",
+    "4-9"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  },
+  "score": {
+   "exit": 1,
+   "tail": [
+    "PASS  AUTH  barlist.csv rows match the Classic rows                                                              ['400', '401', 'S600']",
+    "PASS  AUTH  every row needs review                                                                               {'400': 'True', '401': 'True', 'S600': 'True'}",
+    "38/42 checks passed; FAILED: ['DANE*:stirrup legs 2\\'-0\" x 2\\'-0\" (observed only)', 'DANE*:stirrup 8\\'-8\" = 4 x 2\\'-0\" + 2 x 4\" ears (Dane: 4\" ears; engine default, UNRESOLVED)', 'DRAW:input section_depth_in = 30.0', 'DRAW:total weight 135.2 lb (engine, these inputs)']"
+   ]
+  }
+ },
+ "G09_old": {
+  "calls": 4,
+  "max_image": [
+   2158,
+   2362
+  ],
+  "input_tokens": 26313,
+  "output_tokens": 12318,
+  "secs": 137,
+  "rows": 14,
+  "families": [
+   [
+    "512",
+    "#5",
+    "",
+    "u_bar",
+    "",
+    "",
+    "",
+    ""
+   ],
+   [
+    "810",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-4",
+    "",
+    "15-4"
+   ],
+   [
+    "810",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-4",
+    "",
+    "15-4"
+   ],
+   [
+    "811",
+    "#8",
+    "16",
+    "straight",
+    "",
+    "33-1",
+    "",
+    "33-1"
+   ],
+   [
+    "811",
+    "#8",
+    "16",
+    "straight",
+    "",
+    "33-1",
+    "",
+    "33-1"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "3-0",
+    "",
+    "3-0"
+   ],
+   [
+    "auto",
+    "#5",
+    "",
+    "straight",
+    "",
+    "15-4",
+    "",
+    "15-4"
+   ],
+   [
+    "auto",
+    "#6",
+    "32",
+    "u_bar",
+    "0-9",
+    "8-0",
+    "0-9",
+    "9-2"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  }
+ },
+ "G09_new": {
+  "calls": 4,
+  "max_image": [
+   1813,
+   1985
+  ],
+  "input_tokens": 25747,
+  "output_tokens": 12252,
+  "secs": 133,
+  "rows": 14,
+  "families": [
+   [
+    "512",
+    "#5",
+    "",
+    "u_bar",
+    "",
+    "",
+    "",
+    ""
+   ],
+   [
+    "615",
+    "#6",
+    "96",
+    "u_bar",
+    "",
+    "96-2",
+    "",
+    "96-2"
+   ],
+   [
+    "810",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-4",
+    "",
+    "15-4"
+   ],
+   [
+    "810",
+    "#8",
+    "34",
+    "u_bar",
+    "1-0",
+    "15-4",
+    "1-0",
+    "16-10"
+   ],
+   [
+    "811",
+    "#8",
+    "16",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "811",
+    "#8",
+    "16",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "813",
+    "#8",
+    "3",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "814",
+    "#8",
+    "34",
+    "straight",
+    "",
+    "15-2",
+    "",
+    "15-2"
+   ],
+   [
+    "auto",
+    "#5",
+    "",
+    "straight",
+    "",
+    "15-4",
+    "",
+    "15-4"
+   ],
+   [
+    "auto",
+    "#6",
+    "32",
+    "straight",
+    "",
+    "8-0",
+    "",
+    "8-0"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  }
+ },
+ "1S3_old": {
+  "calls": 7,
+  "max_image": [
+   2400,
+   3300
+  ],
+  "input_tokens": 48381,
+  "output_tokens": 14014,
+  "secs": 154,
+  "rows": 4,
+  "families": [
+   [
+    "400",
+    "#4",
+    "4",
+    "u_bar",
+    "0-10",
+    "8-0",
+    "0-10",
+    "9-6"
+   ],
+   [
+    "400",
+    "#4",
+    "4",
+    "u_bar",
+    "0-10",
+    "8-0",
+    "0-10",
+    "9-6"
+   ],
+   [
+    "401",
+    "#4",
+    "8",
+    "u_bar",
+    "0-10",
+    "3-7",
+    "0-10",
+    "5-1"
+   ],
+   [
+    "401",
+    "#4",
+    "8",
+    "u_bar",
+    "0-10",
+    "3-7",
+    "0-10",
+    "5-1"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  }
+ },
+ "1S3_new": {
+  "calls": 5,
+  "max_image": [
+   1753,
+   773
+  ],
+  "input_tokens": 30879,
+  "output_tokens": 7720,
+  "secs": 105,
+  "rows": 2,
+  "families": [
+   [
+    "400",
+    "#4",
+    "4",
+    "u_bar",
+    "0-10",
+    "8-0",
+    "0-10",
+    "9-6"
+   ],
+   [
+    "401",
+    "#4",
+    "8",
+    "u_bar",
+    "0-10",
+    "3-7",
+    "0-10",
+    "5-1"
+   ]
+  ],
+  "bbox_text": {
+   "rows_checked": 0
+  }
+ }
+}
