@@ -37,14 +37,38 @@ logger = logging.getLogger(__name__)
 RESAMPLE_LANCZOS = Image.Resampling.LANCZOS
 
 
-def _shrink_if_needed(img: Image.Image, max_dim: int = 7900) -> Image.Image:
+# The model answers in the pixel frame of the image AS THE API PRESENTS IT.
+# Measured 2026-10-26 (claude-opus-5-5, benchmark/... frame probe): images up to
+# 2560 px on the long edge and ~3.7 MP reach the model unchanged and boxes come
+# back in sent-image pixels (scale 1.000); larger images are downscaled by the
+# API (7900x5266 -> ~2370x1574, 4000x1000 -> 2560x640) and boxes come back in
+# THAT frame, which the old code read as the 7900 px frame (SB3126 Detail 1
+# crop landed in the top-left corner). Encoding within the budget makes the
+# encoded frame and the model's frame the same image, so every box transform
+# below stays exact. Override per deployment with the env vars.
+MODEL_IMAGE_MAX_EDGE = int(os.getenv("VISTA_MODEL_IMAGE_MAX_EDGE", "2560"))
+MODEL_IMAGE_MAX_PIXELS = int(os.getenv("VISTA_MODEL_IMAGE_MAX_PIXELS", "3600000"))
+
+
+def model_view_size(w: int, h: int, max_dim: Optional[int] = None,
+                    max_pixels: Optional[int] = None) -> tuple[int, int]:
+    """Largest size <= (w, h), same aspect ratio, inside the model image budget."""
+    max_dim = MODEL_IMAGE_MAX_EDGE if max_dim is None else max_dim
+    max_pixels = MODEL_IMAGE_MAX_PIXELS if max_pixels is None else max_pixels
+    if w <= 0 or h <= 0:
+        raise ValueError(f"invalid image size {w}x{h}")
+    scale = min(1.0, max_dim / float(max(w, h)), (max_pixels / float(w * h)) ** 0.5)
+    if scale >= 1.0:
+        return w, h
+    return max(1, int(w * scale)), max(1, int(h * scale))
+
+
+def _shrink_if_needed(img: Image.Image, max_dim: Optional[int] = None,
+                      max_pixels: Optional[int] = None) -> Image.Image:
     w, h = img.size
-    m = max(w, h)
-    if m <= max_dim:
+    new_w, new_h = model_view_size(w, h, max_dim, max_pixels)
+    if (new_w, new_h) == (w, h):
         return img
-    scale = max_dim / float(m)
-    new_w = int(w * scale)
-    new_h = int(h * scale)
     return img.resize((new_w, new_h), RESAMPLE_LANCZOS)
 
 
@@ -691,6 +715,11 @@ class ClaudeExtractor:
                 encoded_w, encoded_h = _enc.size
         except Exception as exc:
             raise ValueError("Cannot establish encoded image coordinate frame") from exc
+        if model_view_size(encoded_w, encoded_h) != (encoded_w, encoded_h):
+            # The API would rescale this image and answer in a frame we cannot
+            # see: refuse rather than map boxes through the wrong scale.
+            raise ValueError(f"encoded image {encoded_w}x{encoded_h} exceeds the model image budget "
+                             f"({MODEL_IMAGE_MAX_EDGE}px, {MODEL_IMAGE_MAX_PIXELS}px^2)")
 
         encoded_frame = Frame(
             f"{slug}:encoded", encoded_w, encoded_h, "API_ENCODED_PIXELS", caller_frame,
@@ -702,7 +731,9 @@ class ClaudeExtractor:
             normalized = transform_payload(payload, encoded_frame, caller_frame,
                                            strict=True, diagnostics=events)
             self._write_debug_file(f"calls/{slug}/coordinate_boxes.json", json.dumps({
-                "assumption": "model pixel boxes refer to the exact encoded image",
+                "assumption": ("model pixel boxes refer to the exact encoded image; the encoder keeps "
+                               f"images within {MODEL_IMAGE_MAX_EDGE}px / {MODEL_IMAGE_MAX_PIXELS}px^2 so the "
+                               "API does not rescale them"),
                 "encoded_frame": encoded_frame.to_dict(), "boxes": events,
             }, indent=2))
             self._write_debug_file(f"calls/{slug}/response_normalized.json",

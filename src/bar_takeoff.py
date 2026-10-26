@@ -2381,9 +2381,10 @@ def _extract_per_structure_crops(
 
     Coordinate system note:
     - PAGE_MAP_PROMPT asks Claude to return bboxes in pixels from the top-left
-      of the image it received.  _encode_image_for_api() only shrinks images
-      that exceed 7900 px on the long edge; standard 300-DPI letter-size pages
-      are ~2550×3300 px and are never shrunk, so bboxes are in full-page coords.
+      of the image it received. _encode_image_for_api() keeps every image inside
+      the model image budget (llm_claude.MODEL_IMAGE_MAX_EDGE / _PIXELS) so the
+      API does not rescale it, and ClaudeExtractor._call maps the boxes from
+      that encoded frame into this page image's frame before they reach here.
     """
     W, H = page_img.size
 

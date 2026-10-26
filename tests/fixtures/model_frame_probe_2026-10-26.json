@@ -1,0 +1,281 @@
+{
+ "model": "claude-opus-5-5",
+ "date": "2026-10-26",
+ "runs": [
+  {
+   "sent": [
+    7900,
+    5266
+   ],
+   "true_box": [
+    4740,
+    3686,
+    5530,
+    4212
+   ],
+   "model": {
+    "x0": 1415,
+    "y0": 1102,
+    "x1": 1652,
+    "y1": 1260,
+    "w": 2370,
+    "h": 1574
+   },
+   "scale_x": 0.2986,
+   "scale_y": 0.2991,
+   "reported_over_sent_w": 0.3,
+   "reported_over_sent_h": 0.2989,
+   "input_tokens": 4846
+  },
+  {
+   "sent": [
+    5266,
+    7900
+   ],
+   "true_box": [
+    3159,
+    5530,
+    3686,
+    6320
+   ],
+   "model": {
+    "x0": 959,
+    "y0": 1678,
+    "x1": 1119,
+    "y1": 1918,
+    "w": 1600,
+    "h": 2400
+   },
+   "scale_x": 0.3036,
+   "scale_y": 0.3035,
+   "reported_over_sent_w": 0.3038,
+   "reported_over_sent_h": 0.3038,
+   "input_tokens": 4846
+  },
+  {
+   "sent": [
+    4000,
+    1000
+   ],
+   "true_box": [
+    2400,
+    700,
+    2800,
+    800
+   ],
+   "model": {
+    "x0": 1546,
+    "y0": 451,
+    "x1": 1804,
+    "y1": 516,
+    "w": 2560,
+    "h": 642
+   },
+   "scale_x": 0.6442,
+   "scale_y": 0.6447,
+   "reported_over_sent_w": 0.64,
+   "reported_over_sent_h": 0.642,
+   "input_tokens": 2202
+  },
+  {
+   "sent": [
+    2576,
+    1717
+   ],
+   "true_box": [
+    1545,
+    1201,
+    1803,
+    1373
+   ],
+   "model": {
+    "x0": 1411,
+    "y0": 1097,
+    "x1": 1647,
+    "y1": 1254,
+    "w": 2364,
+    "h": 1568
+   },
+   "scale_x": 0.9134,
+   "scale_y": 0.9134,
+   "reported_over_sent_w": 0.9177,
+   "reported_over_sent_h": 0.9132,
+   "input_tokens": 4846
+  },
+  {
+   "sent": [
+    1568,
+    1045
+   ],
+   "true_box": [
+    940,
+    731,
+    1097,
+    836
+   ],
+   "model": {
+    "x0": 940,
+    "y0": 731,
+    "x1": 1098,
+    "y1": 837,
+    "w": 1560,
+    "h": 1040
+   },
+   "scale_x": 1.0005,
+   "scale_y": 1.0006,
+   "reported_over_sent_w": 0.9949,
+   "reported_over_sent_h": 0.9952,
+   "input_tokens": 2214
+  },
+  {
+   "sent": [
+    1000,
+    700
+   ],
+   "true_box": [
+    600,
+    489,
+    700,
+    560
+   ],
+   "model": {
+    "x0": 600,
+    "y0": 489,
+    "x1": 701,
+    "y1": 561,
+    "w": 1000,
+    "h": 682
+   },
+   "scale_x": 1.0008,
+   "scale_y": 1.001,
+   "reported_over_sent_w": 1.0,
+   "reported_over_sent_h": 0.9743,
+   "input_tokens": 986
+  },
+  {
+   "sent": [
+    2300,
+    1533
+   ],
+   "true_box": [
+    1380,
+    1073,
+    1610,
+    1226
+   ],
+   "model": {
+    "x0": 1380,
+    "y0": 1073,
+    "x1": 1611,
+    "y1": 1227,
+    "w": 2304,
+    "h": 1536
+   },
+   "scale_x": 1.0003,
+   "scale_y": 1.0004,
+   "reported_over_sent_w": 1.0017,
+   "reported_over_sent_h": 1.002,
+   "input_tokens": 4651
+  },
+  {
+   "sent": [
+    1533,
+    2300
+   ],
+   "true_box": [
+    919,
+    1610,
+    1073,
+    1840
+   ],
+   "model": {
+    "x0": 919,
+    "y0": 1610,
+    "x1": 1074,
+    "y1": 1841,
+    "w": 1536,
+    "h": 2304
+   },
+   "scale_x": 1.0005,
+   "scale_y": 1.0003,
+   "reported_over_sent_w": 1.002,
+   "reported_over_sent_h": 1.0017,
+   "input_tokens": 4651
+  },
+  {
+   "sent": [
+    2364,
+    1568
+   ],
+   "true_box": [
+    1418,
+    1097,
+    1654,
+    1254
+   ],
+   "model": {
+    "x0": 1418,
+    "y0": 1097,
+    "x1": 1655,
+    "y1": 1255,
+    "w": 2366,
+    "h": 1560
+   },
+   "scale_x": 1.0003,
+   "scale_y": 1.0004,
+   "reported_over_sent_w": 1.0008,
+   "reported_over_sent_h": 0.9949,
+   "input_tokens": 4846
+  },
+  {
+   "sent": [
+    2560,
+    640
+   ],
+   "true_box": [
+    1536,
+    448,
+    1792,
+    512
+   ],
+   "model": {
+    "x0": 1536,
+    "y0": 448,
+    "x1": 1793,
+    "y1": 513,
+    "w": 2560,
+    "h": 640
+   },
+   "scale_x": 1.0003,
+   "scale_y": 1.001,
+   "reported_over_sent_w": 1.0,
+   "reported_over_sent_h": 1.0,
+   "input_tokens": 2202
+  },
+  {
+   "sent": [
+    2000,
+    1800
+   ],
+   "true_box": [
+    1200,
+    1260,
+    1400,
+    1440
+   ],
+   "model": {
+    "x0": 1200,
+    "y0": 1260,
+    "x1": 1401,
+    "y1": 1441,
+    "w": 2000,
+    "h": 1806
+   },
+   "scale_x": 1.0004,
+   "scale_y": 1.0004,
+   "reported_over_sent_w": 1.0,
+   "reported_over_sent_h": 1.0033,
+   "input_tokens": 4766
+  }
+ ]
+}

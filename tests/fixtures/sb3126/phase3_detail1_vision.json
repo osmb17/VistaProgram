@@ -1,0 +1,127 @@
+{
+ "source": "live Opus 5.5 run 2026-10-26 (branch pro/headwall-sb3126-phase3), page-2-only harness input",
+ "page_map_detail1": {
+  "model_box": [
+   220,
+   1040,
+   880,
+   310
+  ],
+  "encoded_size": {
+   "w": 2323,
+   "h": 1549
+  }
+ },
+ "detail1_crop": {
+  "offset": [
+   982,
+   4794
+  ],
+  "size": [
+   4171,
+   1520
+  ]
+ },
+ "structures": [
+  {
+   "structure_ref": "Detail 1 (B0-13 / 13-1)",
+   "structure_label": "Detail 1 - Slab edge thickening (begin/end slab) over 2\" expanded polystyrene",
+   "element_type": "slab",
+   "plan_view_ref": null,
+   "governing_detail_ref": "Detail 1",
+   "section_ref": "B0-13 / 13-1",
+   "source_details": "Detail 1",
+   "dimensions": {
+    "length": null,
+    "width": null,
+    "thickness": null,
+    "footing_extension": "2-0"
+   },
+   "rebar_callouts": [
+    {
+     "bar_size": "#5",
+     "quantity": null,
+     "spacing": "12in",
+     "spacing_direction": "each way",
+     "location": "top mat",
+     "bar_type": "grid",
+     "bar_marks": [],
+     "shape_type": "straight",
+     "bend_chart_type": null,
+     "dim_a": null,
+     "dim_b": null,
+     "dim_c": null,
+     "dim_g": null,
+     "hoop_od_in": null,
+     "lap_length_in": null,
+     "table_family": null,
+     "family_source": "section_callout",
+     "notes": "Top mat #5 @ 12\" each way. The leaders point to both the top longitudinal bar and the top transverse bars (dots). There is 2\" clear cover to the finished surface and 2\" clear at all edges (typ). The slab length and width are not shown on this detail. The slab thickness 'T' is variable and is not given numerically.",
+     "evidence_text": "#5 @ 12\" EACH WAY",
+     "row_bbox": [
+      1105,
+      65,
+      215,
+      90
+     ]
+    },
+    {
+     "bar_size": "#5",
+     "quantity": null,
+     "spacing": "6in",
+     "spacing_direction": "transverse",
+     "location": "bottom mat (bars perpendicular to section)",
+     "bar_type": "grid",
+     "bar_marks": [],
+     "shape_type": "straight",
+     "bend_chart_type": null,
+     "dim_a": null,
+     "dim_b": null,
+     "dim_c": null,
+     "dim_g": null,
+     "hoop_od_in": null,
+     "lap_length_in": null,
+     "table_family": null,
+     "family_source": "section_callout",
+     "notes": "Bottom mat bars run perpendicular to the section (shown as dots) at 6\". Clear cover is 4\" at the thickened edge (T+2) and 2\" above the 2\" EPS elsewhere. The bottom mat runs continuously through the thickened 2'-0\" min edge zone.",
+     "evidence_text": "#5 @ 6\"",
+     "row_bbox": [
+      985,
+      525,
+      175,
+      45
+     ]
+    },
+    {
+     "bar_size": null,
+     "quantity": null,
+     "spacing": null,
+     "spacing_direction": "longitudinal",
+     "location": "bottom mat (bars parallel to section)",
+     "bar_type": "grid",
+     "bar_marks": [
+      "A"
+     ],
+     "shape_type": "straight",
+     "bend_chart_type": null,
+     "dim_a": null,
+     "dim_b": null,
+     "dim_c": null,
+     "dim_g": null,
+     "hoop_od_in": null,
+     "lap_length_in": null,
+     "table_family": null,
+     "family_source": "section_callout",
+     "notes": "The bottom longitudinal bar is labeled with mark 'A' only. Bar size, spacing, and length are not given on this detail and are likely in a bar list on another sheet.",
+     "evidence_text": "(A) BARS",
+     "row_bbox": [
+      695,
+      520,
+      180,
+      50
+     ]
+    }
+   ]
+  }
+ ]
+}

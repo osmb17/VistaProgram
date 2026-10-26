@@ -180,7 +180,10 @@ def test_live_barlist_comparison_snapshot():
     assert len(preds) == 15
     assert "prediction_only" not in rep["summary"]                       # every live row is claimed
     assert fam["slab_ew"] == ["missing"]                                  # Detail 1 "#5 @ 12" EW" not extracted
-    assert "shape_discrepancy" in fam["over_culvert"]                     # arc 821 read as straight
+    assert "reference_only_geometry" in fam["over_culvert"]               # arc 821 drawn only on the reference
+    assert "shape_discrepancy" not in fam["over_culvert"]
+    culvert = next(f for f in rep["families"] if f["id"] == "over_culvert")
+    assert all(p["bar_shape"] != "arc" for p in culvert["prediction"])     # nothing copied from the reference
     assert "unresolved_geometry" in fam["slab_a_bars"]
     assert all(f == ["reference_only"] for k, f in fam.items()
                if k in ("footing_longl", "footing_stirrups", "bury_bars", "top_support", "standees"))

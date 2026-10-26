@@ -10,6 +10,7 @@ different documents. Categories:
   quantity_discrepancy    both known, different
   length_discrepancy      both known, different (any reference length)
   shape_discrepancy       both known, different
+  reference_only_geometry shape differs, but the prediction pages do not draw that geometry
   unresolved_geometry     prediction keeps the family but leaves qty/length/shape open
   duplicate_candidates    the same callout predicted in more than one view
   missing                 reference family drawn on the prediction pages, no prediction
@@ -110,7 +111,11 @@ def compare(reference: Dict[str, Any], predictions: List[Dict[str, Any]], case: 
         if known_l and not known_l & set(ref["lengths"]):
             res["categories"].append("length_discrepancy")
         if "unknown" not in ref["shapes"] and shp and not shp & set(ref["shapes"]):
-            res["categories"].append("shape_discrepancy")
+            # Shape geometry the prediction pages do not draw (e.g. an arc shown
+            # only on the reference sheet) is not an extraction failure.
+            res["categories"].append("reference_only_geometry"
+                                     if assoc.get("geometry_on_prediction_pages") is False
+                                     else "shape_discrepancy")
         if not res["categories"]:
             res["categories"].append("matched")
         rows_out.append(res)
