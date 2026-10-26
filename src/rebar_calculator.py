@@ -1488,6 +1488,19 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
             if bar.get("quantity") is None:
                 keep["quantity"] = None
             bar = {**_normalize_bar_row(bar), **keep}
+            one_leg = bool(_format_explicit_dimension_text(callout.get("dim_a"))) != bool(
+                _format_explicit_dimension_text(callout.get("dim_g")))
+            if legs_drawn and kind == "bent" and shape[0] == "u_bar" and one_leg:
+                # A U-bar read with one leg dimensioned: keep the U, the other
+                # leg (and so the cut length) stays open.
+                bar["bar_shape"], bar["bend_type"], bar["bend_chart_type"] = "u_bar", "2", "2"
+                if not _format_explicit_dimension_text(callout.get("dim_g")):
+                    bar["hook_right"], bar["dim_g"] = "unresolved", None
+                else:
+                    bar["hook_left"], bar["dim_a"] = "unresolved", None
+                for f in _CUT_FIELDS:
+                    bar[f] = None
+                _flag(bar, "bend_leg_not_dimensioned")
             if not legs_drawn and kind == "bent":
                 # The drawing (as read) shows a bent bar but no leg: keep the
                 # shape, leave the legs and the cut length open.
@@ -1541,15 +1554,141 @@ def generate_bar_list_entry(
     length are keeps its row with the quantity open, instead of vanishing."""
     args = (structure_ref, structure_label, dimensions)
     kw = dict(bar_marks=bar_marks, mat_top_bar_size=mat_top_bar_size, mat_bottom_bar_size=mat_bottom_bar_size)
-    entry = _generate_bar_list_entry_impl(*args, rebar_callout, **kw)
-    if entry is None and _unprinted_count_with_drawn_length(rebar_callout):
-        entry = _generate_bar_list_entry_impl(*args, dict(rebar_callout, quantity=1), **kw)
+    # Expressions of drawing variables ('"L"-6"') are evidence, not numbers.
+    symbolic = {k: str(rebar_callout.get(k)) for k in _DIM_FIELDS if _is_symbolic_dimension(rebar_callout.get(k))}
+    callout = dict(rebar_callout, **{k: None for k in symbolic}) if symbolic else rebar_callout
+    entry = _generate_bar_list_entry_impl(*args, callout, **kw)
+    if entry is None and _unprinted_count_with_drawn_length(callout):
+        entry = _generate_bar_list_entry_impl(*args, dict(callout, quantity=1), **kw)
         for bar in (entry or {}).get("bars") or []:
             bar["quantity"] = None
             _flag(bar, "quantity_not_printed")
+    if entry is None:
+        # Never silently drop sized reinforcement the geometry pass could not
+        # place (e.g. a section with no structure length): keep it open.
+        entry = _open_row_for_unplaced_callout(structure_ref, structure_label, callout, bar_marks)
     if not entry:
         return entry
-    return _apply_drawing_evidence(entry, rebar_callout)
+    entry = _apply_drawing_evidence(entry, callout)
+    return _open_unsupported_lengths(entry, callout, dimensions, symbolic)
+
+
+_DIM_FIELDS = ("dim_a", "dim_b", "dim_c", "dim_g", "length")
+_SIZED_RE = re.compile(r"#\s*(?:[3-9]|1[0-8])")
+_RUNS_ALONG_RE = re.compile(r"\bcont\b|continuous|\blongitudinal|\blongl\b|\bhoriz", re.I)
+
+
+def _dim_in(raw: Any) -> int:
+    return 0 if _is_symbolic_dimension(raw) else (parse_dimension(str(raw)) if str(raw or "").strip() else 0)
+
+
+def _open_row_for_unplaced_callout(structure_ref, structure_label, callout, bar_marks) -> Optional[Dict[str, Any]]:
+    """One review row for a sized rebar callout the geometry pass skipped:
+    drawn values only (count, body, legs), everything else open."""
+    size = str(callout.get("bar_size") or "").strip()
+    if not _SIZED_RE.fullmatch(size) or _is_non_rebar_hardware_callout(callout):
+        return None
+    if callout.get("parametric_plan") or str(callout.get("source") or "").startswith("vista_engine"):
+        return None                     # engine rows have their own capture/audit path
+    schedule_kinds = {"pdfplumber_schedule", "vision_crop_schedule"}
+    if callout.get("source_kind") in schedule_kinds or any(
+            isinstance(e, dict) and e.get("source_kind") in schedule_kinds
+            for e in callout.get("source_evidence") or []):
+        return None                     # kept by the schedule-review channel, never fabrication rows
+    if not str(callout.get("evidence_text") or "").strip():
+        return None                     # only callouts read off the drawing
+    try:
+        qty = int(callout.get("quantity")) if str(callout.get("quantity") or "").strip() else None
+    except (TypeError, ValueError):
+        qty = None
+    body = _format_explicit_dimension_text(callout.get("dim_b"))
+    leg_a = _format_explicit_dimension_text(callout.get("dim_a"))
+    leg_g = _format_explicit_dimension_text(callout.get("dim_g"))
+    marks = bar_marks or callout.get("bar_marks") or []
+    bar = {
+        "quantity": qty, "bar_size": size, "length": body or "",
+        "hook_left": leg_a or "none", "hook_right": leg_g or "none",
+        "location": callout.get("location") or "", "spacing": callout.get("spacing"),
+        "bar_mark": marks[0] if marks else "auto", "bar_type": callout.get("bar_type"),
+        "description": f"{callout.get('location') or ''} (not placed: no geometry basis on this view)",
+    }
+    bar = _normalize_bar_row(bar)
+    bar["quantity"] = qty
+    if not body:
+        for f in _CUT_FIELDS:
+            bar[f] = None
+        bar["length"] = ""
+    _flag(bar, "geometry_basis_missing")
+    if qty is None:
+        _flag(bar, "quantity_not_on_view")
+    bar["field_provenance"] = {
+        "quantity": {"source": "printed" if qty is not None else "not_on_view",
+                     "evidence": callout.get("evidence_text")},
+        "length": ({"source": "drawn", "value": body} if body else {"source": "not_on_view"}),
+        "shape": {"source": "read_by_vision", "observed": callout.get("shape_type"),
+                  "legs": [callout.get("dim_a"), callout.get("dim_g")]},
+    }
+    _, shape = _observed_shape(callout)
+    if shape and not (leg_a or leg_g):
+        bar["bar_shape"], bar["bend_type"], bar["bend_chart_type"] = shape[0], "2", shape[1]
+        _flag(bar, "bend_legs_not_dimensioned")
+    elif shape and (leg_a or leg_g):
+        bar["bar_shape"] = shape[0]
+        if shape[0] == "u_bar" and not (leg_a and leg_g):
+            for f in _CUT_FIELDS:
+                bar[f] = None
+            _flag(bar, "bend_leg_not_dimensioned")
+    return {"structure_ref": structure_ref, "structure_label": structure_label, "bars": [bar]}
+
+
+def _open_unsupported_lengths(entry: Dict[str, Any], callout: Dict[str, Any],
+                              dimensions: Dict[str, Any], symbolic: Dict[str, str]) -> Dict[str, Any]:
+    """A calculated length needs the dimension the bar runs along. When the
+    view does not give it (a section has no structure length; a wall height
+    'VARIES'), the fallback span is not the bar: leave the length open.
+    Symbolic lengths ('"L"-6"') are kept as the expression, unresolved."""
+    if callout.get("parametric_plan"):
+        return entry
+    text = " ".join(str(callout.get(k) or "") for k in ("location", "evidence_text", "notes"))
+    sd = str(callout.get("spacing_direction") or "").lower()
+    runs_along = bool(_RUNS_ALONG_RE.search(text)) or sd in ("longitudinal", "horizontal")
+    vertical = sd == "vertical" or bool(re.search(r"\bvert", text, re.I))
+    length_missing = _dim_in((dimensions or {}).get("length")) <= 0
+    dims = dimensions or {}
+    height_keys = [k for k in dims if str(k).lower() in ("height", "wall_height", "structure_height")]
+    if height_keys:     # e.g. wall_height "VARIES": a wall's thickness is not its height
+        height_missing = all(_dim_in(dims.get(k)) <= 0 for k in height_keys)
+    else:
+        height_missing = _dim_in(dims.get("thickness")) <= 0
+    grid_count_open = (str(callout.get("bar_type") or "").strip().lower() == "grid" and length_missing
+                       and not str(callout.get("quantity") or "").strip())
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row"):
+            continue
+        prov = bar.setdefault("field_provenance", {})
+        if grid_count_open and bar.get("quantity") is not None:
+            # Spacing count over a dimension this view does not give.
+            prov["quantity"] = {"source": "not_on_view", "unused_calculation": bar.get("quantity"),
+                                "spacing": callout.get("spacing")}
+            bar["quantity"] = None
+            _flag(bar, "count_basis_not_on_view")
+        src = (prov.get("length") or {}).get("source", "calculated")
+        if "dim_b" in symbolic:
+            prov["length"] = {"source": "symbolic_unresolved", "expression": symbolic["dim_b"],
+                              "evidence": callout.get("evidence_text")}
+            _flag(bar, "symbolic_length_unresolved")
+        elif src != "calculated" or not ((runs_along and length_missing) or (vertical and height_missing)):
+            continue
+        else:
+            prov["length"] = {"source": "not_on_view",
+                              "unused_calculation": bar.get("length"),
+                              "why": "the dimension the bar runs along is not on this view"}
+            _flag(bar, "run_length_not_on_view")
+        bar["length"] = ""
+        bar["dim_b"] = None
+        for f in _CUT_FIELDS:
+            bar[f] = None
+    return entry
 
 
 def _unprinted_count_with_drawn_length(callout: Dict[str, Any]) -> bool:
@@ -1645,7 +1784,7 @@ def _extract_explicit_fixed_qty_length_text(callout: Dict[str, Any]) -> Optional
     """
     for field in ("cut_length_final", "cut_length_raw", "dim_b", "dim_a"):
         raw = str(callout.get(field) or "").strip()
-        if not raw:
+        if not raw or _is_symbolic_dimension(raw):
             continue
         inches = parse_dimension(raw)
         if inches > 0:
@@ -1654,9 +1793,24 @@ def _extract_explicit_fixed_qty_length_text(callout: Dict[str, Any]) -> Optional
     return None
 
 
-def _format_explicit_dimension_text(raw: Optional[str]) -> Optional[str]:
+_DIM_WORDS_RE = re.compile(
+    r"(?<![A-Za-z])(?:ft|feet|foot|inches|inch|in|min|max|typ|clr|eq|o\.?c|approx)(?![A-Za-z])\.?", re.I)
+
+
+def _is_symbolic_dimension(raw: Any) -> bool:
+    """True for a dimension written as an expression of a drawing variable
+    ('"L"-6"', 'H+1', 'VARIES', '"T"+2"'): it is not a number and must never
+    be parsed as one (parse_dimension reads '"L"-6in' as 6")."""
     text = str(raw or "").strip()
     if not text:
+        return False
+    rest = _DIM_WORDS_RE.sub(" ", text)
+    return bool(re.search(r"[A-Za-z]", rest))
+
+
+def _format_explicit_dimension_text(raw: Optional[str]) -> Optional[str]:
+    text = str(raw or "").strip()
+    if not text or _is_symbolic_dimension(text):
         return None
     inches = parse_dimension(text)
     if inches <= 0:

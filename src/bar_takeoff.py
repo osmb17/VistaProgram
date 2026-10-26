@@ -2177,12 +2177,37 @@ def convert_barlist_to_records(
             )
             records.append(record)
 
-    return records
+    return _flag_same_callout_in_other_views(records)
 
 
 # ---------------------------------------------------------------------------
 # Recall gate helpers
 # ---------------------------------------------------------------------------
+
+def _flag_same_callout_in_other_views(records: List[BarRecord]) -> List[BarRecord]:
+    """Rows from different views (structures) of one page that carry the same
+    drawn callout text and bar size may be one bar family seen in two cuts
+    (Section B-B and C-C of one headwall). They are not merged (two cuts can
+    also carry two families); each row is flagged with the other view so the
+    estimator decides, instead of the barlist silently counting both."""
+    groups: Dict[Tuple[Any, str, str], List[BarRecord]] = {}
+    for r in records:
+        ev = re.sub(r"[^a-z0-9#]+", " ", str(r.evidence_text or "").lower()).strip()
+        if len(ev) < 8 or not r.bar_size:
+            continue
+        groups.setdefault((r.page_number, str(r.bar_size), ev), []).append(r)
+    for rows in groups.values():
+        views = {str(r.structure_ref or r.structure_label or "") for r in rows}
+        if len(views) < 2:
+            continue
+        for r in rows:
+            others = sorted(v for v in views if v != str(r.structure_ref or r.structure_label or ""))
+            token = "same_callout_in_other_view: " + "; ".join(others)
+            r.needs_review = True
+            r.needs_review_reason = (f"{r.needs_review_reason} {token}".strip()
+                                     if token not in (r.needs_review_reason or "") else r.needs_review_reason)
+    return records
+
 
 def _identify_missing_structures(
     page_map: Dict[str, Any],
