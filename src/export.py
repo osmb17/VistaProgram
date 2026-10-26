@@ -297,6 +297,7 @@ BAR_COLUMNS = [
     # here; the top-level BBox is only the primary one. The plan workspace reads
     # this to show every recorded region instead of discarding the extras.
     "SourceEvidenceJson",
+    "FieldProvenanceJson",
 ]
 
 def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
@@ -358,6 +359,7 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
             "ResolvedFromSource": bar.resolved_from_source,
             "SourceEvidenceCount": bar.source_evidence_count,
             "SourceEvidenceJson": bar.source_evidence_json,
+            "FieldProvenanceJson": getattr(bar, "field_provenance_json", None),
             "ConflictCount": bar.conflict_count,
             "ConflictSummary": bar.conflict_summary,
         })

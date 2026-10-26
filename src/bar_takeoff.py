@@ -2170,6 +2170,8 @@ def convert_barlist_to_records(
                 conflict_count=len(field_conflicts),
                 conflict_summary=conflict_summary,
                 source_evidence_json=json.dumps(source_evidence, sort_keys=True) if source_evidence else None,
+                field_provenance_json=(json.dumps(bar["field_provenance"], sort_keys=True)
+                                       if bar.get("field_provenance") else None),
                 field_conflicts_json=json.dumps(field_conflicts, sort_keys=True) if field_conflicts else None,
                 classic_engine_row=classic_row,
             )

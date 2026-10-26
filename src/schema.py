@@ -249,6 +249,9 @@ class BarRecord(BaseModel):
     conflict_count: int = 0
     conflict_summary: Optional[str] = None
     source_evidence_json: Optional[str] = None
+    # Where each fabrication value came from (drawn / printed / calculated /
+    # assumed) and any alternative that was not applied (2026-10-26).
+    field_provenance_json: Optional[str] = None
     field_conflicts_json: Optional[str] = None
     # Lossless Classic engine row (src/cage_engine.py) for rows produced by the
     # validated Classic Circular Cage engine: the raw BarRow (every leg A–R,

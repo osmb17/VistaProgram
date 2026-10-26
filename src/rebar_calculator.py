@@ -1408,7 +1408,12 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
 
     # Drawn body length: kept over the calculated span when it is the only bar
     # family in the entry (one row, so the dimension cannot belong elsewhere).
+    evidence = str(callout.get("evidence_text") or "").strip() or None
     drawn_b = _format_explicit_dimension_text(callout.get("dim_b"))
+    for bar in bars:
+        bar["field_provenance"] = {"length": {"source": "calculated", "basis": "structure dimension - clearance"}}
+        if drawn_b and bar.get("length") == drawn_b:
+            bar["field_provenance"]["length"] = {"source": "drawn", "value": drawn_b, "evidence": evidence}
     if drawn_b and len(bars) == 1:
         bar = bars[0]
         drawn_in, calc_in = parse_dimension(drawn_b), _length_text_to_inches(bar.get("length"))
@@ -1418,10 +1423,16 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
                 # Standee/hairpin heights follow the field support-height rule;
                 # a different printed length is kept as the alternative, not applied.
                 _flag(bar, f"drawn_length_{drawn_b}_differs_from_{support}_rule")
+                bar["field_provenance"]["length"] = {"source": f"{support}_height_rule",
+                                                     "alternative": {"source": "drawn", "value": drawn_b,
+                                                                     "evidence": evidence}}
             else:
                 bar["length_calculated_alternative"] = bar.get("length")
                 bar["length"] = drawn_b
                 _flag(bar, f"drawn_length_kept_calculated_was_{bar['length_calculated_alternative']}")
+                bar["field_provenance"]["length"] = {
+                    "source": "drawn", "value": drawn_b, "evidence": evidence,
+                    "alternative": {"source": "calculated", "value": bar["length_calculated_alternative"]}}
 
     # Observed count on a spacing-derived (grid) callout: a printed count that
     # Vision read for this one family is kept over the spacing count; any other
@@ -1430,9 +1441,20 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
         observed_qty = int(callout.get("quantity") or 0)
     except (TypeError, ValueError):
         observed_qty = 0
-    if str(callout.get("bar_type") or "").strip().lower() == "grid" and observed_qty > 0:
-        lead = re.match(r"\s*\(?(\d+)\)?\s", str(callout.get("evidence_text") or ""))
-        printed = bool(lead) and int(lead.group(1)) == observed_qty
+    lead = re.match(r"\s*\(?(\d+)\)?\s", str(callout.get("evidence_text") or ""))
+    printed = observed_qty > 0 and bool(lead) and int(lead.group(1)) == observed_qty
+    is_grid = str(callout.get("bar_type") or "").strip().lower() == "grid"
+    for bar in bars:
+        q = bar.get("quantity")
+        if q is None:
+            bar["field_provenance"]["quantity"] = {"source": "not_printed", "evidence": evidence}
+        elif is_grid:
+            bar["field_provenance"]["quantity"] = {"source": "calculated_from_spacing",
+                                                   "spacing": callout.get("spacing")}
+        else:
+            bar["field_provenance"]["quantity"] = {"source": "printed" if printed else "read_by_vision",
+                                                   "value": q, "evidence": evidence}
+    if is_grid and observed_qty > 0:
         for bar in bars:
             calc_qty = bar.get("quantity")
             if calc_qty in (None, observed_qty):
@@ -1440,8 +1462,14 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
             if printed and len(bars) == 1:
                 bar["quantity"] = observed_qty
                 _flag(bar, f"printed_quantity_kept_calculated_was_{calc_qty}")
+                bar["field_provenance"]["quantity"] = {
+                    "source": "printed", "value": observed_qty, "evidence": evidence,
+                    "alternative": {"source": "calculated_from_spacing", "value": calc_qty}}
             else:
                 _flag(bar, f"observed_quantity_{observed_qty}_differs_from_calculated_{calc_qty}")
+                bar["field_provenance"]["quantity"]["alternative"] = {
+                    "source": "printed" if printed else "read_by_vision", "value": observed_qty,
+                    "evidence": evidence}
 
     for bar in bars:
         if legs_drawn:
@@ -1455,8 +1483,8 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
     renormalized = []
     for bar in entry.get("bars") or []:
         if any(bar is b for b in bars):
-            keep = {k: bar[k] for k in ("needs_review", "evidence_review_tokens", "length_calculated_alternative")
-                    if k in bar}
+            keep = {k: bar[k] for k in ("needs_review", "evidence_review_tokens", "length_calculated_alternative",
+                                        "field_provenance") if k in bar}
             if bar.get("quantity") is None:
                 keep["quantity"] = None
             bar = {**_normalize_bar_row(bar), **keep}
@@ -1472,6 +1500,26 @@ def _apply_drawing_evidence(entry: Dict[str, Any], callout: Dict[str, Any]) -> D
                 _flag(bar, "bend_legs_not_dimensioned")
             elif not legs_drawn and kind == "unknown":
                 _flag(bar, "shape_not_drawn_straight_assumed")
+            prov = bar.setdefault("field_provenance", {})
+            shape_type = str(callout.get("shape_type") or "").strip().lower()
+            if legs_drawn:
+                prov["shape"] = {"source": "drawn_legs", "value": bar.get("bar_shape"),
+                                 "legs": [callout.get("dim_a"), callout.get("dim_g")], "evidence": evidence}
+            elif kind == "bent":
+                prov["shape"] = {"source": "observed_bent_legs_not_dimensioned", "value": bar.get("bar_shape"),
+                                 "evidence": evidence}
+            elif kind == "unknown":
+                prov["shape"] = {"source": "assumed_straight", "value": bar.get("bar_shape"),
+                                 "observed": "unknown"}
+            elif shape_type:
+                prov["shape"] = {"source": "read_by_vision", "value": bar.get("bar_shape"),
+                                 "observed": shape_type}
+            else:
+                prov["shape"] = {"source": "inferred_from_location", "value": bar.get("bar_shape")}
+            if callout.get("conflicts"):
+                prov["conflicts"] = [
+                    {k: c.get(k) for k in ("field", "existing_value", "candidate_value", "chosen_value")}
+                    for c in callout.get("conflicts") or [] if isinstance(c, dict)]
         renormalized.append(bar)
     entry["bars"] = renormalized
     return entry

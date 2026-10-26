@@ -164,3 +164,50 @@ def test_side_bar_geometry_stays_flagged(mark):
     recs = _records([_callout(RUN2, mark, "side")])
     assert recs and all(r["needs_review"] is True and "shape_and_length_not_drawn" in r["needs_review_reason"]
                         for r in recs)
+
+
+# ── evidence references (field provenance) ─────────────────────────────────
+
+def _prov(rec):
+    return json.loads(rec["field_provenance_json"])
+
+
+def test_provenance_names_the_drawn_length_and_the_unused_calculation():
+    p = _bar(dict(_callout(RUN2, "810"), bar_type="grid"))["field_provenance"]
+    assert p["length"]["source"] == "drawn" and p["length"]["value"] == "15-4"
+    assert p["length"]["alternative"] == {"source": "calculated", "value": "15-2"}
+    assert p["length"]["evidence"] == "34 MK 810 @12 (T)"
+
+
+def test_provenance_for_printed_and_spacing_quantities():
+    p = _bar(dict(_callout(RUN2, "810"), bar_type="grid", quantity=30,
+                  evidence_text="30 MK 810 @12 (T)"))["field_provenance"]["quantity"]
+    assert (p["source"], p["value"], p["alternative"]["value"]) == ("printed", 30, 34)
+    p = _bar(dict(_callout(RUN2, "810"), bar_type="grid", quantity=None))["field_provenance"]["quantity"]
+    assert p["source"] == "calculated_from_spacing"
+    rec = _records([_callout(RUN2, "811")])[0]
+    assert _prov(rec)["quantity"] == {"source": "printed", "value": 16, "evidence": "16 MK 811 @12 (T)"}
+
+
+def test_provenance_for_shapes():
+    assert _bar(_callout(RUN2, "810"))["field_provenance"]["shape"]["source"] == "assumed_straight"
+    p = _bar(dict(_callout(RUN2, "810"), shape_type="bent_type_2"))["field_provenance"]["shape"]
+    assert (p["source"], p["value"]) == ("observed_bent_legs_not_dimensioned", "u_bar")
+    p = _bar(dict(_callout(RUN2, "810"), shape_type="bent_type_2", dim_a="2-11", dim_g="2-11"))
+    assert p["field_provenance"]["shape"]["source"] == "drawn_legs"
+
+
+def test_provenance_keeps_the_conflicting_reads_and_the_open_count():
+    from src import bar_takeoff as BT
+
+    data = BT._seed_extracted_callout_audit({"job_id": "G09", "structures": [copy.deepcopy(RUN2)]})
+    legend = json.loads((FIX / "legend_rows_run2.json").read_text())["legend_rows"]
+    rows = [BT._normalize_recovered_legend_row(extracted_data=data, target_idx=0, raw_row=r,
+                                               source="legend_row_recovery") for r in legend]
+    data = BT._merge_recovered_legend_rows(data, [r for r in rows if r], 1)
+    recs = [r.model_dump() for r in convert_barlist_to_records(generate_full_barlist(data), "G09", 1)]
+    six = next(r for r in recs if r["bar_size"] == "#6" and r["bar_mark"] != "615")
+    assert {(c["existing_value"], c["candidate_value"]) for c in _prov(six)["conflicts"]} == {("32", "64")}
+    support = next(r for r in recs if r["quantity"] is None)
+    assert _prov(support)["quantity"]["source"] == "not_printed"
+    assert all(r["field_provenance_json"] for r in recs)
