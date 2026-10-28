@@ -452,6 +452,65 @@ def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: 
                    status, plan_code, struct["engine_refusal"]["structure_label"], reason, len(withheld))
 
 
+# A dimension written as a chain of printed segments, nothing else:
+# "2' + 4'-0\"", "1'-6\" + 3'-0\" + 6\"". Each operand carries foot/inch marks.
+_SEG = r"(?:\d{1,3}'(?:\s*-?\s*\d{1,2}(?:\s+\d/\d|-\d/\d)?\")?|\d{1,3}(?:\s+\d/\d|-\d/\d)?\")"
+_CHAIN_RE = re.compile(rf"^\s*{_SEG}(?:\s*\+\s*{_SEG})+\s*$")
+
+
+def _resolve_dimension_chains(params: Dict[str, Any]) -> List[str]:
+    """
+    A dimension whose verbatim is a chain of printed segments (the model
+    copied the segments instead of adding them) is summed HERE, in code, and
+    demoted to UNKNOWN authority: it may run, flagged, but never governs
+    fabrication as a design value, because the extraction — not the drawing —
+    asserts that the segments form one continuous chain. A value the model
+    already added up ("12'-0\"" with "1'-0\" + 10'-0\" + 1'-0\"" as its
+    source) is not a chain and stays blocked by _cage_input_problems.
+    Returns the review problems it raises (non-blocking).
+    """
+    from .param_extract import normalize_dim
+    problems: List[str] = []
+    for key, val in list(params.items()):
+        if not (isinstance(val, dict) and "verbatim" in val):
+            continue
+        raw = str(val.get("verbatim") or "")
+        # Annotations around the printed segments are allowed and dropped:
+        # "(above grade)", "MIN.", a trailing "= 6'-0\" total". The stated result,
+        # if any, must equal the sum computed here.
+        v = re.sub(r"\([^()]*\)", " ", raw)
+        qualifiers = sorted({q.upper().rstrip(".") for q in re.findall(r"\b(?:MIN|MAX|TYP)\b\.?", v, re.I)})
+        v = re.sub(r"\b(?:MIN|MAX|TYP)\b\.?", " ", v, flags=re.I)
+        stated = None
+        if "=" in v:
+            v, rhs = v.split("=", 1)
+            rhs = re.sub(r"\b(?:total|overall|deep|depth|high|height)\b", " ", rhs, flags=re.I).strip()
+            stated = normalize_dim(rhs)
+            if stated is None:
+                continue
+        v = re.sub(r"\s+", " ", v).strip()
+        if not _CHAIN_RE.match(v):
+            continue
+        parts = [normalize_dim(p.strip()) for p in v.split("+")]
+        if any(p is None or p <= 0 for p in parts):
+            continue
+        total = sum(parts)
+        if stated is not None and abs(stated - total) > 0.5:
+            continue            # the model's own sum disagrees: leave it to the arithmetic block
+        if qualifiers:
+            problems.append(f"{key}: a printed segment is qualified {'/'.join(qualifiers)} ({raw.strip()})")
+        ft, inch = divmod(round(total, 2), 12)
+        inch_txt = f"{inch:g}"
+        new = dict(val, verbatim=f"{int(ft)}'-{inch_txt}\"", authority="UNKNOWN",
+                   source_ref=f"sum of printed dimension segments {raw.strip()}"
+                              + (f" ({val.get('source_ref')})" if val.get("source_ref") else ""))
+        params[key] = new
+        problems.append(f"{key} = {new['verbatim']} is the sum of printed segments {raw.strip()} "
+                        f"(computed by Vista, not printed as one dimension); verify the segments form "
+                        f"one continuous dimension chain")
+    return problems
+
+
 def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str], Dict[str, Any]]:
     """
     Main-Vision ``cage_params`` → (solver dims, plan code, extraction info).
@@ -478,9 +537,10 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
     rejected: List[str] = []
     params = _strip_model_reviewer_keys(
         {k: v for k, v in cage_params.items() if k != "archetype"}, archetype, rejected)
+    chained = _resolve_dimension_chains(params)
     info["rejected_reviewer_keys"] = rejected
     info["problems"] = ([f"{r}: reviewer decision in model output rejected" for r in rejected]
-                        + validate_params_instance(archetype, params))
+                        + validate_params_instance(archetype, params) + chained)
     info["conflicts"] = detect_conflicts(archetype, params)
     dims = params_to_solver_dims(plan, params)
     info["blocking"] = _cage_input_problems(params, dims)

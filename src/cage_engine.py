@@ -235,9 +235,11 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     # spacing for the remainder): carried as review reasons on the rows they touch.
     for amb in dims.pop("_ambiguities", None) or []:
         cls = str(amb.get("class") or UNRESOLVED).upper()
+        rules = {"verts": _VERTS, "rings": _RINGS, "braces": _BRACES}
+        affects = [rules[a] for a in (amb.get("affects") or ["rings"]) if a in rules] or [_RINGS]
         assumptions.append({"field": amb.get("field"), "value": inputs.get(amb.get("field")),
                             "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
-                            "affects": [_RINGS], "why": amb.get("why")})
+                            "affects": affects, "why": amb.get("why")})
         if amb.get("field") in provenance and cls == UNRESOLVED:
             provenance[amb["field"]]["class"] = UNRESOLVED
 

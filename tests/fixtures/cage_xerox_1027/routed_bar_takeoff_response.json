@@ -1,0 +1,165 @@
+{
+  "structures": [
+    {
+      "structure_ref": "Detail 4",
+      "structure_label": "Pole Mounted Lighting Fixture - Concrete Pier Base",
+      "element_type": "pier",
+      "plan_view_ref": null,
+      "governing_detail_ref": "Detail 4",
+      "section_ref": null,
+      "source_details": "Detail 4 - Pole Mounted Lighting Fixture Detail (Scale: NTS); Note 3 tie hooks",
+      "dimensions": {
+        "length": "6-0",
+        "width": "2-0",
+        "thickness": null,
+        "footing_extension": null
+      },
+      "cage_params": {
+        "archetype": "drilled_shaft_cage",
+        "structure_label": "Light Pole Concrete Pier Base",
+        "cage_depth": {
+          "verbatim": "2' + 4'-0\"",
+          "authority": "DESIGN",
+          "source_ref": "Detail 4 section, left side: 2' from top of pier to finish grade, 4'-0\" from finish grade to bottom of pier"
+        },
+        "hole_diameter": {
+          "verbatim": "24\" minimum diameter and larger as req'd to maintain specified minimum dimensions",
+          "authority": "DESIGN",
+          "source_ref": "Detail 4 section, bottom dimension"
+        },
+        "vertical_bars": [
+          {
+            "bar_size": "#5",
+            "spacing": null,
+            "distribution": "4 bars equally spaced around circumference",
+            "verbatim": "#5 VERTICAL REBAR TYPICAL OF 4; STANDARD 180\u00b0 J-HOOK AT BOTTOM OF VERTICAL REBAR TYPICAL OF 4",
+            "evidence_view": "Detail 4 section, right-side callouts"
+          }
+        ],
+        "rings": [
+          {
+            "bar_size": "#3",
+            "spacing": "1-1/2\"",
+            "distribution": "(3) within top 5\" of concrete",
+            "verbatim": "(3)#3 REBAR TIES WITHIN TOP 5\" OF CONCRETE SEE NOTE 3",
+            "evidence_view": "Detail 4 section, right-side callout; 1-1/2\" spacings on left side"
+          },
+          {
+            "bar_size": "#3",
+            "spacing": "12\"",
+            "distribution": "12\" on center vertically for remainder of pier",
+            "verbatim": "#3 REBAR TIES AT 12\" ON CENTER VERTICALLY-TYP SEE NOTE 3",
+            "evidence_view": "Detail 4 section, right-side callout"
+          }
+        ],
+        "bottom_clear": {
+          "verbatim": "3\" MIN",
+          "authority": "DESIGN",
+          "source_ref": "Detail 4 section, bottom left"
+        },
+        "side_cover": {
+          "verbatim": "3\" MINIMUM BETWEEN STEEL AND BELOW GRADE OUTSIDE OF CONCRETE",
+          "authority": "DESIGN",
+          "source_ref": "Detail 4 section, right-side callout"
+        },
+        "cover_notes": [
+          "3\" minimum cover between steel and below-grade outside of concrete",
+          "3\" min bottom cover",
+          "Top cover not dimensioned; first tie set within top 5\" at 1-1/2\" spacing"
+        ],
+        "notes": [
+          "Scale NTS; break line in pier section",
+          "Provide base with 1\" chamfer at 45\u00b0",
+          "3000 PSI concrete base",
+          "Galvanized anchor bolts 3/4\" min dia at 24\" embedment (typ of 4) are not rebar and are excluded",
+          "Note 3: ties shall have at each end a 135\u00b0 hook bend with 6-bar-diameter but not less than 3\" extension",
+          "Number of pole bases not shown on this sheet; refer to site/lighting plans",
+          "Pier diameter may be larger than 24\" where required"
+        ]
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#5",
+          "quantity": 4,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical cage bars",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "l_bar",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": "5-6",
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "computed",
+          "notes": "Pier total depth 6'-0\" (2' above grade + 4'-0\" below). Straight length = 6'-0\" minus 3\" bottom cover and an assumed 3\" top cover = 5'-6\". A standard 180\u00b0 J-hook at the bottom is added beyond the straight length.",
+          "evidence_text": "#5 VERTICAL REBAR TYPICAL OF 4; STANDARD 180\u00b0 J-HOOK AT BOTTOM OF VERTICAL REBAR TYPICAL OF 4",
+          "row_bbox": [
+            1183,
+            940,
+            215,
+            105
+          ]
+        },
+        {
+          "bar_size": "#3",
+          "quantity": 3,
+          "spacing": "1.5in",
+          "spacing_direction": "vertical",
+          "location": "top ties within top 5in of pier",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 18,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Round pier. OD computed as 24\" diameter minus 3\" cover each side = 18\". Ties have 135\u00b0 hooks per Note 3 (6db, min 3\" extension).",
+          "evidence_text": "(3)#3 REBAR TIES WITHIN TOP 5\" OF CONCRETE SEE NOTE 3; 1-1/2\" (x3)",
+          "row_bbox": [
+            1183,
+            595,
+            260,
+            32
+          ]
+        },
+        {
+          "bar_size": "#3",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "vertical",
+          "location": "ties at 12in OC, remainder of pier",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "circular_hoop",
+          "bend_chart_type": "circular_hoop",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": 18,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Distributed over the 6'-0\" pier below the top tie group, ending above the 3\" bottom cover. OD computed as 24\" minus 6\" = 18\". Ties have 135\u00b0 hooks per Note 3.",
+          "evidence_text": "#3 REBAR TIES AT 12\" ON CENTER VERTICALLY-TYP SEE NOTE 3",
+          "row_bbox": [
+            1183,
+            993,
+            215,
+            50
+          ]
+        }
+      ]
+    }
+  ]
+}

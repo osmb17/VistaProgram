@@ -37,7 +37,11 @@ def _texts(params: Dict[str, Any]) -> List[str]:
         for e in params.get(key) or []:
             if not isinstance(e, dict):
                 continue
-            for f in ("verbatim", "distribution"):
+            # The printed callout governs; "distribution" is the model's restatement
+            # of the same callout and is read only when no verbatim was captured
+            # (reading both counts one zone twice).
+            fields = ("verbatim",) if str(e.get("verbatim") or "").strip() else ("distribution",)
+            for f in fields:
                 t = str(e.get(f) or "").strip()
                 if t and (key == "rings" or _RINGISH.search(t)) and t not in out:
                     out.append(t)
@@ -48,8 +52,29 @@ def _texts(params: Dict[str, Any]) -> List[str]:
     return out
 
 
+# "AT 12" ON CENTER", "AT 12 IN. O.C.", "12" ON CENTERS" → the reader's "@12oc".
+_AT_ON_CENTER = re.compile(
+    r"(?:\bAT\s+|@\s*)?(\d+(?:\.\d+)?)\s*(?:\"|''|″|in\.?|inch(?:es)?)?\s*(?:ON\s+CENTERS?|O\.?\s*C\.?)(?![a-z])",
+    re.I)
+# An end-treatment clause (hooks / bends / extensions) with no placement words is
+# not a schedule zone: Note 3 "TIES SHALL HAVE AT EACH END A 135 DEGREE HOOK".
+_END_TREATMENT = re.compile(r"\b(?:hooks?|bends?|extension|ears?)\b", re.I)
+_PLACEMENT = re.compile(r"@|\bo\.?c\b|\bon\s+center|\bwithin\b|\bspac", re.I)
+
+
+def _canon(text: str) -> str:
+    """Drawing phrasing the Classic reader does not know → its own dialect.
+    Wording only; no number is changed or added."""
+    return _AT_ON_CENTER.sub(lambda m: f"@{m.group(1)}oc", text)
+
+
+def _is_end_treatment(clause: str) -> bool:
+    return bool(_END_TREATMENT.search(clause)) and not _PLACEMENT.search(clause)
+
+
 def _ring_clauses(text: str) -> List[str]:
-    return [c.strip() for c in text.split(",") if c.strip() and _RINGISH.search(c)]
+    return [c.strip() for c in text.split(",")
+            if c.strip() and _RINGISH.search(c) and not _is_end_treatment(c)]
 
 
 def normalize_tie_callouts(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -66,17 +91,19 @@ def normalize_tie_callouts(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     sources = _texts(params)
     if not sources or any(_SPIRAL.search(t) for t in sources):
         return None
+    # End-treatment notes (hooks/bends) are kept as sources but are not zones.
+    zone_sources = [t for t in sources if not _is_end_treatment(t)]
     ambiguities: List[str] = []
     notes: List[str] = []
 
-    clauses = [c for t in sources for c in _ring_clauses(t)]
+    clauses = [c for t in zone_sources for c in _ring_clauses(t)]
     for c in clauses:
         if len(_SIZE.findall(c)) > 1:
             ambiguities.append(f"tie note clause carries two bar callouts (run-on): \"{c}\"")
     blocking = bool(ambiguities)
 
     joined = ", ".join(sources)
-    res = parse_cage_lingo(joined)
+    res = parse_cage_lingo(_canon(", ".join(zone_sources)))
     f = res.get("fields") or {}
     schedule = f.get("ring_schedule")
     if not schedule:
@@ -87,7 +114,7 @@ def normalize_tie_callouts(params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         # Every ring clause must contribute a zone; one that does not was dropped by the reader.
         for c in clauses:
             cc = re.sub(r"\((\d+)\)\s*-?\s*", r"\1 ", c)
-            cc = re.sub(r"\bo\.c\.", "oc", cc, flags=re.I)
+            cc = re.sub(r"\bo\.c\.", "oc", _canon(cc), flags=re.I)
             try:
                 parse_ring_lingo(cc)
             except RingScheduleError:
