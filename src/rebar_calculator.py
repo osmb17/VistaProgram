@@ -3760,7 +3760,10 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
 # own fabricated shape carry it under ENGINE_GEOMETRY_KEY:
 #   {"shape": "straight"|"u_bar"|"ring"|"c_bar"|"standee",
 #    "legs_in": {"A": .., "B": .., "C": .., "D": .., "G": .., "O": OD, "K": lap},
-#    "length_in", "hoop_od_in", "lap_in", "bend_radius_in", "unmodelled": [..]}
+#    "length_in", "hoop_od_in", "lap_in", "bend_radius_in", "unmodelled": [..],
+#    "bend_chart": the solver's bend type, "body_leg": which leg is the main span,
+#    "cut_rule": {"sum_legs": [..], "deduction_chart": "2"} - the solver's own
+#    development rule (legs summed, less the bend-chart deduction for the size)}
 # That geometry is the row's shape. Like the Classic lane, nothing here
 # re-infers a shape from location words, re-reads legs as hooks, or applies the
 # support-height / hoop / dedup passes. Only shapes whose cut length follows
@@ -3787,10 +3790,25 @@ def _engine_geometry_bar(callout: Dict[str, Any], trace: Dict[str, Any]) -> Dict
     size = _normalize_bar_size(callout.get("bar_size")) or callout.get("bar_size") or ""
     fmt = lambda v: _format_inches_with_step(v, step_in=0.25) if v is not None else None
     bar_shape, bend_type, chart = _ENGINE_SHAPE_LABELS.get(shape, (shape or "unknown", shape or None, None))
+    if geo.get("bend_chart"):
+        # The solver's own bend chart type (e.g. Type 11 C-bar, Type 27 standee).
+        bend_type = chart = str(geo["bend_chart"])
     tokens: List[str] = []
     raw_in: Optional[float] = None
     jip_in = 0.0
-    if shape == "straight" and geo.get("length_in"):
+    cut_rule = geo.get("cut_rule") if isinstance(geo.get("cut_rule"), dict) else None
+    if cut_rule:
+        # The solver states how its own rule develops the bar: the listed legs
+        # less the bend-chart deduction for the size. A listed leg the solver
+        # did not compute leaves the cut length open.
+        names = list(cut_rule.get("sum_legs") or [])
+        chart_key = str(cut_rule.get("deduction_chart") or "")
+        if names and all(legs.get(n) for n in names) and chart_key in BEND_REDUCTION_IN.get(size, {}):
+            raw_in = sum(legs[n] for n in names)
+            jip_in = _bend_reduction_inches(size, chart_key)
+        else:
+            tokens.append("engine_cut_length_not_modelled")
+    elif shape == "straight" and geo.get("length_in"):
         raw_in = float(geo["length_in"])
     elif shape == "u_bar" and all(legs.get(k) for k in ("A", "B", "G")):
         raw_in = legs["A"] + legs["B"] + legs["G"]
@@ -3803,7 +3821,9 @@ def _engine_geometry_bar(callout: Dict[str, Any], trace: Dict[str, Any]) -> Dict
         if item != "cut_length":
             tokens.append(f"engine_geometry_not_modelled_{item}")
     cut_in = None if raw_in is None else raw_in - jip_in
-    body_in = legs.get("B") if shape != "ring" else raw_in
+    # The main span: "B" by default (SCS chart), or the leg the solver names
+    # (Caltrans Type 11 C-bars / Type 27 standees put the body in "D").
+    body_in = legs.get(str(geo.get("body_leg") or "B")) if shape != "ring" else raw_in
     marks = callout.get("bar_marks") or []
     bar: Dict[str, Any] = {
         "quantity": int(callout.get("quantity") or 0),
@@ -3846,8 +3866,13 @@ def _engine_geometry_bar(callout: Dict[str, Any], trace: Dict[str, Any]) -> Dict
         bar["evidence_review_tokens"] = tokens
     if callout.get("needs_review"):
         bar["needs_review"] = True
-    if callout.get("needs_review_reason"):
-        bar["needs_review_reason"] = callout["needs_review_reason"]
+    reasons = [str(callout.get(k)).strip() for k in ("needs_review_reason", "review_reason")
+               if str(callout.get(k) or "").strip()]
+    if reasons:
+        # "review_reason" is the solver's own engineering flag (e.g. a count
+        # that is not formula-confirmed); it is a review reason like any other.
+        bar["needs_review"] = True
+        bar["needs_review_reason"] = " | ".join(dict.fromkeys(reasons))
     for k, v in trace.items():
         if v:
             bar.setdefault(k, v)

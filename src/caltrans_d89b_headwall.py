@@ -76,6 +76,12 @@ _PIPE_OPEN_SIZE: Dict[tuple, str] = {
 }
 
 
+def _inches(ft_in: str) -> float:
+    """'2-11' -> 35.0 (the solver's own to_ft_in strings)."""
+    ft, _, inch = str(ft_in).partition("-")
+    return int(ft) * 12 + float(inch or 0)
+
+
 def _d89b_row(h_in: float) -> Dict[str, Any]:
     """Return the first D89B row whose H >= h_in (clamp to last)."""
     for row in _D89B_ROWS:
@@ -143,6 +149,7 @@ def solve_d89b_headwall(
         shape_type: Optional[str] = None, hoop_od_in: Optional[float] = None,
         lap_length_in: Optional[float] = None, confidence: float = 1.0,
         review_reason: Optional[str] = None,
+        engine_geometry: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         r: Dict[str, Any] = {
             "quantity": qty,
@@ -169,6 +176,13 @@ def solve_d89b_headwall(
             r["lap_length_in"] = lap_length_in
         if review_reason is not None:
             r["review_reason"] = review_reason
+        # The shape this row is (rebar_calculator ENGINE_GEOMETRY_KEY): every
+        # leg the solver computes, carried to the barlist without re-inference.
+        r["engine_geometry"] = engine_geometry if engine_geometry is not None else (
+            {"shape": "straight", "length_in": float(_inches(dim_b)), "legs_in": {"B": float(_inches(dim_b))}}
+            if dim_b is not None and shape_type is None else None)
+        if r["engine_geometry"] is None:
+            del r["engine_geometry"]
         return r
 
     rows: List[Dict[str, Any]] = []
@@ -196,7 +210,10 @@ def solve_d89b_headwall(
         rows.append(row_dict(
             2 * pipe_qty, "#6", "pipe hoops", "Pipe hoops mk600",
             shape_type="circular_hoop", hoop_od_in=float(D_in + 6),
-            lap_length_in=36.0))
+            lap_length_in=36.0,
+            # O = hoop outside diameter (D + 6"), K = lap (headwall_rules PH).
+            engine_geometry={"shape": "ring", "hoop_od_in": float(D_in + 6), "lap_in": 36.0,
+                             "legs_in": {"O": float(D_in + 6), "K": 36.0}}))
         # 5. Pipe-opening bars — size from table, qty = L_ft, len = W-4 [confirmed]
         rows.append(row_dict(
             L_ft_eff, _pipe_open_size(D_in, H_in), "pipe opening",
@@ -212,7 +229,14 @@ def solve_d89b_headwall(
         vert_count, c_s, "wall vertical",
         f"C-bars @12oc (B={to_ft_in(cbar_B)} C={to_ft_in(cbar_C)})",
         shape_type="c_bar", dim_a=to_ft_in(cbar_body), dim_b=to_ft_in(cbar_B),
-        confidence=0.85))
+        confidence=0.85,
+        # Type 11 C-bar (headwall_rules CB): D = body, B = inner leg, C = outer
+        # leg, R = 9". Its cut length is that rule's: D + B + C less the
+        # two-bend chart deduction for the bar size.
+        engine_geometry={"shape": "c_bar", "bend_chart": "11", "bend_radius_in": 9.0, "body_leg": "D",
+                         "legs_in": {"D": float(cbar_body), "B": float(cbar_B), "C": float(cbar_C)},
+                         "cut_rule": {"sum_legs": ["D", "B", "C"], "deduction_chart": "2",
+                                      "source": "headwall_rules.rule_hw_c_bars"}}))
 
     # 8. Longitudinal wall bars (each-face horizontal) — count REVIEW
     rows.append(row_dict(
@@ -229,7 +253,10 @@ def solve_d89b_headwall(
     rows.append(row_dict(
         L_ft_eff, "#4", "wall spreaders", "Wall spreaders mk401",
         shape_type="rectangular_hoop", dim_a="0-6", dim_b=to_ft_in(T - 5),
-        confidence=0.8))
+        confidence=0.8,
+        # Type 2 U: A = G = 6", B = T - 5" (headwall_rules WS).
+        engine_geometry={"shape": "u_bar", "bend_chart": "2",
+                         "legs_in": {"A": 6.0, "B": float(T - 5), "G": 6.0}}))
 
     # 11. Mat standees mk400 — only when footing deep enough for a bar  [confirmed]
     standee_C = F - 7.5
@@ -237,7 +264,13 @@ def solve_d89b_headwall(
         rows.append(row_dict(
             L_ft_eff, "#4", "standees", "Mat standees mk400",
             shape_type="s_standee", dim_a="0-5", dim_b=to_ft_in(standee_C),
-            confidence=0.7))
+            confidence=0.7,
+            # S standee (Type 27): the solver computes the 5" base span D and the
+            # inner legs C = E; it does not compute the outer legs, so no cut
+            # length is given.
+            engine_geometry={"shape": "standee", "bend_chart": "27", "body_leg": "D",
+                             "legs_in": {"D": 5.0, "C": float(standee_C)},
+                             "unmodelled": ["outer_legs", "cut_length"]}))
 
     return rows
 
