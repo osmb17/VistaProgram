@@ -1,0 +1,21 @@
+{
+  "structures": [
+    {
+      "structure_ref": "Detail 64",
+      "structure_label": "Upstream Headwall (left), Caltrans D-85 Type D, H=6', L=24'",
+      "element_type": "headwall",
+      "plan_view_ref": null,
+      "governing_detail_ref": "Caltrans Std Drawings D-85, Type D",
+      "section_ref": null,
+      "source_details": "Callout: 'HEADWALL PER CALTRANS STD DRAWINGS D-85, TYPE D H=6', L=24''; TW 1042.00, TF 1036.00, channel flowline 1036.5. N.T.S. No rebar callouts, bar marks, or barlist are shown on this sheet. All reinforcement is governed by Caltrans Std Plan D-85 Type D on another sheet. D-85 is not a D89A/B/C pipe headwall, so caltrans_params is not emitted.",
+      "dimensions": {
+        "length": "24-0",
+        "width": null,
+        "thickness": null,
+        "footing_extension": null,
+        "height": "6-0"
+      },
+      "rebar_callouts": []
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "structures": [
+    {
+      "structure_ref": "Detail 64 - PROFILE",
+      "structure_label": "6'(W) x 4'(H) Box Culvert, 71' long, under 12' Access Road",
+      "element_type": "box_culvert",
+      "plan_view_ref": null,
+      "governing_detail_ref": "LACDPW Std 3053-0",
+      "section_ref": null,
+      "source_details": "Profile view only. The callout 'BOX CULVERT PER LACDPW 3053-0. USE H=4' & W=6'' (revised: SPPWC struck out, LACDPW added in red). Headwalls at both ends are Type D per the standard drawing (cut off at crop edge). Upstream headwall TW 1044.0; downstream headwall TW 1042.00. Slope S=0.03. Q=175.2 cfs, V=27.83 fps. 0.5' min dimension at the downstream headwall. Drawing is N.T.S.",
+      "dimensions": {
+        "length": "71-0",
+        "width": "6-0",
+        "thickness": null,
+        "footing_extension": null
+      },
+      "rebar_callouts": []
+    }
+  ]
+}

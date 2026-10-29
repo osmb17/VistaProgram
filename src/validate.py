@@ -1,15 +1,13 @@
 from __future__ import annotations
 from typing import Dict, Any, Optional, Tuple
-from .schema import StructureRecord
+from typing import get_args
 
-VALID_TYPES = {
-  "footing","pile_cap","mat_foundation","grade_beam",
-  "wall","retaining_wall","shear_wall","stem_wall",
-  "column","pier","pedestal",
-  "slab","slab_on_grade","suspended_slab",
-  "beam","girder",
-  "general_rebar","unknown"
-}
+from .schema import ElementType, StructureRecord
+
+# The structure record's own element-type vocabulary (headwall, wingwall,
+# box_culvert, ... were added to the schema but this allowlist was never
+# updated, so a correctly detected headwall was rewritten to "unknown").
+VALID_TYPES = set(get_args(ElementType))
 
 TYPE_MAP = {
     "FTG": "footing",

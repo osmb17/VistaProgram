@@ -1,0 +1,193 @@
+{
+  "structures": [
+    {
+      "structure_ref": "TYPICAL SECTION - Headwall D89a Cal Trans Standard 2025",
+      "structure_label": "SB County-Schoolhouse Road Headwall D89a, 8ft long, 36in pipe",
+      "element_type": "headwall",
+      "plan_view_ref": null,
+      "governing_detail_ref": "TYPICAL SECTION",
+      "section_ref": "TYPICAL SECTION",
+      "source_details": "Dimension/bar table (H, T, W, C, B, F, c BARS, d BARS) plus Typical Section callouts; length and pipe from the left note '8ft long / 36in Pipe'",
+      "dimensions": {
+        "length": "8-0",
+        "width": "5-4",
+        "thickness": "0-10",
+        "footing_extension": "1-4",
+        "height": "5-11",
+        "footing_thickness": "1-0",
+        "heel_width_B": "4-0",
+        "pipe_diameter": "36in"
+      },
+      "caltrans_params": {
+        "plan_code": "D89A",
+        "L_ft": 8,
+        "D_in": 36,
+        "H_in": 71
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#5",
+          "quantity": 3,
+          "spacing": null,
+          "spacing_direction": "longitudinal",
+          "location": "top of wall",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Fixed total of 3 bars running along the top of the wall for the 8ft length.",
+          "evidence_text": "#5, Tot 3 ALONG TOP OF WALL",
+          "row_bbox": [
+            278,
+            1165,
+            320,
+            65
+          ]
+        },
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "longitudinal",
+          "location": "wall vertical (front face)",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "unknown",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "The upper '#4 @ 12' callout leader points to the bars at the front face and top of the wall. It is read here as front-face verticals; it could also be wall horizontals. Quantity is to be derived from the 8ft length.",
+          "evidence_text": "#4 @ 12",
+          "row_bbox": [
+            425,
+            1340,
+            160,
+            35
+          ]
+        },
+        {
+          "bar_size": "#5",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "longitudinal",
+          "location": "wall vertical (back/earth face) c-bars, hooked into footing",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "l_bar",
+          "bend_chart_type": "1",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": "c",
+          "family_source": "table_family",
+          "notes": "The section labels these only as \"c\" BARS; size and spacing come from the table. The bar hooks into the footing with an R=9in bend.",
+          "evidence_text": "\"c\" BARS #5 @ 12",
+          "row_bbox": [
+            535,
+            705,
+            800,
+            50
+          ]
+        },
+        {
+          "bar_size": "#6",
+          "quantity": null,
+          "spacing": "8in",
+          "spacing_direction": "longitudinal",
+          "location": "footing top transverse d-bars",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": "d",
+          "family_source": "table_family",
+          "notes": "The section labels these only as \"d\" BARS at the top of the footing; size and spacing come from the table.",
+          "evidence_text": "\"d\" BARS #6 @ 8",
+          "row_bbox": [
+            535,
+            755,
+            800,
+            50
+          ]
+        },
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "longitudinal",
+          "location": "footing bottom transverse",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "The lower '#4 @ 12' leader points to the footing bottom mat. Cover is 3in at the bottom and 2in at the ends.",
+          "evidence_text": "#4 @ 12",
+          "row_bbox": [
+            1040,
+            1965,
+            160,
+            35
+          ]
+        },
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": null,
+          "spacing_direction": "longitudinal",
+          "location": "longitudinal bars in wall and footing (shown as dots), incl. bars at pipe opening",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": "0",
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "The '#4 BARS' label gives no spacing or count. These are the longitudinal dot bars in the wall and footing. The bars adjacent to the 36in pipe at D/3+6in may be trimmed or opening bars. Count cannot be derived from this page.",
+          "evidence_text": "#4 BARS",
+          "row_bbox": [
+            270,
+            1635,
+            165,
+            35
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -258,3 +258,7 @@ class BarRecord(BaseModel):
     # bend type, shape, notes, review flag, marks), formatted legs, weight,
     # provenance and assumptions. None for every other row.
     classic_engine_row: Optional[Dict[str, Any]] = None
+    # Shape a standard-plan solver states for its own row (rebar_calculator
+    # ENGINE_GEOMETRY_KEY): shape, every leg (A/B/C/D/G, O = hoop OD, K = lap),
+    # bend radius and what the solver does not model. None for other rows.
+    engine_geometry: Optional[Dict[str, Any]] = None

@@ -3755,6 +3755,111 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     return bar
 
 
+# ---------------------------------------------------------------------------
+# Engine-geometry lane (2026-10-28). Standard-plan solver rows that state their
+# own fabricated shape carry it under ENGINE_GEOMETRY_KEY:
+#   {"shape": "straight"|"u_bar"|"ring"|"c_bar"|"standee",
+#    "legs_in": {"A": .., "B": .., "C": .., "D": .., "G": .., "O": OD, "K": lap},
+#    "length_in", "hoop_od_in", "lap_in", "bend_radius_in", "unmodelled": [..]}
+# That geometry is the row's shape. Like the Classic lane, nothing here
+# re-infers a shape from location words, re-reads legs as hooks, or applies the
+# support-height / hoop / dedup passes. Only shapes whose cut length follows
+# from the stated legs get one; any other cut length stays open and flagged.
+ENGINE_GEOMETRY_KEY = "engine_geometry"
+_ENGINE_SHAPE_LABELS = {
+    "straight": ("straight", "0", "0"),
+    "u_bar": ("u_bar", "2", "2"),
+    "ring": ("ring", "ring", "circular_hoop"),
+    "c_bar": ("c_bar", "c_bar", None),
+    "standee": ("standee", "standee", None),
+}
+
+
+def _is_engine_geometry_callout(callout: Dict[str, Any]) -> bool:
+    return (isinstance(callout, dict) and isinstance(callout.get(ENGINE_GEOMETRY_KEY), dict)
+            and not _is_classic_engine_callout(callout))
+
+
+def _engine_geometry_bar(callout: Dict[str, Any], trace: Dict[str, Any]) -> Dict[str, Any]:
+    geo = callout[ENGINE_GEOMETRY_KEY]
+    shape = str(geo.get("shape") or "")
+    legs = {k: float(v) for k, v in (geo.get("legs_in") or {}).items() if v is not None}
+    size = _normalize_bar_size(callout.get("bar_size")) or callout.get("bar_size") or ""
+    fmt = lambda v: _format_inches_with_step(v, step_in=0.25) if v is not None else None
+    bar_shape, bend_type, chart = _ENGINE_SHAPE_LABELS.get(shape, (shape or "unknown", shape or None, None))
+    tokens: List[str] = []
+    raw_in: Optional[float] = None
+    jip_in = 0.0
+    if shape == "straight" and geo.get("length_in"):
+        raw_in = float(geo["length_in"])
+    elif shape == "u_bar" and all(legs.get(k) for k in ("A", "B", "G")):
+        raw_in = legs["A"] + legs["B"] + legs["G"]
+        jip_in = _bend_reduction_inches(size, "2")      # same bend chart as every PRO U-bar
+    elif shape == "ring" and geo.get("hoop_od_in") and geo.get("lap_in") is not None:
+        raw_in = float(max(int(round(math.pi * float(geo["hoop_od_in"]) + float(geo["lap_in"]))), 0))
+    else:
+        tokens.append("engine_cut_length_not_modelled")
+    for item in geo.get("unmodelled") or []:
+        if item != "cut_length":
+            tokens.append(f"engine_geometry_not_modelled_{item}")
+    cut_in = None if raw_in is None else raw_in - jip_in
+    body_in = legs.get("B") if shape != "ring" else raw_in
+    marks = callout.get("bar_marks") or []
+    bar: Dict[str, Any] = {
+        "quantity": int(callout.get("quantity") or 0),
+        "bar_size": size,
+        "length": fmt(body_in),
+        "hook_left": fmt(legs.get("A")) if shape == "u_bar" else "none",
+        "hook_right": fmt(legs.get("G")) if shape == "u_bar" else "none",
+        "location": callout.get("location") or "",
+        "description": callout.get("description") or "",
+        "spacing": callout.get("spacing"),
+        "bar_mark": marks[0] if marks else "auto",
+        "bar_type": "fixed_qty",
+        # The routing key follows the stated geometry (the legacy solver key
+        # could disagree, e.g. a U spreader tagged "rectangular_hoop").
+        "shape_type": {"ring": "circular_hoop"}.get(shape, shape or callout.get("shape_type")),
+        "bar_shape": bar_shape,
+        "bend_type": bend_type,
+        "bend_chart_type": chart,
+        "dim_a": fmt(legs.get("A")),
+        "dim_b": fmt(legs.get("B")),
+        "dim_c": fmt(legs.get("C")),
+        "dim_g": fmt(legs.get("G")),
+        "hoop_od_in": geo.get("hoop_od_in"),
+        "lap_length_in": geo.get("lap_in"),
+        "jip_deduction": fmt(jip_in) if cut_in is not None else None,
+        "estimated_cut_length": fmt(raw_in),
+        "fabricator_cut_length": fmt(cut_in),
+        "cut_length_raw": fmt(raw_in),
+        "cut_length_final": fmt(cut_in),
+        "cut_length": fmt(cut_in),
+        "source": callout.get("source"),
+        "parametric_plan": callout.get("parametric_plan"),
+        "table_family": callout.get("table_family"),
+        ENGINE_GEOMETRY_KEY: dict(geo),
+    }
+    if isinstance(callout.get("value_provenance"), dict):
+        bar["field_provenance"] = dict(callout["value_provenance"])
+    if tokens:
+        bar["needs_review"] = True
+        bar["evidence_review_tokens"] = tokens
+    if callout.get("needs_review"):
+        bar["needs_review"] = True
+    if callout.get("needs_review_reason"):
+        bar["needs_review_reason"] = callout["needs_review_reason"]
+    for k, v in trace.items():
+        if v:
+            bar.setdefault(k, v)
+    for k in ("row_bbox", "evidence_text", "source_evidence", "conflicts", "resolved_from_source",
+              "drawing_evidence"):
+        if callout.get(k):
+            bar.setdefault(k, callout.get(k))
+    if callout.get(TOPOLOGY_REFS_KEY):
+        bar[TOPOLOGY_REFS_KEY] = tuple(callout[TOPOLOGY_REFS_KEY])
+    return bar
+
+
 def _classic_engine_entry(
     structure_ref: Optional[str],
     structure_label: Optional[str],
@@ -3850,6 +3955,9 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         # Classic-engine rows bypass every pre-processing / inference pass.
         classic_callouts = [c for c in rebar_callouts if _is_classic_engine_callout(c)]
         rebar_callouts = [c for c in rebar_callouts if not _is_classic_engine_callout(c)]
+        # Standard-plan solver rows that state their own shape: same bypass.
+        geometry_callouts = [c for c in rebar_callouts if _is_engine_geometry_callout(c)]
+        rebar_callouts = [c for c in rebar_callouts if not _is_engine_geometry_callout(c)]
         structure_entries: List[Dict[str, Any]] = []
 
         # ── Pre-processing pass: normalize callouts before any dedup/compute ──
@@ -4806,6 +4914,23 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     _hentry2['bars'] = new_bars
                     _new_se.append(_hentry2)
             structure_entries = _new_se
+
+        if geometry_callouts:
+            _geo_trace = {
+                "plan_view_ref": structure.get('plan_view_ref'),
+                "governing_detail_ref": structure.get('governing_detail_ref') or structure_ref,
+                "section_ref": structure.get('section_ref'),
+                "source_details": structure.get('source_details'),
+            }
+            _ls = str((dimensions or {}).get('length') or '0-0')
+            _ws = str((dimensions or {}).get('width') or '0-0')
+            structure_entries.append({
+                "structure_ref": structure_ref,
+                "structure_label": structure_label,
+                # same display string the calculated rows use
+                "structure_dimensions": f"{_ls.replace('-', 'ft ')}in x {_ws.replace('-', 'ft ')}in",
+                "bars": [_engine_geometry_bar(c, _geo_trace) for c in geometry_callouts],
+            })
 
         if classic_callouts:
             _classic_entry = _classic_engine_entry(

@@ -298,6 +298,9 @@ BAR_COLUMNS = [
     # this to show every recorded region instead of discarding the extras.
     "SourceEvidenceJson",
     "FieldProvenanceJson",
+    # Appended: a standard-plan solver's own shape for the row (all legs incl.
+    # D, hoop OD/lap, bend radius, what is not modelled). Blank for other rows.
+    "EngineGeometryJson",
 ]
 
 def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
@@ -360,6 +363,8 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
             "SourceEvidenceCount": bar.source_evidence_count,
             "SourceEvidenceJson": bar.source_evidence_json,
             "FieldProvenanceJson": getattr(bar, "field_provenance_json", None),
+            "EngineGeometryJson": (json.dumps(bar.engine_geometry, sort_keys=True)
+                                   if getattr(bar, "engine_geometry", None) else None),
             "ConflictCount": bar.conflict_count,
             "ConflictSummary": bar.conflict_summary,
         })

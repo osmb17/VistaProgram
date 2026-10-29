@@ -1,0 +1,21 @@
+{
+  "structures": [
+    {
+      "structure_ref": "Detail 64",
+      "structure_label": "Downstream Headwall (right), Caltrans D-85 Type D, H=6', L=24'",
+      "element_type": "headwall",
+      "plan_view_ref": null,
+      "governing_detail_ref": "Caltrans Std Plan D-85, Type D",
+      "section_ref": null,
+      "source_details": "Headwall per Caltrans Std Drawings D-85, Type D, use H=6', L=24'; TW 1044.0; TF 1038.00; matches channel flowline elevation 1038.5",
+      "dimensions": {
+        "length": "24-0",
+        "width": null,
+        "thickness": null,
+        "footing_extension": null,
+        "height": "6-0"
+      },
+      "rebar_callouts": []
+    }
+  ]
+}

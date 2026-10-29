@@ -1898,7 +1898,8 @@ def convert_barlist_to_records(
 
     def _looks_like_shape(v: Any) -> bool:
         s = str(v or "").strip().lower()
-        return s in {"straight", "hooked", "dowel", "support", "u_bar", "right_angle"}
+        return s in {"straight", "hooked", "dowel", "support", "u_bar", "right_angle",
+                     "ring", "c_bar", "standee"}
 
     def _dims_are_suspicious(dims_text: Any) -> bool:
         t = str(dims_text or "").strip().lower()
@@ -2174,6 +2175,8 @@ def convert_barlist_to_records(
                                        if bar.get("field_provenance") else None),
                 field_conflicts_json=json.dumps(field_conflicts, sort_keys=True) if field_conflicts else None,
                 classic_engine_row=classic_row,
+                engine_geometry=(bar.get('engine_geometry') if isinstance(bar.get('engine_geometry'), dict)
+                                 else None),
             )
             records.append(record)
 

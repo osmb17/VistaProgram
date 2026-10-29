@@ -425,40 +425,86 @@ def solve_d89a_headwall(
         r.update(extra)
         return r
 
+    # Where each value comes from (BarRecord.field_provenance). STANDARD_PLAN =
+    # read from the D89A table / typical section; DRAWING = the job inputs read
+    # off the drawing (L, D, H); COMPANY_STANDARD = Vista count tables, length
+    # formulas and shop items the standard plan does not state. A company value
+    # is labelled, never presented as drawing-derived.
+    job = {"class": "DRAWING", "basis": f"L={L_in}in, D={D_in}in, H={H_in}in read off the drawing"}
+
+    def prov(**fields: Dict[str, str]) -> Dict[str, Any]:
+        return {"job_inputs": job, **fields}
+
+    SP, CS = "STANDARD_PLAN", "COMPANY_STANDARD"
+    straight = lambda L: {"shape": "straight", "length_in": float(L), "legs_in": {"B": float(L)}}
+
     rows: List[Dict[str, Any]] = [
         # 1. "c" bars (transverse) — CalTrans "c" BARS, spacing c_spec[1] along L
         #    Confirmed: 36"/71" → #5 @ 12" → 9 bars (L//12+1) ✓
         row(bot_mat_count, c_spec[0], "", "footing bottom transverse",
             f"c-bars transverse @{c_spec[1]}oc",
-            dim_b=_to_ft_in(transv_len)),
+            dim_b=_to_ft_in(transv_len),
+            table_family="c",
+            engine_geometry=straight(transv_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A table 'c' bar size (solver maps 'c' to the footing bottom transverse)"},
+                quantity={"class": CS, "basis": f"L/{c_spec[1]} + 1 at the 'c' spacing"},
+                length={"class": CS, "basis": "D89A table B + F" if ftg_w_in is None else "footing width - 4in"})),
 
         # 2. "d" bars (transverse) — CalTrans "d" BARS, spacing d_spec[1] along L
         #    Confirmed: 36"/71" → #6 @ 8" → 12 bars (L//8) ✓
         row(d_bar_count, d_spec[0], "", "footing top invert",
             f"d-bars transverse @{d_spec[1]}oc",
-            dim_b=_to_ft_in(transv_len)),
+            dim_b=_to_ft_in(transv_len),
+            table_family="d",
+            engine_geometry=straight(transv_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A table 'd' bar size"},
+                quantity={"class": CS, "basis": f"L/{d_spec[1]} (company count rule at the 'd' spacing)"},
+                length={"class": CS, "basis": "D89A table B + F" if ftg_w_in is None else "footing width - 4in"})),
 
         # 3. Foundation horizontal — run along L, one bar per 6" of H1
         row(fhorz_count, "#4", "", "footing longitudinal",
             "Foundation Horz",
-            dim_b=_to_ft_in(fhorz_len)),
+            dim_b=_to_ft_in(fhorz_len),
+            engine_geometry=straight(fhorz_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A section '#4 BARS'"},
+                quantity={"class": CS, "basis": "floor(H1/6) + 1, H1 = H + 12in"},
+                length={"class": CS, "basis": "L - 6in (3in cover each end)"})),
 
         # 4. Hoops mk600 — 2 circular hoops (one at each end of pipe opening)
         row(2, "#6", "600", "pipe hoops",
             "Hoops mk 600",
             shape_type="circular_hoop",
             hoop_od_in=float(hoop_OD),
-            lap_length_in=36.0),
+            lap_length_in=36.0,
+            engine_geometry={"shape": "ring", "hoop_od_in": float(hoop_OD), "lap_in": 36.0,
+                             "legs_in": {"O": float(hoop_OD), "K": 36.0}},
+            value_provenance=prov(
+                bar_size={"class": CS, "basis": "company pipe-hoop size"},
+                quantity={"class": CS, "basis": "2 hoops per pipe opening"},
+                geometry={"class": CS, "basis": "OD = D + 6in; 3'-0\" lap"})),
 
         # 5. Pipe opening bars — transverse, spacing 12" along L
         row(pipe_open_count, pipe_open_size, "", "pipe opening",
             "Pipe Opening Bars",
-            dim_b=_to_ft_in(transv_len)),
+            dim_b=_to_ft_in(transv_len),
+            engine_geometry=straight(transv_len),
+            value_provenance=prov(
+                bar_size={"class": CS, "basis": "company pipe-opening size table"},
+                quantity={"class": CS, "basis": "one per foot of L"},
+                length={"class": CS, "basis": "transverse footing bar length"})),
 
         # 6. Vertical bars @12oc — table-driven count, run along H
         row(vert_count, "#4", "", "wall vertical",
             "Vert @12oc",
-            dim_b=_to_ft_in(vert_len)),
+            dim_b=_to_ft_in(vert_len),
+            engine_geometry=straight(vert_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A section '#4 @ 12'"},
+                quantity={"class": CS, "basis": "Vista D89A count table"},
+                length={"class": CS, "basis": "H + 18in rounded up to 6in"})),
 
         # 7. C-bars mk500 @9oc — table-driven count, C-shaped bent vertical
         row(c_bar_count, c_size, "500", "wall vertical",
@@ -466,31 +512,69 @@ def solve_d89a_headwall(
             shape_type="c_bar",
             dim_a=_to_ft_in(cbar_A),
             dim_b=_to_ft_in(cbar_leg),  # c = d legs
-            ),
+            table_family="c",
+            # Main straight A and the c / d legs as the solver states them; the
+            # bend radius is the one printed on the D89A typical section. The
+            # cut length of this bend is not modelled (left open, flagged).
+            engine_geometry={"shape": "c_bar",
+                             "legs_in": {"B": float(cbar_A), "C": float(cbar_leg), "D": float(cbar_leg)},
+                             "bend_radius_in": 9.0,
+                             "unmodelled": ["cut_length"]},
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A table 'c' bar size"},
+                quantity={"class": CS, "basis": "Vista D89A count table (@9 oc)"},
+                geometry={"class": CS, "basis": "main = H1 - 3in rounded up to 2in; c = d = T + 4in"},
+                bend_radius={"class": SP, "basis": "D89A typical section R = 9in"})),
 
         # 8. Wall horizontal bars
         row(wall_horz_count, "#4", "", "wall horizontal",
             "Wall horz",
-            dim_b=_to_ft_in(wall_horz_len)),
+            dim_b=_to_ft_in(wall_horz_len),
+            engine_geometry=straight(wall_horz_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A section '#4 @ 12'"},
+                quantity={"class": CS, "basis": "Vista D89A count table"},
+                length={"class": CS, "basis": "L - 6in (3in cover each end)"})),
 
         # 9. Top of wall bars — 3 #5 along top
         row(3, "#5", "", "top of wall",
             "Top of wall",
-            dim_b=_to_ft_in(top_len)),
+            dim_b=_to_ft_in(top_len),
+            engine_geometry=straight(top_len),
+            value_provenance=prov(
+                bar_size={"class": SP, "basis": "D89A section '#5, Tot 3 along top of wall'"},
+                quantity={"class": SP, "basis": "D89A section 'Tot 3'"},
+                length={"class": CS, "basis": "L - 6in (3in cover each end)"})),
 
         # 10. Wall spreaders mk401 (U-bar, one per L-foot)
         row(spreader_count, "#4", "401", "wall spreaders",
             "Wall spreaders mk 401",
             shape_type="rectangular_hoop",
             dim_a=_to_ft_in(spreader_a),
-            dim_b=_to_ft_in(spreader_leg_len)),
+            dim_b=_to_ft_in(spreader_leg_len),
+            # U-bar: two legs of spreader_leg, gut = clear span.
+            engine_geometry={"shape": "u_bar",
+                             "legs_in": {"A": float(spreader_leg_len), "B": float(spreader_a),
+                                         "G": float(spreader_leg_len)}},
+            value_provenance=prov(
+                bar_size={"class": CS, "basis": "company spreader size"},
+                quantity={"class": CS, "basis": "one per foot of L"},
+                geometry={"class": CS, "basis": "gut = T - 1.5in; legs = D/6"})),
 
         # 11. Standees mk400 (one per L-foot)
         row(standee_count, "#4", "400", "standees",
             "Standees mk 400",
             dim_a="0-5",            # A dim: 5" (constant per reference cases)
             dim_b=_to_ft_in(standee_leg_len),
-            ),
+            # The solver states the top (5in) and the leg; feet are not
+            # modelled, so no cut length is given.
+            engine_geometry={"shape": "standee",
+                             "legs_in": {"A": float(standee_leg_len), "B": 5.0, "G": float(standee_leg_len)},
+                             "unmodelled": ["feet", "cut_length"]},
+            value_provenance=prov(
+                bar_size={"class": CS, "basis": "company standee size"},
+                quantity={"class": CS, "basis": "one per foot of L"},
+                geometry={"class": CS, "basis": "top 5in; legs = D/6 - 0.5in"})),
     ]
     return rows
 

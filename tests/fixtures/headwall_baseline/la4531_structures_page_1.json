@@ -1,0 +1,49 @@
+{
+  "structures": [
+    {
+      "element_type": "box_culvert",
+      "element_label": "6'(W) X 4'(H) BOX CULVERT",
+      "location_ref": "DETAIL 64 - PROFILE; BOX CULVERT PER LACDPW STD 3053-0; L=71'",
+      "evidence_text": "BOX CULVERT PER LACDPW 3053-0. USE H=4' & W=6'",
+      "bbox": [
+        1060,
+        420,
+        1500,
+        535
+      ],
+      "confidence": 0.9,
+      "needs_review": true,
+      "needs_review_reason": "Standard reference redlined from SPPWC to LACDPW 3053-0. Reinforcement is per an external standard not shown on this page. 71' length is circled as a revision."
+    },
+    {
+      "element_type": "headwall",
+      "element_label": "HEADWALL - LEFT END (TW 1042.00, TF 1036.00)",
+      "location_ref": "DETAIL 64 - PROFILE; CALTRANS STD D-85 TYPE D",
+      "evidence_text": "HEADWALL PER CALTRANS STD DRAWINGS D-85, TYPE D H=6', L=24'",
+      "bbox": [
+        40,
+        455,
+        515,
+        580
+      ],
+      "confidence": 0.9,
+      "needs_review": false,
+      "needs_review_reason": null
+    },
+    {
+      "element_type": "headwall",
+      "element_label": "HEADWALL - RIGHT END (TW 1044.0, TF 1038.00)",
+      "location_ref": "DETAIL 64 - PROFILE; CALTRANS STD D-85 TYPE D",
+      "evidence_text": "HEADWALL PER CALTRANS STD DRAWINGS D-85, TYPE D, USE H=6', L=24'",
+      "bbox": [
+        2100,
+        345,
+        2520,
+        475
+      ],
+      "confidence": 0.9,
+      "needs_review": false,
+      "needs_review_reason": null
+    }
+  ]
+}

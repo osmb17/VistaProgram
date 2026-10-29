@@ -883,6 +883,21 @@ def apply_parametric_solvers(
             parametric_rows = [
                 _with_review_reason(row, schema_review_reason) for row in parametric_rows
             ]
+        # Company-standard values are labelled and any disagreement with the
+        # drawing's own callouts (same standard-plan family) is recorded on the
+        # row; solver values are kept until the estimator resolves it.
+        if any(isinstance(r, dict) and r.get("value_provenance") for r in parametric_rows):
+            from .engine_provenance import check_rows_against_drawing
+            _run_in = None
+            if isinstance(solver_dims, dict):
+                for _k, _mult in (("l_in", 1), ("L_in", 1), ("L_ft", 12)):
+                    try:
+                        if solver_dims.get(_k) is not None:
+                            _run_in = float(solver_dims[_k]) * _mult
+                            break
+                    except (TypeError, ValueError):
+                        continue
+            parametric_rows = check_rows_against_drawing(parametric_rows, struct, _run_in)
 
         if conf >= HIGH_CONF:
             # High confidence: replace Vision callouts entirely
@@ -931,6 +946,20 @@ def apply_parametric_solvers(
                 )
 
         out_structures.append(struct)
+
+    # Structures governed by a standard plan PRO cannot solve (unsupported plan,
+    # a solver for another structure kind, or its inputs not read) and with no
+    # drawn reinforcement: one explicit review item instead of silence.
+    from .standard_plan_review import review_unsolved_standard_plan
+    for struct in out_structures:
+        if not isinstance(struct, dict):
+            continue
+        item = review_unsolved_standard_plan(struct, _PLAN_CODE_ALIASES)
+        if item is not None:
+            struct["needs_review"] = True
+            struct["engine_refusal"] = item
+            logger.info("parametric_dispatcher: %s for %r — %s", item["status"],
+                        item.get("structure_label"), item["reason"])
 
     out = dict(extracted_data)
     out["structures"] = out_structures
