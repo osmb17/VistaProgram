@@ -1,0 +1,9 @@
+{
+ "source": "Transcribed by hand from SB3126 page 2, 'SLAB DIMENSIONS & REINFORCING SCHEDULE', checked against a 150-dpi render of the page on 2026-10-29. The PDF text layer (scanned OCR) misreads the bar cell as '#10 @ 5\"'; the printed sheet reads '#10 @ 6\"'. Only printed cells are listed.",
+ "page": 2,
+ "entries": [
+  {"view": "SLAB DIMENSIONS & REINFORCING SCHEDULE", "header": "\"L\"", "value": "22'-0\"", "source": "transcribed"},
+  {"view": "SLAB DIMENSIONS & REINFORCING SCHEDULE", "header": "\"T\"", "value": "12\"", "source": "transcribed"},
+  {"view": "SLAB DIMENSIONS & REINFORCING SCHEDULE", "header": "(A) BARS", "value": "#10 @ 6\"", "source": "transcribed"}
+ ]
+}

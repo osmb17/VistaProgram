@@ -1,0 +1,39 @@
+{
+ "source": "Synthetic, hand-written for the cross-view graph rules. Not from any drawing. Each case isolates one ambiguity or conflict.",
+ "cases": {
+  "size_spacing_only_different_zones": [
+   {"structure_ref": "SECTION 1", "section_ref": "1", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#4 @ 12\"", "bar_size": "#4", "spacing": "12in", "location": "slab top mat", "bar_marks": [], "row_bbox": [10, 10, 50, 10]}]},
+   {"structure_ref": "SECTION 2", "section_ref": "2", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#4 @ 12\"", "bar_size": "#4", "spacing": "12in", "location": "footing bottom", "bar_marks": [], "row_bbox": [10, 10, 50, 10]}]}
+  ],
+  "text_only_same_zone": [
+   {"structure_ref": "SECTION 1", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#5 @ 12\"", "bar_size": "#5", "spacing": "12in", "location": "wall vertical", "bar_marks": []}]},
+   {"structure_ref": "SECTION 2", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#5 @ 12\"", "bar_size": "#5", "spacing": "12in", "location": "wall vertical", "bar_marks": []}]}
+  ],
+  "same_mark_conflicting_dims": [
+   {"structure_ref": "SECTION 1", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#5 MK 501 3'-0\" @ 12\"", "bar_size": "#5", "spacing": "12in", "location": "wall vertical", "bar_marks": ["501"]}]},
+   {"structure_ref": "SECTION 2", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#5 MK 501 3'-6\" @ 12\"", "bar_size": "#5", "spacing": "12in", "location": "wall vertical", "bar_marks": ["501"]}]}
+  ],
+  "missing_view": [
+   {"structure_ref": "FOUNDATION", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#6 @ 10\"", "bar_size": "#6", "spacing": "10in", "location": "footing bottom", "bar_marks": []}]},
+   {"structure_ref": "SECTION 3", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "#6 @ 10\"", "bar_size": "#6", "spacing": "10in", "location": "footing bottom", "bar_marks": []}]}
+  ],
+  "top_bottom_same_view": [
+   {"structure_ref": "SECTION 4", "dimensions": {},
+    "rebar_callouts": [
+     {"evidence_text": "#5 @ 12\" (T)", "bar_size": "#5", "spacing": "12in", "location": "slab", "bar_marks": [], "row_bbox": [0, 0, 40, 10]},
+     {"evidence_text": "#5 @ 12\" (B)", "bar_size": "#5", "spacing": "12in", "location": "slab", "bar_marks": [], "row_bbox": [0, 50, 40, 10]}]}
+  ],
+  "undefined_mark": [
+   {"structure_ref": "DETAIL 7", "dimensions": {},
+    "rebar_callouts": [{"evidence_text": "(C) BARS", "bar_size": null, "spacing": null, "location": "bottom mat", "bar_marks": ["C"]}]}
+  ]
+ }
+}
