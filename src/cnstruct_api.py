@@ -2834,13 +2834,6 @@ def create_app(
     @app.get("/api/v1/jobs/{job_id}/export/pdf")
     def export_pdf(job_id: str) -> StreamingResponse:
         """Export barlist as a print-ready PDF table."""
-        try:
-            from fpdf import FPDF  # type: ignore[import]
-        except ImportError:
-            raise HTTPException(
-                status_code=500,
-                detail="fpdf2 not installed. Run: pip install fpdf2"
-            )
         row = store.get_job(job_id)
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
@@ -2848,6 +2841,13 @@ def create_app(
             df = _load_barlist(row)
         except FileNotFoundError:
             raise _barlist_missing(row)
+        try:
+            from fpdf import FPDF  # type: ignore[import]
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="fpdf2 not installed. Run: pip install fpdf2"
+            )
 
         # Apply overrides
         overrides = store.get_overrides(job_id)
