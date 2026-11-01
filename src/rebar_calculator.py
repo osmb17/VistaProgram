@@ -225,6 +225,10 @@ def parse_spacing(spacing_str: str) -> int:
         return int(value)
 
 
+_LENGTH_WORDS_AFTER = re.compile(r"\s*(?:long|lg\b|length|bars?\b|dia\b|diameter|round|base|wide|deep)", re.IGNORECASE)
+_ZONE_WORDS_BEFORE = re.compile(r"\b(?:within|top|bottom|first|last)\s*$", re.IGNORECASE)
+
+
 def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optional[str]:
     """
     Recover spacing text when `spacing` is missing in structured fields.
@@ -277,6 +281,15 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         end = min(len(haystack), m.end() + 20)
         context_after = haystack[m.end():end]
         if _COVER_WORDS.search(context_after):
+            continue
+        # A bare inch value with no "o.c."/"@" is only a spacing when nothing
+        # says otherwise: '66" LONG' is a bar length and 'WITHIN TOP 5"' is a
+        # zone depth (UCSB pole base). Leave spacing blank rather than guess.
+        explicit_spacing = "@" in m.group(0) or re.search(r"o\.?c", m.group(0))
+        if not explicit_spacing and (
+            _LENGTH_WORDS_AFTER.match(context_after)
+            or _ZONE_WORDS_BEFORE.search(context_before)
+        ):
             continue
         num = m.group(1)
         # Normalize to explicit unit string so parse_spacing stays deterministic.
