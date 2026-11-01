@@ -114,26 +114,28 @@ def test_pipe_encasement_rect_one_ref():
     tap, gen, co, bars = _run("VISTA_PIPE_ENCASEMENT", "pipe encasement")
     row = next(b for b in bars if b["bar_mark"] == "501")
     assert len(row[K]) == 1 and tap.resolve(row[K][0]).piece.shape_code == "Rect"
-    # Rect hoop: legs C/D cannot be carried downstream, so the adapter flags the
-    # callout rather than silently claiming a shape it cannot represent. The cut
-    # length still does NOT equal the engine's 12'-10" -- see the open item in
-    # docs/ENGINE_ADAPTER_LENGTH_BUG.md. NOTE the flag is asserted on the
-    # callout, not the bar: the bar dict carries no notes/review channel, so
-    # neither this flag nor the engine's own review_flag reaches it today.
-    assert row["cut_length_final"] == "6-6.5"
-    assert "not representable downstream" in (co[0].get("notes") or "")
+    # Rect hoop: its C/D legs cannot be carried downstream. The row carries the
+    # engine's full 12'-10" stock length (it used to export at 6'-6.5", half the
+    # bar) and the flag reaches the BAR, with the legs listed for the detailer.
+    assert row["estimated_cut_length"] == "12-10"
+    assert row["needs_review"] is True
+    assert "not representable downstream" in row["needs_review_reason"]
+    assert "legs" in row["needs_review_reason"]
 
 
-# ── dropped capture: no fake production row ──────────────────────────────────
+# ── standee capture: restored row carries its own ref ───────────────────────
 
-def test_wingwall_standee_capture_without_row():
+def test_wingwall_standee_row_carries_its_ref():
+    """The standee used to be dropped (no production row). Restored, it must be
+    traceable to its own engine capture like every other row: exactly one bar,
+    exactly one ref, and every engine row accounted for 1:1."""
     tap, gen, co, bars = _run("VISTA_WINGWALL", "wingwall")
     st = next(c for c in gen.captures if c.piece.mark == "401")
     st_ref = gen.row_refs()[st.index]
-    assert (len(co), len(bars)) == (11, 10)
-    assert all(st_ref not in b.get(K, ()) for b in bars)
+    assert (len(co), len(bars)) == (11, 11)
+    assert sum(st_ref in b.get(K, ()) for b in bars) == 1
     assert all(len(b[K]) == 1 for b in bars)
-    assert sorted(b[K][0] for b in bars) == sorted(r for i, r in enumerate(gen.row_refs()) if i != st.index)
+    assert sorted(b[K][0] for b in bars) == sorted(gen.row_refs())
 
 
 # ── split 1 → N ──────────────────────────────────────────────────────────────

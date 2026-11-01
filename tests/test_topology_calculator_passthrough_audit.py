@@ -97,8 +97,8 @@ def test_catch_basin_one_to_one():
 def test_wingwall_standee_has_no_row_unmarked_rows_traceable_without_marks():
     co = _engine_callouts("VISTA_WINGWALL")
     bars, m = _trace(co, "wingwall")
-    assert (len(co), len(bars)) == (11, 10)
-    assert 7 not in m                                          # standee (S/27): no production row
+    assert (len(co), len(bars)) == (11, 11)
+    assert m[7][0]["bar_mark"] == "401"                        # standee (S/27): restored, 1:1
     assert all(len(rows) == 1 for rows in m.values())          # every surviving row 1:1
     auto = [i for i, rows in m.items() if rows[0]["bar_mark"] == "auto"]
     assert len(auto) == 6                                      # unmarked straights: traceable only by carried ref

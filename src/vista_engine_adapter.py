@@ -201,15 +201,34 @@ def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
 
     flags = [review] if review else []
     if mapped_shape is None:
-        # The engine solved a shape whose legs this path cannot carry. Say so on
-        # the row rather than shipping a confident wrong cut length.
+        # The engine solved a shape whose legs this path cannot carry (closed
+        # hoop, C-bar, standee). Treated as straight with only leg B as its body,
+        # the row understated the bar to a fraction of its length (a 4'-9"
+        # standee exported as 1'-6"). Carry the engine's full stock length as the
+        # body and no hook arms, so the cut length equals what the engine
+        # computed; list the legs in the review reason so a detailer can bend it.
+        legs = [f"{k.upper()}={to_ft_in(float(v))}" for k in "abcdefgjkor"
+                if (v := getattr(row, f"leg_{k}_in", None))]
+        if length_in:
+            out["dim_b"] = to_ft_in(float(length_in))
+            for k in ("dim_a", "dim_c", "dim_g"):
+                out.pop(k, None)
         flags.append(
             f"shape {shape!r} not representable downstream; engine finished "
             f"length {to_ft_in(float(length_in))} is authoritative"
+            + (f" (legs {' '.join(legs)})" if legs else "")
             if length_in else f"shape {shape!r} not representable downstream"
         )
     if flags:
         out["notes"] = f"{notes} [engine review: {'; '.join(flags)}]".strip()
+        # notes alone never reach the barlist: the calculator copies a callout's
+        # needs_review / needs_review_reason onto its bar row, and from there
+        # BarRecord and barlist.csv carry it. Without these two fields every
+        # engine flag (draft templates, Dane-pending formulas, shapes the
+        # calculator cannot represent) was dropped and the row exported as
+        # fabrication-ready. Same reason format as the Classic slab path below.
+        out["needs_review"] = True
+        out["needs_review_reason"] = f"engine review: {'; '.join(flags)}"
 
     return out
 

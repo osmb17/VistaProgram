@@ -2726,8 +2726,13 @@ def create_app(
         ws.freeze_panes = "A2"
 
         # ── Sheet 2: Vista Steel format ───────────────────────────────────
+        # NeedsReview / NeedsReviewReason are appended (never reordered) so the
+        # shop-format sheet cannot present a row the engine or a reviewer flagged
+        # as fabrication-ready. Overrides above are already applied, so a row a
+        # human accepted shows NeedsReview False here.
         vista_cols = ["BarMark", "Quantity", "BarSize", "BendType", "DimA", "DimB", "DimG",
-                      "EstCutLength", "FabCutLength", "Spacing", "Location", "StructureLabel"]
+                      "EstCutLength", "FabCutLength", "Spacing", "Location", "StructureLabel",
+                      "NeedsReview", "NeedsReviewReason"]
         ws2 = wb.create_sheet(title="Vista Steel")
         for ci, col in enumerate(vista_cols, 1):
             cell = ws2.cell(row=1, column=ci, value=col)

@@ -159,12 +159,13 @@ def test_catch_basin_alignment():
 
 def test_wingwall_alignment_standee_survives():
     _, gen, callouts, bars, _ = _run("VISTA_WINGWALL", "wingwall")
-    assert (len(gen.captures), len(callouts), len(bars)) == (11, 11, 10)
+    assert (len(gen.captures), len(callouts), len(bars)) == (11, 11, 11)
     st = _cap(gen, "401")
     assert st.piece.shape_code == "S" and st.bend_type == "27" and st.piece.length == "4'-9\""
     assert gen.by_key()[gen.technical_keys[st.index]] is st
     assert gen.technical_keys[st.index] == f"exec:1:VISTA_WINGWALL:rule_ww_abc_standees:0:{st.index}"
-    assert _prod(bars, "401") == []                                                   # known defect: dropped
+    (row401,) = _prod(bars, "401")                                                    # restored, flagged
+    assert row401["estimated_cut_length"] == "4-9" and row401["needs_review"] is True
     sp = _cap(gen, "402")
     assert sp.piece.length == "1'-6\"" and _prod(bars, "402")[0]["estimated_cut_length"] == "1-6"
     assert _prod(bars, "402")[0]["cut_length_final"] == "1-4"

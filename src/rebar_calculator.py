@@ -2315,6 +2315,13 @@ def _apply_support_height_rule(
     )
     if not support_type:
         return entry
+    # A deterministic engine row already carries its own support geometry from
+    # its own rule (e.g. the wingwall's Dane-gold-confirmed standee grid). This
+    # slab-thickness formula exists to size standees READ off a drawing; applied
+    # to a wall it found no slab thickness and returned None, deleting the row
+    # with no flag at all. Engine rows are never resized or dropped here.
+    if str(rebar_callout.get("source") or "").startswith("vista_engine:"):
+        return entry
 
     # Guard: double-mat standees/hairpins are spaced horizontally (each way or transverse)
     # across the slab — their spacing_direction is NEVER "vertical".
@@ -2600,6 +2607,12 @@ def _generate_bar_list_entry_impl(
     explicit_right_leg = _format_explicit_dimension_text(rebar_callout.get("dim_g"))
     if explicit_left_leg or explicit_right_leg:
         hook_left, hook_right = (explicit_left_leg or "none", explicit_right_leg or "none")
+    elif str(rebar_callout.get("source") or "").startswith("vista_engine:"):
+        # A deterministic engine row states its legs (dim_a / dim_g) or has none.
+        # The location-keyword hook heuristics below are for callouts READ off a
+        # drawing; applied to an engine row they invented hooks (a 3'-11" L-headwall
+        # standee came out 4'-11" with two 6" hooks nobody computed).
+        hook_left, hook_right = ('none', 'none')
     elif is_collar_structure and (hook_info is None or str(hook_info).strip().lower() in {"", "none", "null"}):
         hook_left, hook_right = ('none', 'none')
     elif _looks_like_explicit_straight_fixed_qty(rebar_callout):

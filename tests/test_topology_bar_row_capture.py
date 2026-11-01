@@ -116,8 +116,14 @@ def test_wingwall_standee_survives(ww):
     assert c.piece.length == "4'-9\"" and c.piece.qty == c.raw["qty"]
     assert c.piece.legs == {"B": "1'-6\"", "C": "0'-8\"", "D": "0'-5\""}
     assert c.source_rule == "rule_ww_abc_standees"
-    assert _prod(bars, "401") == []                                           # production drops it (known defect)
-    assert len(caps) == len(rows) and len(bars) == len(rows) - 1
+    # FIXED: the engine's standee (a Dane-gold-confirmed wingwall shop rule, not a
+    # drawn quantity) reaches the barlist at the engine's stock length, flagged,
+    # with its legs in the reason -- it is no longer dropped by the slab-standee
+    # height rule.
+    (st,) = _prod(bars, "401")
+    assert st["estimated_cut_length"] == "4-9" and st["needs_review"] is True
+    assert "legs B=1-6 C=0-8 D=0-5" in st["needs_review_reason"]
+    assert len(caps) == len(rows) and len(bars) == len(rows)
 
 
 def test_wingwall_type13_cbar_keeps_k_o_r(ww):
