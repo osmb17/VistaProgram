@@ -56,6 +56,11 @@ def tokenize_text(*parts: Any) -> List[str]:
     return out
 
 
+_ROUND_PIER_RE = re.compile(
+    r"\b(?:round|circular|cylindrical)\b[^.;]{0,40}\b(?:pier|pile|shaft|footing|foundation)s?\b"
+    r"|\b(?:pier|pile|shaft)s?\b[^.;]{0,40}\b(?:round|circular|cylindrical)\b")
+
+
 def guess_archetype(*parts: Any, element_type: Optional[str] = None) -> str:
     text = _norm_text(element_type, *parts).lower()
     if any(tok in text for tok in ("bar list", "barlist", "bar schedule", "rebar schedule", "bending schedule", "rfq")):
@@ -64,7 +69,12 @@ def guess_archetype(*parts: Any, element_type: Optional[str] = None) -> str:
         return "headwall"
     if "collar" in text:
         return "collar"
-    if any(tok in text for tok in ("cage", "spiral", "pier cage", "drilled pier", "rack brace", "stirrup", "hoop", "column cage")):
+    if any(tok in text for tok in ("cage", "spiral", "pier cage", "drilled pier", "rack brace", "stirrup", "hoop", "column cage",
+                                   "drilled shaft", "caisson")):
+        return "cage"
+    # A round/circular pier is a circular cage even when the sheet calls it a
+    # "concrete base" (e.g. a light-pole base): checked before the pad tokens.
+    if _ROUND_PIER_RE.search(text):
         return "cage"
     if any(tok in text for tok in ("pad", "slab", "equipment base", "equipment pad", "concrete base", "foundation pad")):
         return "pad"

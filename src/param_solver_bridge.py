@@ -171,12 +171,48 @@ def _stated_count(entry: Dict[str, Any]) -> Optional[int]:
             n = int(m.group(1))
             if 1 <= n <= 200:
                 return n
+    # "#5 VERTICAL REBAR TYPICAL OF 4" / "#6 VERT, TYP OF (12)": the count is
+    # written after the size, but only in the clause that names the bar size.
+    for clause in re.split(r"[;\n]", str(entry.get("verbatim") or "")):
+        if not re.search(r"#\s*\d", clause):
+            continue
+        m = _TYP_OF_COUNT_RE.search(clause)
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 200:
+                return n
     return None
+
+
+_TYP_OF_COUNT_RE = re.compile(r"\bTYP(?:ICAL|\.)?\s*,?\s*OF\s*\(?(\d{1,3})\)?(?!\s*[\"'])", re.I)
 
 
 _SPIRAL_RE = re.compile(r"\bspiral", re.I)
 _HOOK_RE = re.compile(r"\bhook", re.I)
 _TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
+
+
+_SEE_NOTE_RE = re.compile(r"\bSEE\s+(?:GEN(?:ERAL|\.)?\s+)?NOTES?\s*#?\s*(\d{1,2})\b", re.I)
+_TIE_WORD_RE = re.compile(r"\b(?:ties?|rings?|hoops?|stirrups?)\b", re.I)
+
+
+def _hooked_tie_note(params: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """(provenance, note text) when a printed note gives the tie ends a hook.
+
+    OBSERVED when a tie callout says "SEE NOTE n" and note n is a tie-hook note;
+    INFERRED when an unreferenced note states that ties are hooked."""
+    tie_text = " ".join(str(e.get("verbatim") or "") for e in (params.get("rings") or []) if isinstance(e, dict))
+    refs = set(_SEE_NOTE_RE.findall(tie_text))
+    fallback = None
+    for note in params.get("notes") or []:
+        t = str(note or "")
+        if not (_HOOK_RE.search(t) and _TIE_WORD_RE.search(t)) or _SPIRAL_RE.search(t):
+            continue
+        m = re.match(r"\s*(?:(?:gen(?:eral|\.)?\s+)?note\s*#?\s*)?(\d{1,2})\s*[:.)-]", t, re.I)
+        if m and m.group(1) in refs:
+            return "OBSERVED", t.strip()
+        fallback = fallback or ("INFERRED", t.strip())
+    return fallback
 
 
 def _turns_value(tok: str) -> Optional[float]:
@@ -237,6 +273,17 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 "omitted (solver will refuse rather than infer)",
                 verts.get("verbatim"),
             )
+        vtext = " ".join(str(v.get("verbatim") or "") for v in (params.get("vertical_bars") or [])
+                         if isinstance(v, dict))
+        if _HOOK_RE.search(vtext) or re.search(r"\b(?:J|L)-?\s*BARS?\b|\bBEND\b", vtext, re.I):
+            # The Circular Cage engine builds straight verticals only. A hook the
+            # drawing prints on the verticals ("STANDARD 180° J-HOOK AT BOTTOM")
+            # must not disappear: the straight row is flagged, never presented
+            # as the fabricated shape.
+            out.setdefault("_ambiguities", []).append({
+                "field": "vertical_end_hook", "class": "UNRESOLVED", "affects": ["verts"],
+                "why": f"drawing specifies a hooked vertical end (\"{vtext.strip()}\") but the cage engine "
+                       f"builds straight verticals; hook leg and length not modelled — detail the hook"})
     rings = _first_mat(params.get("rings"))
     notes_txt = " ".join(str(n) for n in (params.get("notes") or []) if n)
     if rings:
@@ -258,6 +305,16 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     if "transverse_type" not in out and _SPIRAL_RE.search(notes_txt):
         out["transverse_type"] = "Spiral"
         prov["transverse_type"] = "INFERRED"
+    if "transverse_type" not in out and rings:
+        # Tie end hooks are often specified in a general note the tie callout
+        # points to ("#3 TIES @ 12\" ... SEE NOTE 3"; Note 3: "TIES SHALL HAVE AT
+        # EACH END A 135 DEGREE HOOK"). A hooked tie must never run as a plain
+        # lapped ring because the hook text sits in a note.
+        hooked = _hooked_tie_note(params)
+        if hooked:
+            out["transverse_type"] = "T13 Rings"
+            prov["transverse_type"] = hooked[0]
+            out.setdefault("_evidence", {})["transverse_type"] = hooked[1]
     if out.get("transverse_type") != "Spiral":
         # Real tie/ring notes → the Classic engine's ring_schedule (one reader,
         # shared with Classic). Ambiguities are carried, never resolved here.
@@ -282,7 +339,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 out.pop("ring_spacing_in", None)
                 prov.pop("ring_spacing_in", None)
             if tie["ambiguities"] or tie["notes"]:
-                out["_ambiguities"] = [{"field": "ring_schedule", "why": w, "class": "UNRESOLVED"}
+                out["_ambiguities"] = list(out.get("_ambiguities") or []) + [{"field": "ring_schedule", "why": w, "class": "UNRESOLVED"}
                                        for w in tie["ambiguities"]] + \
                                       [{"field": "ring_schedule", "why": w, "class": "INFERRED"}
                                        for w in tie["notes"]]

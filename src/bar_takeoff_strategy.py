@@ -162,6 +162,15 @@ def build_prompt_plan(
         archetypes = ["headwall"] + [arch for arch in archetypes if arch != "headwall"]
         dominant_archetype = "headwall"
 
+    # Same guarantee for cage pages: the page map read cage reinforcement
+    # (hoops / spirals / stirrups / drilled pier) but named the structure with
+    # a non-cage word (e.g. "light pole concrete base"). Without the cage module
+    # the model never emits cage_params and the structure never reaches the
+    # validated cage engine.
+    if page_class == "cage_page" and "cage" not in archetypes:
+        archetypes = ["cage"] + list(archetypes)
+        dominant_archetype = "cage"
+
     query = build_query_fingerprint(
         page_map=page_map,
         ocr_lines=ocr_lines,

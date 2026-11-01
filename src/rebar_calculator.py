@@ -503,12 +503,44 @@ def _compute_circular_hoop_length_inches(
     return max(int(round(cut_in)), 0)
 
 
+_ROUND_SECTION_RE = re.compile(r"\b(?:round|circular|cylindrical|dia(?:meter)?|ø|caisson|drilled)\b", re.I)
+
+
+def _cage_section_axes(length_in: float, width_in: float, thickness_in: float,
+                       round_section: bool = False) -> Optional[Tuple[float, float, float]]:
+    """(height, section_a, section_b) of a cage whose ties are spaced vertically,
+    or None when the dimensions do not say which axis is the height.
+
+    The extraction convention is length = width = section, thickness = height,
+    but real reads also put the height in `length` (round pier: length 6-0,
+    width 2-0, thickness 2-0). A tie wraps the SECTION, never the height:
+      * two equal positive dimensions are the section, the third the height;
+      * a round section with exactly two dimensions: the smaller is the
+        diameter, the larger the height."""
+    dims = [float(length_in or 0), float(width_in or 0), float(thickness_in or 0)]
+    for i, j, k in ((1, 2, 0), (0, 1, 2), (0, 2, 1)):
+        if dims[i] > 0 and abs(dims[i] - dims[j]) < 0.01 and dims[k] > 0 and abs(dims[k] - dims[i]) > 0.01:
+            return dims[k], dims[i], dims[j]
+    pos = sorted(d for d in dims if d > 0)
+    if round_section and len(pos) == 2 and pos[1] > pos[0]:
+        return pos[1], pos[0], pos[0]
+    return None
+
+
+def _is_round_section(callout: Dict[str, Any], structure_text: str = "") -> bool:
+    if str(callout.get("shape_type") or "").strip().lower() == "circular_hoop":
+        return True
+    text = " ".join(str(callout.get(k) or "") for k in ("location", "notes", "evidence_text")) + " " + structure_text
+    return bool(_ROUND_SECTION_RE.search(text))
+
+
 def _compute_cage_loop_length_inches(
     *,
     width_inches: int,
     length_inches: int,
     callout: Dict[str, Any],
     apply_cover_deduction: bool = True,
+    round_section: Optional[bool] = None,
 ) -> int:
     """
     Compute hoop/tie/stirrup cut length for cage-style closed loops.
@@ -549,6 +581,8 @@ def _compute_cage_loop_length_inches(
     # Legacy keyword detection — still used for ambiguous/non-shape_type extractions.
     # shape_type="circular_hoop" routes to _compute_circular_hoop_length_inches above.
     is_round = any(tok in notes_lower or tok in loc_lower for tok in ['round', 'circular', 'spiral'])
+    if round_section is not None:
+        is_round = bool(round_section)
 
     if is_round:
         perim = math.pi * cross_a
@@ -1570,7 +1604,125 @@ def generate_bar_list_entry(
     if not entry:
         return entry
     entry = _apply_drawing_evidence(entry, callout)
-    return _open_unsupported_lengths(entry, callout, dimensions, symbolic)
+    entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
+    return _check_bend_and_tie_geometry(entry, callout, dimensions,
+                                        f"{structure_label or ''} {structure_ref or ''}")
+
+
+# A hook printed on the bar itself ("STANDARD 180° J-HOOK AT BOTTOM", "#5 W/ 90 DEG HOOK").
+_PRINTED_HOOK_RE = re.compile(r"\bJ[\s-]?HOOKS?\b|\b(?:90|135|180)\s*(?:°|deg(?:ree)?s?)?\s*(?:std\.?\s+|standard\s+)?"
+                              r"(?:hooks?|bends?)\b|\b(?:std\.?|standard)\s+hooks?\b|\bhooked\b", re.I)
+_TIE_HOOK_RE = re.compile(r"\b(?:90|135|180)\s*(?:°|-?\s*deg(?:ree)?s?)?\s*(?:seismic\s+)?(?:hooks?|bends?)\b"
+                          r"|\bseismic\s+hooks?\b|\bhooks?\s+(?:bend\s+)?(?:at\s+)?each\s+end\b", re.I)
+_CLOSED_TIE_LOC_RE = re.compile(r"\b(?:hoops?|rings?|stirrups?|ties?)\b", re.I)
+
+
+def _closed_tie_row(callout: Dict[str, Any], bar: Dict[str, Any]) -> bool:
+    shape = str(bar.get("shape_type") or callout.get("shape_type") or "").strip().lower()
+    if shape in ("circular_hoop", "rectangular_hoop"):
+        return True
+    if shape in ("straight", "l_bar", "bent_type_2", "bent_type_11", "bent_type_27"):
+        return False
+    loc = str(callout.get("location") or "")
+    if re.search(r"\bspiral", loc, re.I) or not _CLOSED_TIE_LOC_RE.search(loc):
+        return False
+    # "tie" alone also names straight tie bars; a vertically spaced tie is a closed one.
+    return bool(re.search(r"\b(?:hoops?|rings?|stirrups?)\b", loc, re.I)) or \
+        str(callout.get("spacing_direction") or "").lower() == "vertical"
+
+
+def _open_length(bar: Dict[str, Any], token: str, why: str, **extra: Any) -> None:
+    prov = bar.setdefault("field_provenance", {})
+    prov["length"] = {"source": "withheld", "unused_calculation": bar.get("length"), "why": why, **extra}
+    bar["length"] = ""
+    bar["dim_b"] = None
+    for f in _CUT_FIELDS:
+        bar[f] = None
+    _flag(bar, token)
+
+
+def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
+                                 dimensions: Dict[str, Any], structure_text: str = "") -> Dict[str, Any]:
+    """
+    Fabrication-safety checks on calculated rows (engine rows are left to the engine):
+
+    1. A hook printed on a bar's own callout is never dropped: when the row came
+       out straight with no leg, the shape is kept as hooked, the leg and cut
+       length stay open and the row is flagged (printed_hook_not_dimensioned).
+    2. A closed tie whose ends the drawing hooks (e.g. "135° HOOK EACH END") is
+       not cut on a default lap: the cut length stays open (tie_end_hooks_not_detailed)
+       until the hook allowance is set.
+    3. A closed tie's calculated length must fit the section it wraps: between the
+       perimeter of the section less a generous 6" cover all round and the full
+       concrete perimeter plus a generous end allowance (lap 48 db or the stated lap,
+       and two 12 db / 6" tails). Outside that band the value is withheld
+       (tie_length_inconsistent_with_section) — never presented as cut-ready.
+    """
+    if not entry or callout.get("parametric_plan"):
+        return entry
+    printed = str(callout.get("evidence_text") or "")
+    tie_text = " ".join(str(callout.get(k) or "") for k in ("evidence_text", "notes"))
+    dims = dimensions or {}
+    L, W, T = (_dim_in(dims.get(k)) for k in ("length", "width", "thickness"))
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row"):
+            continue
+        no_leg = all(str(bar.get(h) or "none").strip().lower() in ("none", "", "null", "0-0", "0")
+                     for h in ("hook_left", "hook_right"))
+        if _closed_tie_row(callout, bar):
+            if str(bar.get("shape_type") or callout.get("shape_type") or "") == "circular_hoop" or \
+                    str(bar.get("bend_chart_type") or "") == "circular_hoop":
+                bar["bar_shape"], bar["bend_type"] = "ring", "ring"
+            calc_in = _length_text_to_inches(bar.get("length"))
+            if not calc_in:
+                continue
+            db = _bar_diameter_in(bar.get("bar_size") or callout.get("bar_size"))
+            if _TIE_HOOK_RE.search(tie_text) and callout.get("lap_length_in") in (None, "", 0):
+                _open_length(bar, "tie_end_hooks_not_detailed",
+                             "the drawing hooks the tie ends; the calculated length used a default end "
+                             "allowance, not the hook geometry", end_treatment=_TIE_HOOK_RE.search(tie_text).group(0))
+                continue
+            round_sec = _is_round_section(callout, structure_text)
+            axes = _cage_section_axes(L, W, T, round_sec)
+            if axes:
+                a, b = axes[1], axes[2]
+            elif round_sec and (W or L):
+                a = b = float(W or L)
+            else:
+                a, b = float(W or 0), float(L or W or 0)
+            if a <= 0:
+                continue
+            if round_sec:
+                p_max, p_min = math.pi * a, math.pi * max(a - 12.0, 0.0)
+            else:
+                p_max, p_min = 2.0 * (a + b), 2.0 * (max(a - 12.0, 0.0) + max(b - 12.0, 0.0))
+            try:
+                lap = float(callout.get("lap_length_in") or 0)
+            except (TypeError, ValueError):
+                lap = 0.0
+            allowance = max(lap, 48.0 * db) + 2.0 * max(12.0 * db, 6.0)
+            hi, lo = p_max + allowance, p_min
+            if calc_in > hi + 0.5 or calc_in < lo - 0.5:
+                _open_length(bar, "tie_length_inconsistent_with_section",
+                             f"calculated {calc_in:.0f}\" does not fit a {'round' if round_sec else 'rectangular'} "
+                             f"section {a:.0f}\"{'' if round_sec else f' x {b:.0f}'}\" "
+                             f"(allowed {lo:.0f}\"-{hi:.0f}\" incl. end allowance)",
+                             section_in=[a, b], allowed_in=[round(lo, 1), round(hi, 1)])
+            continue
+        if no_leg and _PRINTED_HOOK_RE.search(printed) and not callout.get("dim_a") and not callout.get("dim_g"):
+            hook = _PRINTED_HOOK_RE.search(printed).group(0)
+            bar["bar_shape"] = "hooked"
+            bar["hook_right"] = "unresolved"
+            for f in _CUT_FIELDS:
+                bar[f] = None
+            prov = bar.setdefault("field_provenance", {})
+            prov["shape"] = {"source": "printed_hook_not_dimensioned", "value": "hooked",
+                             "hook": hook, "evidence": printed}
+            tokens = bar.get("evidence_review_tokens") or []
+            if "shape_not_drawn_straight_assumed" in tokens:
+                tokens.remove("shape_not_drawn_straight_assumed")
+            _flag(bar, "printed_hook_not_dimensioned")
+    return entry
 
 
 _DIM_FIELDS = ("dim_a", "dim_b", "dim_c", "dim_g", "length")
@@ -2185,6 +2337,20 @@ def _hardware_text(rebar_callout: Dict[str, Any], text: str) -> str:
     return _POSITIONAL_HARDWARE_RE.sub(" ", text)
 
 
+def _printed_rebar_callout(rebar_callout: Dict[str, Any], hardware_tokens) -> bool:
+    """True when the callout is a sized rebar callout whose printed text
+    (evidence_text) and location name no hardware: a hardware word only in the
+    model's notes ("anchor bolts are by EC, excluded") is commentary, and must
+    not drop real reinforcement."""
+    if not _REBAR_SIZE_RE.match(str(rebar_callout.get("bar_size") or "").strip()):
+        return False
+    if not str(rebar_callout.get("evidence_text") or "").strip():
+        return False
+    printed = _hardware_text(rebar_callout, " ".join(
+        str(rebar_callout.get(k) or "").lower() for k in ("evidence_text", "location")))
+    return not any(tok in printed for tok in hardware_tokens)
+
+
 def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
     """
     Detect hardware/anchor callouts that should not be treated as rebar bars.
@@ -2219,7 +2385,11 @@ def _is_non_rebar_hardware_callout(rebar_callout: Dict[str, Any]) -> bool:
         "threaded rod",
     ]
     if any(tok in full_text for tok in strong_hardware_tokens):
-        return True
+        # A sized rebar callout whose printed text (evidence) and location name
+        # no hardware is rebar: a hardware word only in the model's notes or
+        # description is commentary ("anchor bolts are by others, excluded"),
+        # and dropping the row on it silently loses real reinforcement.
+        return not _printed_rebar_callout(rebar_callout, strong_hardware_tokens)
 
     # Location-only tokens: only drop when the *location* field is the callout
     # subject (e.g. location="seismic hooks"). Ignore when these words appear
@@ -2816,11 +2986,15 @@ def _generate_bar_list_entry_impl(
         # Closed hoops/ties/stirrups in cage details use perimeter-based cut length,
         # not straight-bar side length.
         if any(tok in loc_lower for tok in ['hoop', 'ring', 'tie', 'stirrup']):
+            _round = _is_round_section(rebar_callout, f"{structure_label or ''} {structure_ref or ''}")
+            _axes = (_cage_section_axes(length_inches, width_inches, thickness_inches, _round)
+                     if 'vertical' in sd else None)
             loop_in = _compute_cage_loop_length_inches(
-                width_inches=width_inches,
-                length_inches=length_inches,
+                width_inches=int(_axes[1]) if _axes else width_inches,
+                length_inches=int(_axes[2]) if _axes else length_inches,
                 callout=rebar_callout,
                 apply_cover_deduction=True,
+                round_section=(_round or None) if _axes else None,
             )
             bar_ft, bar_in = divmod(loop_in, 12)
             bar_length = format_length(bar_ft, bar_in)
@@ -3263,6 +3437,7 @@ def _generate_bar_list_entry_impl(
         # Using width for qty (old default) gave ~5 bars for a 2070-LF pipe with
         # @12oc ties — correct is ~2070 tie rings.
         sd_lower = str(spacing_direction or '').lower()
+        hoop_shape = None
         if 'transverse' in sd_lower or 'width' in sd_lower:
             # Transverse: count tie rings along the length, each bar spans the width.
             qty = calculate_bar_quantity(eff_length, spacing_inches)
@@ -3286,6 +3461,11 @@ def _generate_bar_list_entry_impl(
             count_dim = (thickness_inches if thickness_inches > 0
                          else (length_inches if length_inches > 0
                                else eff_width))
+            _round_v = _is_round_section(rebar_callout, f"{structure_label or ''} {structure_ref or ''}")
+            _axes_v = _cage_section_axes(length_inches, width_inches, thickness_inches, _round_v)
+            if _axes_v:
+                # Ties are spaced along the cage height, whichever field holds it.
+                count_dim = _axes_v[0]
             # Zone override: some callouts restrict their zone to a sub-length
             # (e.g. "within first 6in", "top 12in seismic zone").
             # Parse that zone from notes and cap count_dim accordingly.
@@ -3307,12 +3487,19 @@ def _generate_bar_list_entry_impl(
             # Fallback: if dim_a/dim_b absent, use 4 × (width - clearance) for square cage.
             loc_lower_v = str(location or '').lower()
             _is_hoop_bar = any(tok in loc_lower_v for tok in ['hoop', 'ring', 'tie', 'stirrup'])
-            if _is_hoop_bar and width_inches > 0:
+            if str(rebar_callout.get('shape_type') or '') == 'circular_hoop' and \
+                    _compute_circular_hoop_length_inches(rebar_callout) > 0:
+                # A circular hoop is pi x OD (+ end allowance), never a perimeter
+                # built from the structure dimensions.
+                bar_feet, bar_inches = divmod(_compute_circular_hoop_length_inches(rebar_callout), 12)
+                hoop_shape = 'circular_hoop'
+            elif _is_hoop_bar and width_inches > 0:
                 loop_in = _compute_cage_loop_length_inches(
-                    width_inches=width_inches,
-                    length_inches=length_inches,
+                    width_inches=int(_axes_v[1]) if _axes_v else width_inches,
+                    length_inches=int(_axes_v[2]) if _axes_v else length_inches,
                     callout=rebar_callout,
                     apply_cover_deduction=True,
+                    round_section=(_round_v or None) if _axes_v else None,
                 )
                 bar_feet, bar_inches = divmod(loop_in, 12)
             else:
@@ -3339,7 +3526,8 @@ def _generate_bar_list_entry_impl(
                     'spacing': spacing_str,
                     'bar_mark': mark,
                     'bar_type': bar_type,
-                    'description': f"{location} @{spacing_str}"
+                    'description': f"{location} @{spacing_str}",
+                    **({'shape_type': hoop_shape} if hoop_shape else {}),
                 }
             ]
         })
@@ -4344,7 +4532,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             _c for _c in rebar_callouts
             if not any(
                 _hw in _hardware_text(_c, str(_c.get('location') or '').lower()) or
-                _hw in _hardware_text(_c, str(_c.get('notes') or '').lower())
+                (_hw in _hardware_text(_c, str(_c.get('notes') or '').lower())
+                 and not _printed_rebar_callout(_c, _HARDWARE_PATTERNS))
                 for _hw in _HARDWARE_PATTERNS
             )
         ]
