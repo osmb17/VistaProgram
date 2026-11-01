@@ -3953,6 +3953,13 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
         bar["needs_review_reason"] = (
             callout.get("needs_review_reason") or " | ".join(payload.get("review_reasons") or [])
         )
+    if payload.get("fabrication_withheld"):
+        # A shop-default row (no drawing evidence): shape and legs stay visible
+        # for the estimator; no cut length is offered until someone accepts it.
+        for key in ("length", "estimated_cut_length", "fabricator_cut_length",
+                    "cut_length_raw", "cut_length_final", "cut_length"):
+            bar[key] = None
+        bar["needs_review"] = True
     return bar
 
 

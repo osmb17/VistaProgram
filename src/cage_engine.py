@@ -309,6 +309,33 @@ def run_classic_engine(inputs: Dict[str, Any], template: Any = None) -> Tuple[li
     return rows, warnings
 
 
+# Rows that exist only because of a shop practice, keyed to the input that says
+# whether the drawing asked for them. Both cage templates add rack braces by
+# default; a drawing that never mentions braces has not specified them.
+_SHOP_DEFAULT_ROWS = {
+    "rule_cage_rack_braces": "brace_count",
+    "rule_rect_cage_braces": "brace_count",
+}
+SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
+
+
+def fabrication_withheld(row: Any, provenance: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """Why this engine row must not be fabricated from as generated, or None.
+
+    A row whose existence rests on a COMPANY_STANDARD default (no drawing
+    evidence, no approved rule) stays visible so an estimator can accept it,
+    but its cut length is withheld: it is a review item, not a drawing bar."""
+    field = _SHOP_DEFAULT_ROWS.get(getattr(row, "source_rule", ""))
+    if not field:
+        return None
+    pv = provenance.get(field) or {}
+    if pv.get("class") != COMPANY_STANDARD and not pv.get("assumed"):
+        return None                     # the drawing called for it
+    return {"token": SHOP_DEFAULT_TOKEN, "field": field,
+            "why": f"{field} is a shop default, not on the drawing — cut length withheld until "
+                   f"an estimator accepts the shop practice for this job"}
+
+
 def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, Any]:
     """Lossless Classic row payload (+ Classic serializer-style formatted legs)."""
     from vistadetail.engine.bend_types import dims_for
@@ -331,6 +358,9 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
         pv = contract["provenance"]["spiral_end_turns"]
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
+    withheld = fabrication_withheld(row, contract["provenance"])
+    if withheld:
+        reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
     if row.source_rule == _RINGS:
         # The engine's spacing check now validates the spacing(s) that placed
         # these bars (transverse_spacings); a violation belongs on this row.
@@ -355,6 +385,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         "engine_warnings": warnings,
         "needs_review": bool(reasons),
         "review_reasons": reasons,
+        "fabrication_withheld": withheld,
     }
 
 
