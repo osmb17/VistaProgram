@@ -271,17 +271,50 @@ def match_row(row: Dict[str, Any], sources: Sequence[Dict[str, Any]]) -> Dict[st
 
 
 def attach(rows: List[Dict[str, Any]], sources: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Copies of `rows` with DRAWING_EVIDENCE_KEY set. Classic cage-engine rows
-    (classic_engine_row payload) are returned unchanged."""
+    """Copies of `rows` with DRAWING_EVIDENCE_KEY set.
+
+    Classic cage-engine rows are included (they were excluded when this module
+    was introduced, which left every cage row with the engine's own wording as
+    "evidence" and no link to the drawing). The same rules apply to them: a
+    vertical row links to "VERTICAL REBAR 18#4" only on bar size AND the stated
+    count; anything weaker is UNAVAILABLE/AMBIGUOUS and flagged. Their geometry
+    is never touched -- only the evidence key is added."""
     out = []
     for row in rows:
-        if not isinstance(row, dict) or isinstance(row.get("classic_engine_row"), dict):
+        if not isinstance(row, dict):
             out.append(row)
             continue
         r = dict(row)
-        r[DRAWING_EVIDENCE_KEY] = match_row(r, sources)
+        r[DRAWING_EVIDENCE_KEY] = (_shop_item_evidence() if _is_shop_standard_item(r)
+                                   else match_row(r, sources))
         out.append(r)
     return out
+
+
+def _is_shop_standard_item(row: Dict[str, Any]) -> bool:
+    """True when the row EXISTS only because of a company standard -- its count
+    is a COMPANY_STANDARD assumption on its own engine rule (e.g. cage rack
+    braces, brace_count). Such a row is not a drawing item, so it must never
+    cite drawing text: on G07 a 2 #4 rack-brace row otherwise matched the tie
+    note "& (2) WITHIN TOP 5\" OF PIER" on size + stated count alone."""
+    payload = row.get("classic_engine_row")
+    if not isinstance(payload, dict):
+        return False
+    rule = str((payload.get("row") or {}).get("source_rule") or "")
+    for a in payload.get("assumptions") or []:
+        if not isinstance(a, dict):
+            continue
+        field = str(a.get("field") or "")
+        if (str(a.get("class") or "").upper() == "COMPANY_STANDARD"
+                and (field == "count" or field.endswith("_count"))
+                and (not a.get("affects") or rule in (a.get("affects") or []))):
+            return True
+    return False
+
+
+def _shop_item_evidence() -> Dict[str, Any]:
+    return {"status": UNAVAILABLE, "match_basis": "company_standard_item", "text": "", "bbox": None,
+            "page": None, "source_evidence": []}
 
 
 # ── BarRecord mapping ─────────────────────────────────────────────────────

@@ -287,12 +287,25 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                                       [{"field": "ring_schedule", "why": w, "class": "INFERRED"}
                                        for w in tie["notes"]]
     if out.get("transverse_type") == "Spiral":
-        m = _TURNS_RE.search(notes_txt)
-        if m:
-            turns = _turns_value(m.group(1))
-            if turns is not None and turns > 0:
-                out["spiral_end_turns"] = turns
-                prov["spiral_end_turns"] = "OBSERVED"
+        # Finishing turns are drawing text: a general note, or -- where the
+        # schema puts a spiral's own note -- the ring entry's verbatim callout
+        # ("SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL").
+        # Reading only the notes missed the verbatim, so a drawn 1 1/2 became
+        # the engine's company default of 2 with the reason "not stated".
+        # The model's `distribution` paraphrase is never a source. Every stated
+        # value must agree; a conflict is left unset and flagged.
+        texts = [notes_txt] + [str(e.get("verbatim") or "") for e in (params.get("rings") or [])
+                               if isinstance(e, dict)]
+        found = sorted({t for t in (_turns_value(m.group(1)) for txt in texts if txt
+                                    for m in _TURNS_RE.finditer(txt)) if t is not None and t > 0})
+        if len(found) == 1:
+            out["spiral_end_turns"] = found[0]
+            prov["spiral_end_turns"] = "OBSERVED"
+        elif len(found) > 1:
+            out.setdefault("_ambiguities", []).append({
+                "field": "spiral_end_turns", "class": "UNRESOLVED",
+                "why": "the drawing states different spiral finishing turns: "
+                       + ", ".join(f"{t:g}" for t in found)})
     # Explicit clearance fields (drawing dimensions) → OBSERVED. Engine field
     # names: top_clear_in, bot_clear_in, cover_in. Values outside what the
     # engine accepts are omitted (logged) so the contract flags the default.

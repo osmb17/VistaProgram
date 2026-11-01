@@ -2058,8 +2058,9 @@ def convert_barlist_to_records(
             # Engine (parametric) rows: the dispatcher linked each row to the
             # drawing text that governs it, or recorded that none does. The
             # generated engineering description is never used as evidence.
-            # Classic cage-engine rows are excluded (unchanged behaviour).
-            _drawing_ev = bar.get(DRAWING_EVIDENCE_KEY) if classic_row is None else None
+            # Classic cage-engine rows use the same link (they used to be
+            # excluded and quoted the engine's own row description).
+            _drawing_ev = bar.get(DRAWING_EVIDENCE_KEY)
             _engine_bbox = None
             if isinstance(_drawing_ev, dict):
                 (preserved_evidence_text, _engine_bbox, source_evidence,

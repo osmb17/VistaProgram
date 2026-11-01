@@ -3910,7 +3910,8 @@ def _classic_engine_entry(
         for k, v in trace.items():
             if v:
                 bar.setdefault(k, v)
-        for k in ("row_bbox", "evidence_text", "source_evidence", "conflicts", "resolved_from_source"):
+        for k in ("row_bbox", "evidence_text", "source_evidence", "conflicts", "resolved_from_source",
+                  "drawing_evidence"):
             if callout.get(k):
                 bar.setdefault(k, callout.get(k))
         if callout.get(TOPOLOGY_REFS_KEY):

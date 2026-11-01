@@ -64,9 +64,20 @@ def test_rejected_model_reviewer_decisions_are_explained_on_every_record():
 def test_engine_review_reasons_are_kept_ahead_of_dispatcher_reason():
     clean, _, _ = _main_vision(_vision_struct(RECT))
     flagged, _, _ = _main_vision(_vision_struct(_rejected_params()))
+    # Drawing-evidence tokens (cage rows carry evidence since this change) are
+    # appended after every other reason; the ordering under test is engine
+    # reasons ahead of the dispatcher's, so they are set aside here.
+    ev_tokens = ("engine_row_evidence_location_unavailable", "engine_row_evidence_unavailable",
+                 "engine_row_evidence_ambiguous", "engine_row_evidence_page_mismatch")
+
+    def _strip(reason):
+        for t in ev_tokens:
+            reason = reason.replace(t, "")
+        return " ".join(reason.split())
+
     for m, r in flagged.items():
-        engine = clean[m].needs_review_reason
-        assert engine and r.needs_review_reason.startswith(engine)
+        engine = _strip(clean[m].needs_review_reason)
+        assert engine and _strip(r.needs_review_reason).startswith(engine)
 
 
 def test_clean_cage_params_add_no_dispatcher_reason():

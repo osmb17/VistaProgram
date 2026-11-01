@@ -1,0 +1,335 @@
+{
+ "structure_ref": "DRILLED PIER FOOTING-RBP",
+ "structure_label": "Drilled Pier Footing-RBP (Recessed Base Plate) - Arrellanes ES",
+ "element_type": "drilled_pier_cage",
+ "plan_view_ref": "TOP VIEW",
+ "governing_detail_ref": "DRILLED PIER FOOTING-RBP",
+ "section_ref": null,
+ "source_details": [
+  "TOP VIEW",
+  "DRILLED PIER FOOTING-RBP section"
+ ],
+ "dimensions": {
+  "length": "11-0",
+  "width": "2-6",
+  "thickness": null,
+  "footing_extension": null
+ },
+ "cage_params": {
+  "archetype": "drilled_shaft_cage",
+  "structure_label": "Drilled Pier Footing-RBP - Arrellanes ES",
+  "cage_depth": {
+   "verbatim": "10'-0\"",
+   "authority": "DESIGN",
+   "source_ref": "Section view, left dimension from base at base plate to bottom of pier (11'-0\" total from finished surface, 1'-0\" to base plate)"
+  },
+  "hole_diameter": {
+   "verbatim": "2'-6\"",
+   "authority": "DESIGN",
+   "source_ref": "Section view, bottom width dimension"
+  },
+  "vertical_bars": [
+   {
+    "bar_size": "#4",
+    "spacing": null,
+    "distribution": "18 bars equally spaced around spiral",
+    "verbatim": "VERTICAL REBAR 18#4 (TYP.)",
+    "evidence_view": "TOP VIEW and section view"
+   }
+  ],
+  "rings": [
+   {
+    "bar_size": "#4",
+    "spacing": "3in",
+    "distribution": "continuous spiral @ 3\" pitch, 1 1/2 extra turns top and bottom, 135\u00b0 seismic hooks at ends",
+    "verbatim": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL",
+    "evidence_view": "TOP VIEW and section view right side"
+   }
+  ],
+  "ring_od": "2'-0\"",
+  "top_clear": {
+   "verbatim": "2\" CLEAR",
+   "authority": "DESIGN",
+   "source_ref": "Section view, upper left inside pier"
+  },
+  "bottom_clear": {
+   "verbatim": "3\" MIN",
+   "authority": "DESIGN",
+   "source_ref": "Section view, bottom left"
+  },
+  "side_cover": {
+   "verbatim": "3\" CLR",
+   "authority": "DESIGN",
+   "source_ref": "Section view, bottom right"
+  },
+  "cover_notes": [
+   "3\" clear side cover",
+   "3\" min bottom clear",
+   "2\" clear at top below base plate",
+   "2\" grout under base plate"
+  ],
+  "notes": [
+   "Pier quantity not indicated on this page",
+   "Section has break lines; use dimensions, not scale",
+   "Eight \u00d81 1/4\" x 36\" anchor rods are not rebar - excluded",
+   "135\u00b0 seismic hooks at end of spiral"
+  ]
+ },
+ "rebar_callouts": [
+  {
+   "bar_size": "#4",
+   "quantity": 18,
+   "spacing": null,
+   "spacing_direction": null,
+   "location": "vertical cage bars",
+   "bar_type": "fixed_qty",
+   "bar_marks": [],
+   "shape_type": "straight",
+   "bend_chart_type": "0",
+   "dim_a": null,
+   "dim_b": "9-7",
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": null,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "computed",
+   "notes": "explicit counted callout VERTICAL REBAR 18#4 (top view and section, TYP.); cage within 10'-0\" pier below base plate [legend_row_recovery]",
+   "evidence_text": "VERTICAL REBAR 18#4 (TYP.)",
+   "row_bbox": [
+    855.5172413793103,
+    1738.4503546099293,
+    155.54858934169283,
+    85.52304964539007
+   ],
+   "_coordinate_provenance": [
+    {
+     "pointer": "/structures/0/rebar_callouts/0/row_bbox",
+     "input": [
+      550,
+      1118,
+      100,
+      55
+     ],
+     "convention": "xywh",
+     "source_frame": {
+      "frame_id": "20261101_103413_0003_bar_takeoff_page_1:encoded",
+      "width": 1595,
+      "height": 2256,
+      "space": "API_ENCODED_PIXELS",
+      "parent": {
+       "frame_id": "page_1:raster",
+       "width": 2481,
+       "height": 3508,
+       "space": "PAGE_RASTER_PIXELS",
+       "parent": {
+        "frame_id": "page_1:pdf",
+        "width": 595.2760009765625,
+        "height": 841.8900146484375,
+        "space": "PAGE_PDF_POINTS",
+        "parent": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "source": "/Users/osmb/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261101T183359Z_G06-baseline-on-6bcc2fb/cases/VISTA_E2E/G06_round_cage_arrellanes/vista_out/pages/page_001.png"
+       },
+       "scale_x": 0.23993389801554313,
+       "scale_y": 0.23999145229430943,
+       "offset_x": 0.0,
+       "offset_y": 0.0,
+       "source": "/Users/osmb/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261101T183359Z_G06-baseline-on-6bcc2fb/cases/VISTA_E2E/G06_round_cage_arrellanes/vista_out/pages/page_001.png"
+      },
+      "scale_x": 1.555485893416928,
+      "scale_y": 1.5549645390070923,
+      "offset_x": 0.0,
+      "offset_y": 0.0,
+      "source": "20261101_103413_0003_bar_takeoff_page_1"
+     },
+     "target_frame": "page_1:raster",
+     "output": [
+      855.5172413793103,
+      1738.4503546099293,
+      155.54858934169283,
+      85.52304964539007
+     ],
+     "page_xyxy": [
+      855.5172413793103,
+      1738.4503546099293,
+      1011.0658307210032,
+      1823.9734042553193
+     ]
+    }
+   ],
+   "resolved_from_source": "legend_row_recovery",
+   "source_evidence": [
+    {
+     "source_kind": "primary_extraction",
+     "source_name": null,
+     "text": "VERTICAL REBAR 18#4 (TYP.)",
+     "bbox_xywh": [
+      855,
+      1738,
+      155,
+      85
+     ],
+     "chosen": true
+    },
+    {
+     "source_kind": "legend_row_recovery",
+     "source_name": null,
+     "text": "VERTICAL REBAR 18#4 (TYP.)",
+     "bbox_xywh": [
+      1412,
+      769,
+      155,
+      55
+     ],
+     "chosen": true
+    }
+   ],
+   "conflicts": [],
+   "cut_length_raw": "9-7",
+   "cut_length_final": "9-7"
+  },
+  {
+   "bar_size": "#4",
+   "quantity": 1,
+   "spacing": "3in",
+   "spacing_direction": "vertical",
+   "location": "continuous spiral",
+   "bar_type": "fixed_qty",
+   "bar_marks": [],
+   "shape_type": "circular_hoop",
+   "bend_chart_type": "circular_hoop",
+   "dim_a": null,
+   "dim_b": null,
+   "dim_c": null,
+   "dim_g": null,
+   "hoop_od_in": 24,
+   "lap_length_in": null,
+   "table_family": null,
+   "family_source": "section_callout",
+   "notes": "Continuous #4 spiral, \u00d82'-0\" OD, 3\" pitch, over about 9'-7\" of cage height. Add 1 1/2 extra turns at top and bottom. 135\u00b0 seismic hooks at the spiral ends. The 24\" OD matches the 30\" hole less 3\" cover each side. Pier count is unknown.",
+   "evidence_text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL; 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+   "row_bbox": [
+    1454.3793103448277,
+    847.4556737588653,
+    132.21630094043894,
+    62.19858156028374
+   ],
+   "_coordinate_provenance": [
+    {
+     "pointer": "/structures/0/rebar_callouts/1/row_bbox",
+     "input": [
+      935,
+      545,
+      85,
+      40
+     ],
+     "convention": "xywh",
+     "source_frame": {
+      "frame_id": "20261101_103413_0003_bar_takeoff_page_1:encoded",
+      "width": 1595,
+      "height": 2256,
+      "space": "API_ENCODED_PIXELS",
+      "parent": {
+       "frame_id": "page_1:raster",
+       "width": 2481,
+       "height": 3508,
+       "space": "PAGE_RASTER_PIXELS",
+       "parent": {
+        "frame_id": "page_1:pdf",
+        "width": 595.2760009765625,
+        "height": 841.8900146484375,
+        "space": "PAGE_PDF_POINTS",
+        "parent": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "offset_x": 0.0,
+        "offset_y": 0.0,
+        "source": "/Users/osmb/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261101T183359Z_G06-baseline-on-6bcc2fb/cases/VISTA_E2E/G06_round_cage_arrellanes/vista_out/pages/page_001.png"
+       },
+       "scale_x": 0.23993389801554313,
+       "scale_y": 0.23999145229430943,
+       "offset_x": 0.0,
+       "offset_y": 0.0,
+       "source": "/Users/osmb/VistaSteel/VistaProgram/benchmark/gauntlet_runs/20261101T183359Z_G06-baseline-on-6bcc2fb/cases/VISTA_E2E/G06_round_cage_arrellanes/vista_out/pages/page_001.png"
+      },
+      "scale_x": 1.555485893416928,
+      "scale_y": 1.5549645390070923,
+      "offset_x": 0.0,
+      "offset_y": 0.0,
+      "source": "20261101_103413_0003_bar_takeoff_page_1"
+     },
+     "target_frame": "page_1:raster",
+     "output": [
+      1454.3793103448277,
+      847.4556737588653,
+      132.21630094043894,
+      62.19858156028374
+     ],
+     "page_xyxy": [
+      1454.3793103448277,
+      847.4556737588653,
+      1586.5956112852666,
+      909.654255319149
+     ]
+    }
+   ],
+   "resolved_from_source": "primary_extraction",
+   "source_evidence": [
+    {
+     "source_kind": "primary_extraction",
+     "source_name": null,
+     "text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL; 135\u00b0 SEISMIC HOOKS AT END OF SPIRAL",
+     "bbox_xywh": [
+      1454,
+      847,
+      132,
+      62
+     ],
+     "chosen": true
+    }
+   ],
+   "conflicts": []
+  },
+  {
+   "bar_size": "#4",
+   "quantity": 1,
+   "spacing": "3in",
+   "spacing_direction": "vertical",
+   "location": "pier spiral 2 0",
+   "bar_type": "fixed_qty",
+   "bar_marks": [],
+   "notes": "continuous spiral #4 @ 3\" pitch, \u00d82'-0\", 1 1/2 extra turns top and bottom, 135\u00b0 seismic hooks at ends [legend_row_recovery]",
+   "evidence_text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL",
+   "row_bbox": [
+    1454,
+    847,
+    127,
+    55
+   ],
+   "resolved_from_source": "legend_row_recovery",
+   "source_evidence": [
+    {
+     "source_kind": "legend_row_recovery",
+     "source_name": null,
+     "text": "\u00d82'-0\" SPIRAL #4; SPIRAL #4 @ 3\" SPACING; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL",
+     "bbox_xywh": [
+      1454,
+      847,
+      127,
+      55
+     ],
+     "chosen": true
+    }
+   ],
+   "conflicts": [],
+   "dim_a": "2-0",
+   "shape_type": "circular_hoop",
+   "bend_chart_type": "circular_hoop",
+   "hoop_od_in": 24
+  }
+ ]
+}

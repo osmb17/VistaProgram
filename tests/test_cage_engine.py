@@ -139,13 +139,29 @@ def test_g06_final_rows_keep_classic_geometry():
             assert p["row"][f"leg_{L.lower()}_in"] is not None, (rec.bar_mark, L)
 
 
+
+_EVIDENCE_TOKENS = {"engine_row_evidence_location_unavailable", "engine_row_evidence_unavailable",
+                    "engine_row_evidence_ambiguous", "engine_row_evidence_page_mismatch"}
+
+
+def _only_evidence_reasons(reason: str) -> bool:
+    """True when every review reason on the row is a drawing-evidence token,
+    i.e. no engineering input was assumed."""
+    toks = set(str(reason or "").split())
+    return bool(toks) and toks <= _EVIDENCE_TOKENS
+
+
 def test_g06_review_state_survives():
     _, _, recs = _pro(G06)
     by = {r.bar_mark: r for r in recs}
     assert by["400"].needs_review and "60'-0\" mill stock" in by["400"].needs_review_reason
     assert by["401"].needs_review and "rack brace" in by["401"].needs_review_reason
     assert "COMPANY_STANDARD".lower() in by["401"].needs_review_reason
-    assert not by["S400"].needs_review   # every input the verticals depend on was supplied
+    # Every input the verticals depend on was supplied: no engineering
+    # assumption is flagged. Cage rows now carry drawing evidence like every
+    # other engine row; this synthetic structure carries no linkable drawing
+    # callout, so the only reasons left are evidence reasons.
+    assert _only_evidence_reasons(by["S400"].needs_review_reason)
 
 
 def test_unknowns_are_labelled_and_flag_affected_rows():
@@ -237,7 +253,9 @@ def test_routed_g06_with_drawing_clearances_is_exact_9_7():
     assert prov["top_clear_in"]["class"] == "OBSERVED" and prov["top_clear_in"]["value"] == 2.0
     assert prov["bot_clear_in"]["class"] == "OBSERVED" and prov["bot_clear_in"]["value"] == 3.0
     assert prov["cover_in"]["class"] == "OBSERVED"
-    assert not v.needs_review                      # nothing it depends on is assumed any more
+    # Nothing it depends on is assumed any more; the only flag is the drawing
+    # evidence (synthetic callouts) -- see test above.
+    assert _only_evidence_reasons(v.needs_review_reason)
     # Same rows as the Classic engine run on the same facts (marks, spiral, brace untouched).
     engine = _vendored_rows(v.classic_engine_row["inputs"])
     assert [r.classic_engine_row["row"] for r in by.values()] == engine
