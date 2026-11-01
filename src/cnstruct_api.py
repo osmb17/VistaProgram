@@ -484,6 +484,9 @@ def create_app(
     )
 
     # ── Authentication / authorization (Clerk identity + job ownership) ─────
+    # Keep signed-link signatures and any key-like query value out of every
+    # log, including uvicorn's access log, which prints the full request target.
+    pro_auth.install_log_redaction()
     app.add_middleware(pro_auth.ProAuthMiddleware, cfg=auth_cfg)
     _api_logger.info(
         "PRO auth: %s; signed read links %s; plan checks %s.",

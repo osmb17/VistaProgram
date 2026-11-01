@@ -531,6 +531,88 @@ def _authenticate_credentials(request: Request, cfg: AuthConfig) -> Optional[Pri
 
 audit = logging.getLogger("cnstruct.audit")
 
+# uvicorn's own access log prints the full request target, query string
+# included, so a signed read link would land in the logs verbatim. The
+# signature is short-lived and bound to one path and user, but it is still a
+# credential and must not be written down. This filter redacts the value of
+# every sensitive query parameter in any log record, whoever emitted it.
+_REDACT_PARAMS = ("sig", "api_key", "apikey", "key", "token", "access_token",
+                  "signature", "password", "secret")
+_REDACT_RE = re.compile(
+    r"(?i)\b(" + "|".join(_REDACT_PARAMS) + r")=([^&\s\"']+)")
+
+
+_PLACEHOLDER_RE = re.compile(r"%(?:\([^)]*\))?[-+ #0-9.]*[hlL]?[diouxXeEfFgGcrsa%]")
+# Placeholders and sensitive `param=` markers, in one left-to-right pass.
+_TOKEN_RE = re.compile(
+    r"%(?:\([^)]*\))?[-+ #0-9.]*[hlL]?[diouxXeEfFgGcrsa%]"
+    r"|\b(?:" + "|".join(_REDACT_PARAMS) + r")=", re.IGNORECASE)
+
+
+def redact_query_secrets(text: str) -> str:
+    """Redact `param=value` for sensitive params, leaving %-placeholders alone.
+
+    A logging template ("...api_key=%s") must keep its placeholder or the
+    record can no longer be formatted; the argument that fills it is redacted
+    separately by `_redact_record_args`.
+    """
+    def repl(m: "re.Match[str]") -> str:
+        if m.group(2).startswith("%"):
+            return m.group(0)
+        return f"{m.group(1)}=<redacted>"
+    return _REDACT_RE.sub(repl, text)
+
+
+def _sensitive_arg_indexes(template: str) -> set:
+    """Positional args that fill a placeholder right after a sensitive param."""
+    indexes, seen = set(), 0
+    for token in _TOKEN_RE.finditer(template):
+        text = token.group(0)
+        if text.endswith("="):
+            next_ph = _PLACEHOLDER_RE.search(template, token.end())
+            if next_ph and next_ph.start() == token.end():
+                indexes.add(seen)
+        elif text != "%%":
+            seen += 1
+    return indexes
+
+
+class RedactSecretsFilter(logging.Filter):
+    """Redact sensitive query-parameter values in a record's message and args."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        template = record.msg if isinstance(record.msg, str) else ""
+        if "=" in template:
+            record.msg = redact_query_secrets(template)
+        if record.args:
+            if isinstance(record.args, tuple):
+                hide = _sensitive_arg_indexes(template)
+                record.args = tuple(
+                    "<redacted>" if i in hide
+                    else (redact_query_secrets(a) if isinstance(a, str) and "=" in a else a)
+                    for i, a in enumerate(record.args))
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: ("<redacted>" if k.lower() in _REDACT_PARAMS
+                        else (redact_query_secrets(v) if isinstance(v, str) and "=" in v else v))
+                    for k, v in record.args.items()}
+        return True
+
+
+def install_log_redaction() -> None:
+    """Attach the redaction filter to the loggers that print request targets."""
+    filt = RedactSecretsFilter()
+    for name in ("uvicorn.access", "uvicorn.error", "uvicorn", "gunicorn.access",
+                 "hypercorn.access", "cnstruct", "cnstruct.audit", ""):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, RedactSecretsFilter) for f in logger.filters):
+            logger.addFilter(filt)
+    # A filter on a logger does not see records that propagated up from a
+    # child, so also filter at the handlers that actually write them out.
+    for handler in logging.getLogger().handlers:
+        if not any(isinstance(f, RedactSecretsFilter) for f in handler.filters):
+            handler.addFilter(filt)
+
 
 def _access_grant(principal: Optional[Principal], job: Optional[dict]) -> str:
     """How this caller reached the resource, for the audit record."""
