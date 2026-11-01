@@ -22,8 +22,23 @@ PRICING = {
     "claude-sonnet-4-5-20250929": {"in": 3.0, "out": 15.0},
 }
 
+def _deployed_model() -> str:
+    """The model production actually gives a new PRO job.
+
+    Read from src.llm_claude.DEFAULT_PRO_MODEL rather than pinned here: this
+    config claims to be "Vista as deployed", so a hardcoded id silently stops
+    being true the moment production moves. It did -- this said
+    claude-sonnet-4-5 after production defaulted to Opus 5.5.
+    """
+    try:
+        from src.llm_claude import DEFAULT_PRO_MODEL
+        return DEFAULT_PRO_MODEL
+    except Exception:
+        return "claude-opus-5-5"
+
+
 CONFIGS = {
-    "deployed": {"label": "deployed", "model": "claude-sonnet-4-5-20250929", "effort": None,
+    "deployed": {"label": "deployed", "model": _deployed_model(), "effort": None,
                  "temperature": 0.0, "thinking_headroom": 0, "client": "LedgerExtractor(ClaudeExtractor)"},
     "fable51_high": {"label": "fable51_high", "model": "claude-fable-5-1", "effort": "high",
                      "temperature": "probe", "thinking_headroom": 16000,
