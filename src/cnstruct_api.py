@@ -140,6 +140,11 @@ DERIVED_FIELDS = (
     "EstimatedCutLength", "FabricatorCutLength", "JipDeduction",
     "DimA", "DimB", "DimC", "DimG", "BarShape", "BendType", "BendChartType",
 )
+# A customer revision ("Carlos wants the verticals at 48in") changes what the
+# job builds, not how the drawing was read, so it may also set the bar length.
+# Everything the calculator derives from that length is settled by
+# derived_recalc.derived_after_revision, never typed in by hand.
+REVISABLE_FIELDS = REVIEWABLE_FIELDS + ("Length",)
 
 
 class RowReviewIn(BaseModel):
@@ -148,8 +153,8 @@ class RowReviewIn(BaseModel):
     A confirmation carries no field changes and is never stored as a
     correction where old == new — they are different signals.
     """
-    action: str                                   # 'confirm' | 'correct'
-    fields: Dict[str, str] = {}                   # correct: {field: new_value}
+    action: str                                   # 'confirm' | 'correct' | 'revise'
+    fields: Dict[str, str] = {}                   # correct/revise: {field: new_value}
     note: str = ""
     corrector: str = ""
     feed_to_gold: bool = False
@@ -2376,8 +2381,13 @@ def create_app(
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
         action = (payload.action or "").strip().lower()
-        if action not in ("confirm", "correct"):
-            raise HTTPException(status_code=400, detail="action must be 'confirm' or 'correct'")
+        if action not in ("confirm", "correct", "revise"):
+            raise HTTPException(status_code=400, detail="action must be 'confirm', 'correct' or 'revise'")
+        is_revision = action == "revise"
+        if is_revision and not (payload.note or "").strip():
+            # A revision overrides the drawing; it must say who asked for it.
+            raise HTTPException(status_code=400,
+                                detail="a revision needs a note naming who requested it and why")
         try:
             df = _load_barlist(job)
         except FileNotFoundError:
@@ -2392,25 +2402,39 @@ def create_app(
                 base[ov["field"]] = ov["new_value"]
 
         applied: Dict[str, Dict[str, str]] = {}
-        if action == "correct":
-            if not payload.fields:
-                raise HTTPException(status_code=400, detail="a correction must change at least one field")
-            for field, new_value in payload.fields.items():
-                if field in DERIVED_FIELDS:
+        allowed = REVISABLE_FIELDS if is_revision else REVIEWABLE_FIELDS
+        fields_in = dict(payload.fields or {})
+        if is_revision and "Length" in fields_in:
+            # Validate before anything is stored: a rejected revision leaves the
+            # row exactly as it was. Stored in the barlist's own F-I form.
+            from .derived_recalc import parse_revised_length
+            from .rebar_calculator import _format_inches_with_step
+            try:
+                fields_in["Length"] = _format_inches_with_step(
+                    parse_revised_length(fields_in["Length"]), step_in=0.25)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"invalid revised length: {exc}")
+        if action in ("correct", "revise"):
+            if not fields_in:
+                raise HTTPException(status_code=400, detail=f"a {action} must change at least one field")
+            for field, new_value in fields_in.items():
+                if field in DERIVED_FIELDS and field not in allowed:
                     raise HTTPException(
                         status_code=400,
                         detail=(f"{field} is derived by the calculator and cannot be "
                                 f"edited directly; correct the source fields instead"),
                     )
-                if field not in REVIEWABLE_FIELDS:
-                    raise HTTPException(status_code=400, detail=f"{field} is not a reviewable field")
+                if field not in allowed:
+                    raise HTTPException(status_code=400, detail=f"{field} is not a {'revisable' if is_revision else 'reviewable'} field")
                 old_value = str(base.get(field, ""))
                 if str(new_value) == old_value:
                     continue                      # not a change; do not bank it
                 store.upsert_override(
                     job_id=job_id, row_idx=row_idx, field=field,
                     old_value=old_value, new_value=str(new_value),
-                    feed_to_gold=payload.feed_to_gold, note=payload.note,
+                    # a revision never teaches the extractor
+                    feed_to_gold=False if is_revision else payload.feed_to_gold, note=payload.note,
+                    override_by="revision" if is_revision else "user",
                 )
                 applied[field] = {"old_value": old_value, "new_value": str(new_value)}
             if not applied:
@@ -2423,14 +2447,19 @@ def create_app(
         # overrides so they are never mistaken for a human's edit.
         recalculated: Dict[str, str] = {}
         if applied:
-            from .derived_recalc import recalculate_after_correction
+            from .derived_recalc import derived_after_revision, recalculate_after_correction
             merged_row = {**base, **{f: v["new_value"] for f, v in applied.items()}}
             recalculated = recalculate_after_correction(merged_row, applied)
+            note = "recalculated from corrected bar size"
+            if is_revision and "Length" in applied:
+                recalculated.update(derived_after_revision(merged_row, applied))
+                note = "derived from the revised length"
             for field, value in recalculated.items():
                 store.upsert_override(
                     job_id=job_id, row_idx=row_idx, field=field,
                     old_value=str(base.get(field, "")), new_value=value,
-                    feed_to_gold=False, note="recalculated from corrected bar size",
+                    feed_to_gold=False, note=note,
+                    override_by="revision" if is_revision else "user",
                 )
 
         # Bank the signal against the same row identity the pipeline used when
@@ -2444,20 +2473,22 @@ def create_app(
             key = _row_key({**base, "JobID": job_id})
             if action == "confirm":
                 cap.record_confirmation(job_id, key, corrector=payload.corrector)
+            elif is_revision:
+                pass                      # a customer revision is not a reading correction
             else:
                 cap.record_correction(
                     job_id, key,
                     {f: v["new_value"] for f, v in applied.items()},
                     reason=payload.note, corrector=payload.corrector,
                 )
-            banked = True
+            banked = not is_revision
         except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
             bank_error = str(exc)
             logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
 
         review = store.set_row_review(
             job_id, row_idx,
-            "confirmed" if action == "confirm" else "corrected",
+            {"confirm": "confirmed", "correct": "corrected", "revise": "revised"}[action],
             corrector=payload.corrector, note=payload.note, row_key=key,
         )
         return {
@@ -2762,6 +2793,31 @@ def create_app(
         for ri, (k, v) in enumerate(summary_rows, 1):
             ws3.cell(row=ri, column=1, value=k).font = Font(bold=True)
             ws3.cell(row=ri, column=2, value=v)
+
+        # ── Sheet 4: Changes — every value that differs from the generated barlist ──
+        # The Barlist sheet shows the job as it will be built; this sheet keeps
+        # what the drawing/engine produced, so a revised 48in vertical never
+        # hides the 66in the drawing specifies.
+        changes = [ov for ov in overrides if ov["field"] != "NeedsReview"]
+        if changes:
+            ws4 = wb.create_sheet(title="Changes")
+            kinds = {"revision": "customer revision", "user": "correction"}
+            heads = ("Row", "BarMark", "Field", "Generated value", "Value used", "Kind", "Note", "When")
+            for ci, h in enumerate(heads, 1):
+                c = ws4.cell(row=1, column=ci, value=h)
+                c.fill = header_fill
+                c.font = header_font
+            for ri, ov in enumerate(changes, 2):
+                ridx = int(ov["row_idx"])
+                mark = str(df.at[ridx, "BarMark"]) if "BarMark" in df.columns and ridx < len(df) else ""
+                by = str(ov.get("override_by") or "user")
+                kind = kinds.get(by, by)
+                if (ov.get("note") or "").startswith(("derived from", "recalculated from")):
+                    kind += " (derived)"
+                for ci, v in enumerate((ridx + 1, mark, ov["field"], ov.get("old_value") or "",
+                                        ov.get("new_value") or "", kind, ov.get("note") or "",
+                                        ov.get("created_at") or ""), 1):
+                    ws4.cell(row=ri, column=ci, value=v)
 
         buf = io.BytesIO()
         wb.save(buf)

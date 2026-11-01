@@ -510,21 +510,27 @@ class JobStore:
         new_value: str,
         feed_to_gold: bool = False,
         note: Optional[str] = None,
+        override_by: str = "user",
     ) -> None:
         # Empty/whitespace notes stored as NULL so the column stays meaningful.
+        # override_by: 'user' (a correction of the extraction) or 'revision'
+        # (a customer change to what the drawing specifies; never extraction
+        # feedback). old_value keeps the first value seen, so a revision always
+        # remembers the drawing value it replaced.
         note = (note or "").strip() or None
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO barlist_overrides (job_id, row_idx, field, old_value, new_value, feed_to_gold, note)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO barlist_overrides (job_id, row_idx, field, old_value, new_value, feed_to_gold, note, override_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id, row_idx, field) DO UPDATE SET
                     new_value = excluded.new_value,
                     feed_to_gold = excluded.feed_to_gold,
                     note = COALESCE(excluded.note, note),
+                    override_by = excluded.override_by,
                     created_at = datetime('now')
                 """,
-                (job_id, row_idx, field, old_value, new_value, 1 if feed_to_gold else 0, note),
+                (job_id, row_idx, field, old_value, new_value, 1 if feed_to_gold else 0, note, override_by),
             )
 
     def get_overrides(self, job_id: str) -> List[Dict[str, Any]]:
@@ -540,7 +546,7 @@ class JobStore:
     # changed, a review says a PERSON looked. Confirming a row changes no value
     # and must never be stored as a correction where old == new.
 
-    REVIEW_STATUSES = ("confirmed", "corrected")
+    REVIEW_STATUSES = ("confirmed", "corrected", "revised")
 
     def set_row_review(
         self,
@@ -619,7 +625,11 @@ class JobStore:
         job filename, with its triage outcome and the customer's feed_to_gold
         hint. Excludes NeedsReview accept-all rows. only_gold restricts to the
         team-approved gold subset (what actually teaches)."""
-        clauses = ["o.field NOT IN (%s)" % ",".join("?" * len(self._FEEDBACK_EXCLUDED_FIELDS))]
+        clauses = ["o.field NOT IN (%s)" % ",".join("?" * len(self._FEEDBACK_EXCLUDED_FIELDS)),
+                   # A customer revision changes the job, not the reading of the
+                   # drawing; promoting it to gold would teach the extractor that
+                   # the drawing said something it did not.
+                   "COALESCE(o.override_by, 'user') != 'revision'"]
         params: List[Any] = list(self._FEEDBACK_EXCLUDED_FIELDS)
         if only_gold:
             clauses.append("o.curation_status = 'gold'")

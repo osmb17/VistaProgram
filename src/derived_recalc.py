@@ -31,6 +31,7 @@ correcting the size of a straight bar legitimately changes nothing.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Optional
 
 from .rebar_calculator import (
@@ -137,3 +138,106 @@ def recalculate_after_correction(
         if not any(f in FIELDS_THAT_AFFECT_DERIVED for f in corrected_fields):
             return {}
     return recompute_derived(row)
+
+
+# Longest stock bar: a single fabricated bar cannot be longer than a 60ft mill length.
+MAX_BAR_LENGTH_IN = 720.0
+REVISION_PENDING_TOKEN = "customer_revision_cut_length_pending"
+
+_FT_IN_DASH = re.compile(r"(\d+)\s*-\s*(\d+(?:\.\d+)?)")
+_FT_IN_WORDS = re.compile(r"(?:(\d+(?:\.\d+)?)\s*(?:ft|')\s*)?(?:(\d+(?:\.\d+)?)\s*(?:in|\"))?")
+
+
+def parse_revised_length(text: Any) -> float:
+    """
+    Inches for a length a person typed, or ValueError saying why it is unusable.
+
+    Stricter than the extraction parser on purpose: that one recovers what it can
+    from drawing text; this one guards a value that replaces the drawing. A whole
+    string must be a length ("4-0", "4ft 0in", "4' 0\"", "48in", "48"), inches
+    beside feet must be under 12, and the bar must fit a 60ft stock length.
+    """
+    t = str(text or "").strip().lower()
+    if not t:
+        raise ValueError("length is empty")
+    ft = inch = None
+    m = _FT_IN_DASH.fullmatch(t)
+    if m:
+        ft, inch = float(m.group(1)), float(m.group(2))
+    else:
+        m = _FT_IN_WORDS.fullmatch(t)
+        if m and (m.group(1) or m.group(2)):
+            ft = float(m.group(1)) if m.group(1) else None
+            inch = float(m.group(2)) if m.group(2) else 0.0
+        else:
+            try:
+                inch = float(t)                       # bare number = inches
+            except ValueError:
+                raise ValueError(f"{text!r} is not a length (use 4-0, 4ft 0in or 48in)") from None
+    if ft is not None and inch >= 12:
+        raise ValueError(f"{text!r}: inches beside feet must be under 12")
+    total = (ft or 0.0) * 12.0 + inch
+    if not (total > 0):
+        raise ValueError(f"{text!r}: a bar length must be greater than zero")
+    if total > MAX_BAR_LENGTH_IN:
+        raise ValueError(f"{text!r}: longer than a 60ft stock bar")
+    return total
+
+
+# Cut-length columns a revised bar length can move. A revision never touches the
+# bend chart, dims or shape: those describe the drawn bar, and a different bend
+# is a different bar that has to be detailed, not typed in.
+CUT_LENGTH_FIELDS = ("CutLength", "CutLengthRaw", "CutLengthFinal",
+                     "EstimatedCutLength", "FabricatorCutLength")
+
+
+def _is_straight(row: Dict[str, Any]) -> bool:
+    """No bends to deduct or develop: a straight bar's cut length is its length."""
+    shape = _cell(row, "BarShape").lower()
+    chart = _cell(row, "BendChartType").lower()
+    return shape in ("", "straight") and chart in ("", "0", "straight")
+
+
+def derived_after_revision(
+    row: Dict[str, Any], revised_fields: Dict[str, Any],
+) -> Dict[str, str]:
+    """
+    Derived values after a CUSTOMER REVISION changed the bar length.
+
+    `row` already carries the revised values (row["Length"] is the new length);
+    `revised_fields` maps each revised field to {"old_value", "new_value"}, so
+    revised_fields["Length"]["old_value"] is the length the drawing produced.
+
+    Returns {field: new_value} for every derived column that must change. Each
+    returned value is stored as a system-derived override (never a human edit)
+    and appears on the export's Changes sheet beside the generated value.
+
+    The contract that matters: after a revision, no cut length on this row may
+    still describe the OLD bar. Either it describes the revised bar exactly, or
+    it is blanked (and NeedsReview set) so nobody cuts from a stale number.
+    """
+    if "Length" not in revised_fields:
+        return {}
+    new_len_in = parse_revised_length(_cell(row, "Length"))    # the API validated it first
+    present = [f for f in CUT_LENGTH_FIELDS if f in row]
+
+    if not _is_straight(row):
+        # Hooks, bends and legs were detailed for the drawn bar; a new length
+        # does not say how they change. Blank every stale cut length and send
+        # the row to engineering rather than guess a development length.
+        out = {f: "" for f in present if _cell(row, f)}
+        reason = _cell(row, "NeedsReviewReason")
+        if REVISION_PENDING_TOKEN not in reason:
+            out["NeedsReviewReason"] = f"{reason} {REVISION_PENDING_TOKEN}".strip()
+        out["NeedsReview"] = "True"
+        return out
+
+    # Straight bar: no bends to deduct, so the cut length IS the revised length.
+    cut = _format_inches_with_step(new_len_in, step_in=0.25)
+    out = {f: cut for f in present if _length_text_to_inches(_cell(row, f)) != new_len_in}
+    # A straight engine row also shows its length as bend-chart leg B; leave a
+    # B that described the drawn bar and it would contradict the revision.
+    old_in = _length_text_to_inches(str((revised_fields["Length"] or {}).get("old_value") or ""))
+    if "DimB" in row and old_in is not None and _length_text_to_inches(_cell(row, "DimB")) == old_in:
+        out["DimB"] = cut
+    return out
