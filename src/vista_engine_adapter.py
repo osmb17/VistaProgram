@@ -127,12 +127,26 @@ def _valid_row_refs(refs: Any, n_rows: int) -> Optional[tuple]:
 # BarRow → dispatcher callout-row conversion
 # ---------------------------------------------------------------------------
 
+# vistadetail shape token -> rebar_calculator `shape_type`.
+#
+# ONLY shapes the calculator's cut math can actually represent are mapped. It
+# models three dimensions (A = first leg, B = body, G = second leg), so two- and
+# three-leg bars round-trip exactly. Multi-leg tokens -- "Rect"/"Rng" closed
+# hoops, "C"/"L13" C-bars, "S"/"S6" standees -- carry C/D/K/O/R legs that the
+# calculator has nowhere to put. Mapping them anyway silently DROPS those legs
+# and understates the cut length, which is the expensive direction of wrong for
+# an estimator, so they are deliberately left unmapped and flagged for review
+# instead (docs/ENGINE_ADAPTER_LENGTH_BUG.md).
 _SHAPE_MAP = {
     "Str": "straight",
     "L": "l_bar",
     "U": "bent_type_2",
     "Hook": "l_bar",
 }
+
+# Engine shape tokens with legs the calculator cannot carry. Never silently
+# treated as straight: the row is flagged so a detailer sees it.
+_UNSUPPORTED_SHAPES = {"Rect", "Rng", "C", "L13", "S", "S6", "T1", "T14", "SPI"}
 
 
 def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
@@ -157,8 +171,17 @@ def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
         "confidence": 1.0,
     }
 
+    # B is the bar's OWN body dimension, never the finished length. The
+    # calculator treats dim_b as the body and re-adds dim_a/dim_g as hook arms,
+    # so writing the engine's total length here double-counted every bend leg
+    # and overstated steel by 20-32% on bent bars
+    # (docs/ENGINE_ADAPTER_LENGTH_BUG.md). Straight bars have no legs, so for
+    # them the finished length IS the body.
     length_in = getattr(row, "length_in", None)
-    if length_in:
+    leg_b = getattr(row, "leg_b_in", None)
+    if leg_b:
+        out["dim_b"] = to_ft_in(float(leg_b))
+    elif length_in:
         out["dim_b"] = to_ft_in(float(length_in))
 
     leg_a = getattr(row, "leg_a_in", None)
@@ -171,12 +194,22 @@ def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
     if leg_g:
         out["dim_g"] = to_ft_in(float(leg_g))
 
-    out["shape_type"] = _SHAPE_MAP.get(shape, "straight")
+    mapped_shape = _SHAPE_MAP.get(shape)
+    out["shape_type"] = mapped_shape or "straight"
     if bend_type:
         out["bend_chart_type"] = bend_type
 
-    if review:
-        out["notes"] = f"{notes} [engine review: {review}]".strip()
+    flags = [review] if review else []
+    if mapped_shape is None:
+        # The engine solved a shape whose legs this path cannot carry. Say so on
+        # the row rather than shipping a confident wrong cut length.
+        flags.append(
+            f"shape {shape!r} not representable downstream; engine finished "
+            f"length {to_ft_in(float(length_in))} is authoritative"
+            if length_in else f"shape {shape!r} not representable downstream"
+        )
+    if flags:
+        out["notes"] = f"{notes} [engine review: {'; '.join(flags)}]".strip()
 
     return out
 

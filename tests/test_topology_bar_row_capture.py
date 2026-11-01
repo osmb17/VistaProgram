@@ -83,7 +83,10 @@ def test_catch_basin_801(cb):
     assert c.piece.length == "11'-0\"" and c.raw["length_in"] == 132.0       # engine truth kept
     assert c.piece.shape_code == "U" and c.bend_type == "2"
     assert c.piece.legs == {"A": "2'-0\"", "B": "7'-0\"", "G": "2'-0\""}
-    assert [b["cut_length_final"] for b in _prod(bars, "801")] == ["14-6"]   # known defect, unfixed
+    # FIXED: dim_b now carries the engine's B leg, so the estimated cut equals
+    # the engine's finished length and the fabricator cut is that minus JIP.
+    assert [b["estimated_cut_length"] for b in _prod(bars, "801")] == ["11-0"]
+    assert [b["cut_length_final"] for b in _prod(bars, "801")] == ["10-6"]
 
 
 def test_catch_basin_803(cb):
@@ -92,7 +95,8 @@ def test_catch_basin_803(cb):
     assert c.piece.length == "6'-3\"" and c.raw["length_in"] == 75.0
     assert c.piece.shape_code == "L" and c.bend_type == "2"
     assert c.piece.legs == {"A": "1'-6\"", "B": "4'-9\""}
-    assert [b["cut_length_final"] for b in _prod(bars, "803")] == ["7-6"]    # known defect, unfixed
+    assert [b["estimated_cut_length"] for b in _prod(bars, "803")] == ["6-3"]
+    assert [b["cut_length_final"] for b in _prod(bars, "803")] == ["6-0"]
 
 
 def test_wingwall_spreader(ww):
@@ -101,7 +105,8 @@ def test_wingwall_spreader(ww):
     assert c.piece.length == "1'-6\"" and c.raw["length_in"] == 18.0
     assert c.piece.shape_code == "U" and c.bend_type == "2"
     assert c.source_rule == "rule_ww_abc_spreaders"
-    assert [b["cut_length_final"] for b in _prod(bars, "402")] == ["2-4"]    # known defect, unfixed
+    assert [b["estimated_cut_length"] for b in _prod(bars, "402")] == ["1-6"]
+    assert [b["cut_length_final"] for b in _prod(bars, "402")] == ["1-4"]
 
 
 def test_wingwall_standee_survives(ww):

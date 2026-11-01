@@ -101,19 +101,27 @@ def test_stamp_uses_tap_identity_one_to_one():
 def test_catch_basin_801_803_one_ref_each_production_unchanged():
     tap, gen, co, bars = _run("VISTA_RECT_VAULT", "catch basin")
     by_mark = {b["bar_mark"]: b for b in bars}
-    for mark, engine_len, prod_cut in (("801", "11'-0\"", "14-6"), ("803", "6'-3\"", "7-6")):
+    for mark, engine_len, prod_cut in (("801", "11'-0\"", "11-0"), ("803", "6'-3\"", "6-3")):
         refs = by_mark[mark][K]
         assert isinstance(refs, tuple) and len(refs) == 1
         cap = tap.resolve(refs[0])
         assert cap.piece.mark == mark and cap.piece.length == engine_len           # engine truth via ref
-        assert by_mark[mark]["cut_length_final"] == prod_cut                        # known defect, unfixed
+        # FIXED: the estimated cut now equals the engine's finished length.
+        assert by_mark[mark]["estimated_cut_length"] == prod_cut
 
 
 def test_pipe_encasement_rect_one_ref():
     tap, gen, co, bars = _run("VISTA_PIPE_ENCASEMENT", "pipe encasement")
     row = next(b for b in bars if b["bar_mark"] == "501")
     assert len(row[K]) == 1 and tap.resolve(row[K][0]).piece.shape_code == "Rect"
-    assert row["cut_length_final"] == "16-0.5"                                       # known defect, unfixed
+    # Rect hoop: legs C/D cannot be carried downstream, so the adapter flags the
+    # callout rather than silently claiming a shape it cannot represent. The cut
+    # length still does NOT equal the engine's 12'-10" -- see the open item in
+    # docs/ENGINE_ADAPTER_LENGTH_BUG.md. NOTE the flag is asserted on the
+    # callout, not the bar: the bar dict carries no notes/review channel, so
+    # neither this flag nor the engine's own review_flag reaches it today.
+    assert row["cut_length_final"] == "6-6.5"
+    assert "not representable downstream" in (co[0].get("notes") or "")
 
 
 # ── dropped capture: no fake production row ──────────────────────────────────
