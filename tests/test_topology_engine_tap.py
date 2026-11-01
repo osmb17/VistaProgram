@@ -150,8 +150,10 @@ def test_catch_basin_alignment():
     assert sorted(b["bar_mark"] for b in bars) == sorted(c.piece.mark for c in gen.captures)
     c801, c803 = _cap(gen, "801"), _cap(gen, "803")
     assert c801.piece.length == "11'-0\"" and c803.piece.length == "6'-3\""        # engine truth
-    assert _prod(bars, "801")[0]["cut_length_final"] == "14-6"                       # known defect
-    assert _prod(bars, "803")[0]["cut_length_final"] == "7-6"                        # known defect
+    assert _prod(bars, "801")[0]["estimated_cut_length"] == "11-0"                    # == engine finished length
+    assert _prod(bars, "801")[0]["cut_length_final"] == "10-6"                       # engine length - JIP
+    assert _prod(bars, "803")[0]["estimated_cut_length"] == "6-3"                     # == engine finished length
+    assert _prod(bars, "803")[0]["cut_length_final"] == "6-0"
     assert gen.technical_keys[0] == "exec:1:VISTA_RECT_VAULT:rule_cb_floor_mat_transverse:0:0"
 
 
@@ -164,7 +166,8 @@ def test_wingwall_alignment_standee_survives():
     assert gen.technical_keys[st.index] == f"exec:1:VISTA_WINGWALL:rule_ww_abc_standees:0:{st.index}"
     assert _prod(bars, "401") == []                                                   # known defect: dropped
     sp = _cap(gen, "402")
-    assert sp.piece.length == "1'-6\"" and _prod(bars, "402")[0]["cut_length_final"] == "2-4"
+    assert sp.piece.length == "1'-6\"" and _prod(bars, "402")[0]["estimated_cut_length"] == "1-6"
+    assert _prod(bars, "402")[0]["cut_length_final"] == "1-4"
 
 
 def test_type13_cbar_kept_in_topology_flattened_in_production():
