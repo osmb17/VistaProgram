@@ -209,6 +209,30 @@ def _segments(legs: Dict[str, Optional[float]]) -> List[float]:
     return sorted(round(v, 2) for v in legs.values() if v is not None)
 
 
+def like_for_like_lengths(g: Dict[str, Any], p: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """The (gold, predicted) lengths that are actually comparable.
+
+    Estimator-sheet conventions (same as vbench.diff since 0.2.4): bent L/U rows
+    print the MAIN (B) segment as "length" and the hook legs separately; a closed
+    tie prints its SIDES (no comparable length); a standee prints its top (D).
+
+    Both compare() and _pair_cost() use this, so pairing and scoring always mean
+    the same thing by "length". They used to disagree: pairing compared the gold
+    B segment against the predicted CUT length, so two families differing only
+    in length (G03's 12 x 9'-6" and 20 x 5'-6" #5 U mats) paired crosswise and
+    each correct row was scored against the other family's gold.
+    """
+    gl = {k: x for k, x in (g.get("legs") or {}).items() if x is not None}
+    pl = {k: x for k, x in (p.get("legs") or {}).items() if x is not None}
+    if g["shape"] in ("u", "l") and gl and pl.get("B") is not None:
+        return g["length"], pl["B"]
+    if g["shape"] == "closed":
+        return None, None
+    if g["shape"] == "standee" and pl.get("D") is not None:
+        return g["length"], pl["D"]
+    return g["length"], p["length"]
+
+
 def compare(g: Dict[str, Any], p: Dict[str, Any]) -> Dict[str, str]:
     v: Dict[str, str] = {}
     v["size"] = "MATCH" if g["size"] == p["size"] else "WRONG"
@@ -222,19 +246,15 @@ def compare(g: Dict[str, Any], p: Dict[str, Any]) -> Dict[str, str]:
     # Estimator-sheet conventions (same as vbench.diff since 0.2.4): bent L/U rows print the
     # MAIN (B) segment as "length" and the hook legs separately; a closed tie prints its SIDES;
     # a standee prints its top (D). Compare like with like (v1.2).
-    glen, plen = g["length"], p["length"]
+    glen, plen = like_for_like_lengths(g, p)
     gl = {k: x for k, x in (g["legs"] or {}).items() if x is not None}
     pl = {k: x for k, x in (p["legs"] or {}).items() if x is not None}
     if g["shape"] in ("u", "l") and gl and pl.get("B") is not None:
-        plen = pl["B"]
         gl = {k: x for k, x in gl.items() if k != "B"}
         pl = {k: x for k, x in pl.items() if k not in ("B", "D")}
     elif g["shape"] == "closed":
-        glen = plen = None   # transcribed "length" is a side; sides compared as legs
         if p["shape"] == "closed" and pl.get("A") is not None and pl.get("B") is not None:
             pl = {"A": pl["A"], "B": pl["B"], "C": pl["A"], "D": pl["B"]}
-    elif g["shape"] == "standee" and pl.get("D") is not None:
-        plen = pl["D"]
     if gl:
         gs, ps = _segments(gl), _segments(pl)
         v["legs"] = "MATCH" if len(gs) == len(ps) and all(abs(a - b) <= LEG_TOL for a, b in zip(gs, ps)) else "WRONG"
@@ -255,8 +275,9 @@ def _pair_cost(g, p) -> Optional[float]:
         c += 20
     if g["direction"] and p["direction"] and g["direction"] != p["direction"]:
         c += 10
-    if g["length"] and p["length"]:
-        c += abs(g["length"] - p["length"]) / 12.0
+    glen, plen = like_for_like_lengths(g, p)
+    if glen and plen:
+        c += abs(glen - plen) / 12.0
     if g["qty"] and p["qty"]:
         c += min(abs(g["qty"] - p["qty"]), 50) / 10.0
     if g["shape"] != p["shape"]:
