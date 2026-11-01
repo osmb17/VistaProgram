@@ -519,6 +519,49 @@ def _authenticate_credentials(request: Request, cfg: AuthConfig) -> Optional[Pri
     return None
 
 
+# ── Security access log ──────────────────────────────────────────────────────
+# One record per /api/v1 request, on the "cnstruct.audit" logger, so an
+# incident can be answered later: who touched which job, and was it allowed.
+#
+# Deliberately NOT recorded: the Authorization header, any token, the service
+# key, the link signature, the query string (it carries `sig`), request or
+# response bodies, filenames, and anything read out of a customer's drawing.
+# Only the matched route template, the job id, the kind of caller, the verified
+# user id, how access was granted and the status code.
+
+audit = logging.getLogger("cnstruct.audit")
+
+
+def _access_grant(principal: Optional[Principal], job: Optional[dict]) -> str:
+    """How this caller reached the resource, for the audit record."""
+    if principal is None:
+        return "none"
+    if job is not None:
+        owner = job.get("owner_id")
+        if principal.user_id and owner and owner == principal.user_id:
+            return "owner" if principal.kind != "signed" else "signed-owner"
+        if not owner:
+            return "admin-unclaimed"
+        return "admin-other" if principal.privileged else "denied"
+    return "admin" if principal.privileged else principal.kind
+
+
+def audit_access(request: Request, status: int) -> None:
+    route = request.scope.get("route")
+    principal = getattr(request.state, "principal", None)
+    audit.info(
+        "pro_access status=%s method=%s route=%s job=%s actor=%s user=%s grant=%s ip=%s",
+        status,
+        request.method.upper(),
+        (getattr(route, "path", "") or "unmatched"),
+        request.path_params.get("job_id") or "-",
+        (principal.kind if principal else "anonymous"),
+        (principal.user_id if principal and principal.user_id else "-"),
+        getattr(request.state, "access_grant", "-"),
+        client_ip(request),
+    )
+
+
 class ProAuthMiddleware(BaseHTTPMiddleware):
     """Before routing: lockdown, and reject requests that carry no credential
     at all (so an anonymous caller cannot make the server read a large body).
@@ -537,6 +580,7 @@ class ProAuthMiddleware(BaseHTTPMiddleware):
         if request.method.upper() == "OPTIONS" or not path.startswith("/api/v1/"):
             return await call_next(request)
         if _truthy(os.getenv("CNSTRUCT_PRO_LOCKDOWN", "")) and path != "/api/v1/health":
+            audit_access(request, 503)
             return JSONResponse({"detail": "PRO is temporarily unavailable."}, status_code=503)
         if path == "/api/v1/health":
             return await call_next(request)
@@ -550,8 +594,11 @@ class ProAuthMiddleware(BaseHTTPMiddleware):
             if exc.status_code in (401, 403):
                 log.warning("auth_denied status=%s method=%s ip=%s",
                             exc.status_code, request.method, client_ip(request))
+            audit_access(request, exc.status_code)
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        return await call_next(request)
+        response = await call_next(request)
+        audit_access(request, response.status_code)
+        return response
 
 
 def canonical_read_path(template: str, params: Dict[str, str]) -> Optional[str]:
@@ -597,14 +644,21 @@ def make_authorizer(cfg: AuthConfig, store: Any):
 
             if template.startswith(ADMIN_TEMPLATE_PREFIXES):
                 if not is_admin(principal, cfg):
+                    request.state.access_grant = "refused"
                     raise HTTPException(status_code=403, detail="Administrators only.")
+                request.state.access_grant = "admin"
                 return
             if job_id is not None:
                 job = store.get_job(job_id)          # the SAME id the handler uses
                 if job is None or not can_access_job(principal, job, cfg):
+                    request.state.access_grant = "refused"
                     raise HTTPException(status_code=404, detail="Job not found")
+                request.state.access_grant = _access_grant(principal, job)
             elif template not in USER_TEMPLATES and not is_admin(principal, cfg):
+                request.state.access_grant = "refused"
                 raise HTTPException(status_code=403, detail="Administrators only.")
+            elif job_id is None:
+                request.state.access_grant = _access_grant(principal, None)
             if (method, template) in PAID_TEMPLATES:
                 check_paid(principal, cfg)
         except HTTPException as exc:
@@ -624,7 +678,9 @@ def require_job_access(request: Request, store: Any, cfg: AuthConfig, job_id: st
         raise HTTPException(status_code=404, detail="Job not found")
     job = store.get_job(job_id)
     if not job or not can_access_job(p, job, cfg):
+        request.state.access_grant = "refused"
         raise HTTPException(status_code=404, detail="Job not found")
+    request.state.access_grant = _access_grant(p, job)
     return job
 
 
