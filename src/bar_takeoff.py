@@ -1899,7 +1899,7 @@ def convert_barlist_to_records(
     def _looks_like_shape(v: Any) -> bool:
         s = str(v or "").strip().lower()
         return s in {"straight", "hooked", "dowel", "support", "u_bar", "right_angle",
-                     "ring", "c_bar", "standee"}
+                     "ring", "c_bar", "standee", "closed_tie", "spiral"}
 
     def _dims_are_suspicious(dims_text: Any) -> bool:
         t = str(dims_text or "").strip().lower()

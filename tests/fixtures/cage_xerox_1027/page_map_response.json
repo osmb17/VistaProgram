@@ -1,0 +1,47 @@
+{
+  "page_type": "detail_drawing",
+  "structures": [
+    {
+      "name": "Light pole concrete pier foundation (Detail 4 - Pole Mounted Lighting Fixture Detail)",
+      "dims_location": "section view left side (2', 4'-0', 24\" min, 1-1/2\" spacings) and bottom (24\" dia, 3\" min)",
+      "rebar_location": "callouts on section view right side; tie hook requirements in Note 3 bottom-left",
+      "governing_detail": "4",
+      "detail_on_page": true,
+      "bbox": [
+        140,
+        350,
+        1440,
+        1150
+      ]
+    }
+  ],
+  "detail_refs": [
+    {
+      "marker": "4",
+      "sheet": null,
+      "found_on_page": true,
+      "location": "entire page, title block at bottom"
+    },
+    {
+      "marker": "Lighting Fixture Schedule",
+      "sheet": "EA-003",
+      "found_on_page": false,
+      "location": null
+    }
+  ],
+  "cross_refs": [
+    "Number of pole foundations not shown; quantity must come from site/lighting plans or EA-003 schedule",
+    "Note 3 governs tie hook geometry (135\u00b0 hooks, 6db, min 3\" extension) for all ties",
+    "Pier diameter 24\" minimum, larger as required; actual size may vary per pole"
+  ],
+  "special_notations": [
+    "Scale NTS; dimensions must be read from text only",
+    "Break line in pier section; 4'-0' dimension spans grade to bottom, 2' projection above grade",
+    "Ties at 12\" O.C. vertically plus (3) ties within top 5\" at 1-1/2\" spacing",
+    "Vertical bars 'typical of 4' with 180\u00b0 J-hook at bottom",
+    "3\" min cover; 1\" chamfer at top",
+    "Anchor bolts are not rebar; exclude from extraction",
+    "Not for DSA review note (poles under 35' height)"
+  ],
+  "notes": "Single circular pier section for light pole base with vertical bars and ties; break line and NTS scale make total pier length (2' + 4'-0') and tie count derivation the main challenge."
+}
