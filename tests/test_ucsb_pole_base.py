@@ -50,3 +50,20 @@ def test_comment_flags_named_row_without_applying():
     assert "placeholder_bar_mark" in vert.needs_review_reason
     assert "48" in vert.conflict_summary and "not applied" in vert.conflict_summary
     assert not tie.needs_review and not other_page.needs_review
+
+
+def test_model_spacing_equal_to_stated_length_is_cleared():
+    from src.rebar_calculator import _spacing_is_stated_bar_length
+    grid = {"bar_type": "grid", "spacing": "66in", "dim_b": "66in",
+            "evidence_text": 'NO.6 BARS 66" LONG AT QUARTER POINTS'}
+    assert _spacing_is_stated_bar_length(grid)
+    assert not _spacing_is_stated_bar_length({**grid, "evidence_text": '#6 @ 66" O.C., 66" LONG'})
+    assert not _spacing_is_stated_bar_length({**grid, "spacing": "12in"})
+    assert not _spacing_is_stated_bar_length({"spacing": "12in", "evidence_text": "#5 @12 EW"})
+
+
+def test_length_with_unit_word_in_notes_is_not_spacing():
+    c = _c('4-NO.6 BARS 66" LONG AT QUARTER POINTS', quantity=4, location="at quarter points",
+           notes="4 no.6 bars 66 inches long at quarter points")
+    assert _recover_fixed_qty_spacing_override(c) is None
+    assert _recover_spacing_text_from_callout(_c("#4 ties 6 inches o.c.")) == "6in"
