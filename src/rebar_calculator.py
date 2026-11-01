@@ -225,6 +225,10 @@ def parse_spacing(spacing_str: str) -> int:
         return int(value)
 
 
+_LENGTH_WORDS_AFTER = re.compile(r"\s*(?:long|lg\b|length|bars?\b|dia\b|diameter|round|base|wide|deep)", re.IGNORECASE)
+_ZONE_WORDS_BEFORE = re.compile(r"\b(?:within|top|bottom|first|last)\s*$", re.IGNORECASE)
+
+
 def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optional[str]:
     """
     Recover spacing text when `spacing` is missing in structured fields.
@@ -260,7 +264,8 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         # Inch units don't need the requirement because "@12in" without "oc" is
         # common in plan drawings, whereas "2ft length" is never a spacing note.
         r"(\d+(?:\.\d+)?)\s*(?:ft|')\s*(?:o\.c\.|oc)",
-        r"(\d+(?:\.\d+)?)\s*(?:in|\"|inch|inches)\s*(?:o\.c\.|oc)?",
+        # Longest unit first: "66 inches long" must not match as "66 in" + "ches long".
+        r"(\d+(?:\.\d+)?)\s*(?:inches|inch|in|\")\s*(?:o\.c\.|oc)?",
         # Generic @N patterns can include unit or omit it.
         r"@\s*(\d+(?:\.\d+)?)\s*(?:ft|'|in|\"|oc|o\.c\.)?",
     ]
@@ -277,6 +282,15 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         end = min(len(haystack), m.end() + 20)
         context_after = haystack[m.end():end]
         if _COVER_WORDS.search(context_after):
+            continue
+        # A bare inch value with no "o.c."/"@" is only a spacing when nothing
+        # says otherwise: '66" LONG' is a bar length and 'WITHIN TOP 5"' is a
+        # zone depth (UCSB pole base). Leave spacing blank rather than guess.
+        explicit_spacing = "@" in m.group(0) or re.search(r"o\.?c", m.group(0))
+        if not explicit_spacing and (
+            _LENGTH_WORDS_AFTER.match(context_after)
+            or _ZONE_WORDS_BEFORE.search(context_before)
+        ):
             continue
         num = m.group(1)
         # Normalize to explicit unit string so parse_spacing stays deterministic.
@@ -325,6 +339,31 @@ def _recover_fixed_qty_spacing_override(callout: Dict[str, Any]) -> Optional[str
     probe = dict(callout)
     probe["spacing"] = None
     return _recover_spacing_text_from_callout(probe)
+
+
+_STATED_LENGTH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:\"|in\b|inch(?:es)?\b)\s*(?:long|lg\b)", re.IGNORECASE)
+
+
+def _spacing_is_stated_bar_length(callout: Dict[str, Any]) -> bool:
+    """
+    True when the structured `spacing` is a bar length the drawing states as one.
+
+    UCSB pole base: '4-NO.6 BARS 66" LONG AT QUARTER POINTS' came back from a crop
+    pass as a grid callout with spacing=66in. Any bar type: when the text gives the
+    same inch value followed by LONG/LG and never writes an explicit '@' or 'o.c.'
+    spacing, the value is a length, so the spacing is cleared and flagged.
+    """
+    raw = str(callout.get("spacing") or "").strip()
+    if not raw:
+        return False
+    try:
+        spacing_in = parse_spacing(raw)
+    except Exception:
+        return False
+    text = " ".join(str(callout.get(k) or "") for k in ("evidence_text", "notes", "description"))
+    if "@" in text or re.search(r"\bo\.?\s*c\b|on center", text, re.IGNORECASE):
+        return False
+    return any(abs(float(m.group(1)) - spacing_in) < 0.01 for m in _STATED_LENGTH_RE.finditer(text))
 
 
 def _should_clear_fixed_qty_spacing(callout: Dict[str, Any]) -> bool:
@@ -4438,6 +4477,13 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         _fixed_qty_rows_recovered = []
         for _c in rebar_callouts:
             _c = dict(_c)
+            if _spacing_is_stated_bar_length(_c):
+                logger.info("spacing cleared: '%s' spacing=%s is the stated bar length",
+                            structure_label or structure_ref or "unknown", _c.get("spacing"))
+                _c["spacing"] = None
+                _c["needs_review"] = True
+                _prev = str(_c.get("needs_review_reason") or "").strip()
+                _c["needs_review_reason"] = f"{_prev} spacing_was_bar_length".strip()
             _text = f"{_c.get('evidence_text') or ''} {_c.get('notes') or ''}".lower()
             _current_qty = int(float(_c.get("quantity") or 0)) if (_c.get("quantity") or 0) else 0
             _leading_qty = _recover_leading_fixed_qty_quantity(_c)

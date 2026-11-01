@@ -93,6 +93,8 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `missing_location_and_description` — location field empty
 - `zero_quantity` — quantity computed as 0
 - `zero_length` — length computed as 0
+- `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
+- `spacing_was_bar_length` — the model put a stated bar length (`66" LONG`) in the spacing field; spacing cleared, not guessed
 
 ---
 
