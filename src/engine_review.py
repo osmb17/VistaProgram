@@ -84,8 +84,11 @@ def reconcile_withheld_cages(bars: List[Any], items: List[Dict[str, Any]]) -> Tu
     kept: List[Any] = []
     for bar in bars:
         g = (lambda k: getattr(bar, k, None)) if not isinstance(bar, dict) else bar.get
-        owner = next((it for it in items
-                      if same_structure(it, g("page_number"), g("structure_ref"), g("structure_label"))), None)
+        # Items that record an absence (e.g. REINFORCEMENT_NOT_SHOWN) never own
+        # bars: a row another pass read for that structure is evidence, not a
+        # conflict, and a loose name match must not strip a neighbour's rows.
+        owner = next((it for it in items if it.get("withholds_bars", True)
+                      and same_structure(it, g("page_number"), g("structure_ref"), g("structure_label"))), None)
         if owner is None:
             kept.append(bar)
             continue

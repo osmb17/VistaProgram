@@ -237,8 +237,14 @@ def test_contradictory_mat_count_refuses():
 def test_pad_b_alone_gets_no_reinforcement_and_is_flagged():
     out, recs, _ = _route([g10_b_struct()], {"Pad B": G10_B}, page=2)
     s = out["structures"][0]
-    assert recs == [] and not s.get("parametric_plan") and not s.get("engine_refusal")
+    assert recs == [] and not s.get("parametric_plan")
     assert s["needs_review"] and any("no mat bar size/spacing" in r for r in s["param_extraction"]["review"])
+    # It is now also one explicit review item in the channel the PRO app reads
+    # (GET /engine-review), carrying the extraction's own reason; it owns no bars.
+    item = s["engine_refusal"]
+    assert item["status"] == "REINFORCEMENT_NOT_SHOWN" and item["withholds_bars"] is False
+    assert item["fabrication_rows"] == 0
+    assert any("no mat bar size/spacing" in p for p in item["problems"])
 
 
 def test_pad_b_next_to_a_resolvable_pad_still_inherits_nothing():

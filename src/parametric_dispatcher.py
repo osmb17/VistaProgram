@@ -961,6 +961,21 @@ def apply_parametric_solvers(
             logger.info("parametric_dispatcher: %s for %r — %s", item["status"],
                         item.get("structure_label"), item["reason"])
 
+    # A concrete structure that is drawn but carries no reinforcement at all on
+    # the drawing -- no callout, no solver, no standard plan, no referenced
+    # detail (e.g. the AT&T generator pad: plan outline only). It used to reach
+    # structures.csv / review_queue.csv but nothing the PRO app reads, so the pad
+    # simply vanished from the barlist. One explicit review item instead; no
+    # reinforcement is generated or borrowed from a neighbouring structure.
+    for struct in out_structures:
+        if not isinstance(struct, dict):
+            continue
+        item = review_reinforcement_not_shown(struct)
+        if item is not None:
+            struct["needs_review"] = True
+            struct["engine_refusal"] = item
+            logger.info("parametric_dispatcher: %s for %r", item["status"], item.get("structure_label"))
+
     out = dict(extracted_data)
     out["structures"] = out_structures
     return out
@@ -969,6 +984,66 @@ def apply_parametric_solvers(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+REINFORCEMENT_NOT_SHOWN = "REINFORCEMENT_NOT_SHOWN"
+
+# Structure kinds that are reinforced concrete when they appear in a rebar takeoff.
+# Matched on the structure's own type/label only, never on page text.
+_RC_STRUCTURE_RE = re.compile(
+    r"\b(PAD|SLAB|FOOTING|FOUNDATION|FTG|MAT|WALL|HEADWALL|WINGWALL|VAULT|BASIN|BOX|"
+    r"PIER|CAISSON|PILE|CAGE|COLLAR|ENCASEMENT|BEAM|COLUMN|CURB|STEM|INLET)\b",
+    re.IGNORECASE,
+)
+
+
+def review_reinforcement_not_shown(struct: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Review item for a drawn reinforced-concrete structure that got NO
+    reinforcement from the drawing, or None.
+
+    Fires only when the structure has no rebar callouts, no solver result, no
+    other review item, no governing detail / section reference (those are the
+    cross-page resolver's job), at least one drawn dimension, and a type or label
+    that names a concrete structure. It never generates or copies reinforcement.
+
+    ``withholds_bars`` is False: unlike a withheld cage, this item must not pull
+    bars out of the barlist. If another pass did read reinforcement for the same
+    structure, that is evidence it IS shown, and those rows stay.
+    """
+    if struct.get("rebar_callouts") or struct.get("engine_refusal") or struct.get("parametric_plan") \
+            or struct.get("parametric_plan_augment"):
+        return None
+    if struct.get("governing_detail_ref") or struct.get("section_ref"):
+        return None
+    dims = {k: v for k, v in (struct.get("dimensions") or {}).items() if v not in (None, "", "null")}
+    if not dims:
+        return None
+    label = struct.get("structure_label") or struct.get("element_label") or ""
+    kind_text = f"{struct.get('element_type') or ''} {label}".replace("_", " ")
+    if not _RC_STRUCTURE_RE.search(kind_text):
+        return None
+    dims_txt = ", ".join(f"{k} {v}" for k, v in dims.items())
+    missing = [w for w, k in (("thickness", "thickness"),) if k not in dims]
+    return {
+        "plan_code": None,
+        "status": REINFORCEMENT_NOT_SHOWN,
+        "structure_ref": struct.get("structure_ref"),
+        "structure_label": label,
+        "element_type": struct.get("element_type"),
+        "reason": (f"{label}: drawn ({dims_txt}) but no reinforcement is shown for it on this sheet"
+                   + (f" and no {', '.join(missing)}" if missing else "")
+                   + ". No reinforcement generated. Confirm the design basis: a general note, "
+                     "another sheet, or the estimator's standard"),
+        "problems": ["no rebar callout, schedule, standard plan or referenced detail for this structure"]
+                    + [str(r) for r in ((struct.get("param_extraction") or {}).get("review") or [])],
+        "extracted_params": {"dimensions": dims},
+        "evidence": {f: struct.get(f) for f in ("evidence_text", "row_bbox", "bbox", "source_details")
+                     if struct.get(f)},
+        "withheld_callouts": [],
+        "withholds_bars": False,
+        "fabrication_rows": 0,
+        "approval_ready": False,
+    }
 
 _SWBD_RE = re.compile(r"\bSWITCH\s?BOARD\b|\bSWBD\w*\b", re.IGNORECASE)
 
