@@ -56,6 +56,7 @@ Return ONLY valid JSON with this shape:
           "family_source": "section_callout|legend_row|table_family|computed|null",
           "notes": "short extraction note",
           "evidence_text": "short literal evidence from the drawing",
+          "evidence_source": "PRINTED|MARKUP|MIXED",
           "row_bbox": [x, y, w, h]
         }
       ]
@@ -84,6 +85,21 @@ Core rules:
 - row_bbox should cover the full text group for the callout when visible. If not
   visible, use null.
 - Use null instead of guessing for fields that are genuinely unavailable.
+
+Printed vs handwritten (evidence_source) — required on EVERY callout:
+- PRINTED: every value in the callout comes from the issued drawing (typeset
+  text, printed leaders, printed schedules and dimensions).
+- MARKUP: the callout comes from handwriting or anything added after issue —
+  pencil/pen notes, an estimator's or shop's takeoff written on the sheet,
+  stamps, sticky notes, red or blue ink additions.
+- MIXED: any value in the callout (count, size, length, leg, hook, spacing)
+  comes from MARKUP while the rest is printed.
+- Read a printed callout from the print alone: never fill a printed callout's
+  count, length or leg from nearby handwriting. If the handwriting adds or
+  restates a bar, emit it as its OWN callout with evidence_source "MARKUP",
+  quoting the handwriting in evidence_text.
+- Handwriting is evidence of what someone estimated, not of what the drawing
+  specifies. When unsure whether text is printed, use MIXED.
 
 Quality rules:
 - Prefer explicit counted rows, marks, and schedule rows over spacing-only

@@ -26,7 +26,7 @@ UCSB_66 = {
     "CutLengthRaw": "5-6", "CutLengthFinal": "5-6", "EstimatedCutLength": "5-6", "FabricatorCutLength": "5-6",
     "JipDeduction": "0-0", "BarShape": "straight", "BendType": "0", "BendChartType": "0",
     "DimA": "", "DimB": "5-6", "DimC": "", "DimG": "", "HookLeft": "none", "HookRight": "none",
-    "Location": "vertical longitudinal bars at quarter points",
+    "Location": "vertical longitudinal bars at quarter points — typ",
     "Description": "vertical longitudinal bars at quarter points (fixed qty=4)",
     "EvidenceText": '4-NO.6 BARS 66" LONG AT QUARTER POINTS',
     "NeedsReview": "True", "NeedsReviewReason": "placeholder_bar_mark",
@@ -171,3 +171,20 @@ def test_xlsx_builds_the_revision_and_shows_the_drawing_value(env):
     assert ch[(1, "CutLengthFinal")][3:6] == ("5-6", "4-0", "customer revision (derived)")
     blanked = ch[(2, "CutLengthFinal")]                             # xlsx stores "" as an empty cell
     assert (blanked[3], blanked[4] or "", blanked[5]) == ("6-3.5", "", "customer revision (derived)")
+
+
+# ── PDF export (broken for every job by an em dash since 2026-04) ─────────────
+
+def test_pdf_export_renders_unicode_cut_lengths_and_review_reasons(env):
+    import fitz
+
+    c, _, _ = env
+    assert revise(c, 1, "4-0").status_code == 200            # hooked bar: cut length withheld
+    r = c.get("/api/v1/jobs/J_LEN/export/pdf")
+    assert r.status_code == 200, r.text[:300]
+    text = " ".join(p.get_text() for p in fitz.open(stream=r.content, filetype="pdf"))
+    assert "Cnstruct - Rebar Barlist" in text
+    assert "Cut length" in text and "5-6" in text               # the straight #6 cut length is shown
+    assert "Review items" in text
+    assert "customer_revision_cut_length_pending" in text        # the reason, not just True/False
+    assert "quarter points - typ" in text                       # an em dash in a cell no longer fails it

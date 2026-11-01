@@ -1605,8 +1605,47 @@ def generate_bar_list_entry(
         return entry
     entry = _apply_drawing_evidence(entry, callout)
     entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
-    return _check_bend_and_tie_geometry(entry, callout, dimensions,
-                                        f"{structure_label or ''} {structure_ref or ''}")
+    entry = _check_bend_and_tie_geometry(entry, callout, dimensions,
+                                         f"{structure_label or ''} {structure_ref or ''}")
+    return _withhold_markup_evidence(entry, callout)
+
+
+# Handwriting on the sheet (an estimator's takeoff, shop or field notes) is
+# evidence of what someone estimated, not of what the drawing specifies. Vision
+# labels each callout's evidence_source; the words are a backstop for a reader
+# that described the source instead of labelling it.
+MARKUP_TOKEN = "markup_not_drawing_evidence"
+_MARKUP_SOURCES = ("MARKUP", "MIXED")
+_MARKUP_WORDS_RE = re.compile(
+    r"\bhand[\s-]?(?:written|drawn|annotat\w*)\b|\bpencil(?:led)?\b|\bmark[\s-]?up\b"
+    r"|\bestimator'?s?\s+(?:notes?|takeoff|annotations?)\b", re.I)
+
+
+def _markup_source(callout: Dict[str, Any]) -> Optional[str]:
+    src = str(callout.get("evidence_source") or "").strip().upper()
+    if src in _MARKUP_SOURCES:
+        return src
+    said = " ".join(str(callout.get(k) or "") for k in ("location", "notes", "description", "evidence_text"))
+    return "MARKUP" if _MARKUP_WORDS_RE.search(said) else None
+
+
+def _withhold_markup_evidence(entry: Optional[Dict[str, Any]], callout: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A row whose values rest on handwriting stays visible as estimator evidence
+    but is never cut-ready: its length and cut lengths are withheld and it is
+    flagged markup_not_drawing_evidence. Engine rows carry their own provenance."""
+    src = _markup_source(callout) if entry else None
+    if not entry or not src:
+        return entry
+    why = ("values come from handwriting on the sheet, not the issued drawing"
+           if src == "MARKUP" else
+           "some values come from handwriting on the sheet; the printed drawing does not support the row as read")
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row"):
+            continue
+        _open_length(bar, MARKUP_TOKEN, why, evidence_source=src)
+        bar.setdefault("field_provenance", {})["evidence_source"] = {
+            "value": src, "evidence": callout.get("evidence_text")}
+    return entry
 
 
 # A hook printed on the bar itself ("STANDARD 180° J-HOOK AT BOTTOM", "#5 W/ 90 DEG HOOK").
@@ -1615,6 +1654,8 @@ _PRINTED_HOOK_RE = re.compile(r"\bJ[\s-]?HOOKS?\b|\b(?:90|135|180)\s*(?:°|deg(?
 _TIE_HOOK_RE = re.compile(r"\b(?:90|135|180)\s*(?:°|-?\s*deg(?:ree)?s?)?\s*(?:seismic\s+)?(?:hooks?|bends?)\b"
                           r"|\bseismic\s+hooks?\b|\bhooks?\s+(?:bend\s+)?(?:at\s+)?each\s+end\b", re.I)
 _CLOSED_TIE_LOC_RE = re.compile(r"\b(?:hoops?|rings?|stirrups?|ties?)\b", re.I)
+# "SEE NOTE 3", "PER NOTE 1", "Note 3 hooks apply": the tie's ends are governed by a note.
+_TIE_NOTE_REF_RE = re.compile(r"\b(?:see|per)\s+(?:general\s+)?notes?\s*\d+\b|\bnotes?\s*\d+\s+hooks?\b", re.I)
 
 
 def _closed_tie_row(callout: Dict[str, Any], bar: Dict[str, Any]) -> bool:
@@ -1652,6 +1693,12 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
     2. A closed tie whose ends the drawing hooks (e.g. "135° HOOK EACH END") is
        not cut on a default lap: the cut length stays open (tie_end_hooks_not_detailed)
        until the hook allowance is set.
+    2b. A closed tie that cites a drawing note for its ends ("SEE NOTE 3") and
+       states no lap was built on the calculator's default 48 db lap — an end
+       treatment the drawing never gave. Its cut length stays open
+       (tie_end_treatment_in_note) until the note's hook or lap is applied.
+       Oct 27 pier: 3 #3 top ties went out at 6'-3" = pi x 18" + 18" default lap
+       while Note 3 calls for 135 deg hooks.
     3. A closed tie's calculated length must fit the section it wraps: between the
        perimeter of the section less a generous 6" cover all round and the full
        concrete perimeter plus a generous end allowance (lap 48 db or the stated lap,
@@ -1681,6 +1728,14 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
                 _open_length(bar, "tie_end_hooks_not_detailed",
                              "the drawing hooks the tie ends; the calculated length used a default end "
                              "allowance, not the hook geometry", end_treatment=_TIE_HOOK_RE.search(tie_text).group(0))
+                continue
+            note_ref = _TIE_NOTE_REF_RE.search(tie_text)
+            if note_ref and callout.get("lap_length_in") in (None, "", 0) and \
+                    not _extract_lap_length_inches(callout.get("notes")):
+                _open_length(bar, "tie_end_treatment_in_note",
+                             f"the tie ends are governed by {note_ref.group(0)!r}, which was not applied; the "
+                             f"calculated length used the default 48 db lap, not the drawing's end treatment",
+                             end_treatment_ref=note_ref.group(0))
                 continue
             round_sec = _is_round_section(callout, structure_text)
             axes = _cage_section_axes(L, W, T, round_sec)

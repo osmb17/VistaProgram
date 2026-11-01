@@ -165,7 +165,11 @@ def test_cage_section_axes(L, W, T, rnd, expect):
 
 def test_grid_circular_hoop_uses_pi_od_not_structure_perimeter():
     s = copy.deepcopy(FALLBACK["structures"][0])
-    grid = dict(s["rebar_callouts"][2], notes="Ties at 12in o.c.")    # no hook text: length stands
+    # No hook text and no note governing the ends: the length stands, so the formula
+    # is visible. (A tie that cites "SEE NOTE 3" with no stated lap is withheld --
+    # tests/test_markup_evidence.py::test_printed_ring_whose_ends_a_note_governs_...)
+    grid = dict(s["rebar_callouts"][2], notes="Ties at 12in o.c.",
+                evidence_text='#3 REBAR TIES AT 12" ON CENTER VERTICALLY-TYP')
     entry = RC.generate_bar_list_entry(s["structure_ref"], s["structure_label"], s["dimensions"], grid)
     bar = entry["bars"][0]
     assert bar["bar_shape"] == "ring"

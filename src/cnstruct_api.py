@@ -12,7 +12,7 @@ import re
 import shutil
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 from typing import Any, Dict, List, Optional
@@ -145,6 +145,16 @@ DERIVED_FIELDS = (
 # Everything the calculator derives from that length is settled by
 # derived_recalc.derived_after_revision, never typed in by hand.
 REVISABLE_FIELDS = REVIEWABLE_FIELDS + ("Length",)
+
+# fpdf's core fonts are latin-1 only: one em dash in any cell (the title, or an
+# engine row's "Circular cage — rings") failed the whole PDF export with a 500.
+_PDF_ASCII = str.maketrans({"\u2014": "-", "\u2013": "-", "\u2018": "'", "\u2019": "'",
+                            "\u201c": '"', "\u201d": '"', "\u2022": "*", "\u2026": "...",
+                            "\u00d7": "x", "\u2032": "'", "\u2033": '"', "\u2192": "->"})
+
+
+def _pdf_text(value: Any) -> str:
+    return str(value).translate(_PDF_ASCII).encode("latin-1", "replace").decode("latin-1")
 
 
 class RowReviewIn(BaseModel):
@@ -2857,11 +2867,15 @@ def create_app(
                 df.at[ridx, field] = new_val
 
         # Columns to include (subset — wide tables would overflow landscape)
+        # CutLengthFinal: a withheld cut length prints blank, never a guess.
+        # (This list once named "EstCutLength", a column the barlist does not
+        # have, so the PDF showed no cut length at all.)
         _PDF_COLS = [
             "BarMark", "Quantity", "BarSize", "BendType",
-            "DimA", "DimB", "EstCutLength", "Spacing",
+            "DimA", "DimB", "CutLengthFinal", "Spacing",
             "Location", "StructureLabel", "NeedsReview",
         ]
+        _PDF_HEAD = {"CutLengthFinal": "Cut length"}
         pdf_cols = [c for c in _PDF_COLS if c in df.columns]
         display_df = df[pdf_cols].fillna("")
 
@@ -2871,10 +2885,10 @@ def create_app(
 
         # ── Title block ────────────────────────────────────────────────────
         pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 8, "Cnstruct — Rebar Barlist", ln=True, align="C")
+        pdf.cell(0, 8, "Cnstruct - Rebar Barlist", ln=True, align="C")
         pdf.set_font("Helvetica", "", 9)
-        pdf.cell(0, 5, f"Job: {job_id}   File: {row.get('filename', '')}   "
-                       f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+        pdf.cell(0, 5, _pdf_text(f"Job: {job_id}   File: {row.get('filename', '')}   "
+                                 f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"),
                  ln=True, align="C")
         pdf.ln(3)
 
@@ -2882,7 +2896,7 @@ def create_app(
         page_w = pdf.w - 2 * pdf.l_margin
         _MIN_COL_W = {"BarMark": 18, "Quantity": 16, "BarSize": 16,
                       "BendType": 20, "DimA": 14, "DimB": 14,
-                      "EstCutLength": 22, "Spacing": 18,
+                      "CutLengthFinal": 22, "Spacing": 18,
                       "Location": 40, "StructureLabel": 40, "NeedsReview": 18}
         raw_widths = [_MIN_COL_W.get(c, 24) for c in pdf_cols]
         total_raw = sum(raw_widths)
@@ -2893,7 +2907,7 @@ def create_app(
         pdf.set_fill_color(30, 30, 30)
         pdf.set_text_color(255, 255, 255)
         for col, cw in zip(pdf_cols, col_widths):
-            pdf.cell(cw, 6, col, border=1, fill=True, align="C")
+            pdf.cell(cw, 6, _PDF_HEAD.get(col, col), border=1, fill=True, align="C")
         pdf.ln()
         pdf.set_text_color(0, 0, 0)
         pdf.set_font("Helvetica", "", 7)
@@ -2911,7 +2925,7 @@ def create_app(
                 # Highlight review rows in light amber
                 if needs_review:
                     pdf.set_fill_color(255, 240, 200)
-                pdf.cell(cw, 5, val[:30], border=1, fill=True, align="C")
+                pdf.cell(cw, 5, _pdf_text(val[:30]), border=1, fill=True, align="C")
                 if needs_review:
                     pdf.set_fill_color(255, 255, 255) if not row_fill else pdf.set_fill_color(240, 240, 240)
             pdf.ln()
@@ -2925,6 +2939,24 @@ def create_app(
              .str.lower().isin({"true", "1", "yes"})).sum()
         ) if "NeedsReview" in display_df.columns else 0
         pdf.cell(0, 5, f"Total bars: {len(display_df)}   Needs review: {needs_rev_count}", ln=True)
+
+        # ── Review items: WHY each flagged row is not cut-ready ─────────────
+        # The table only says True/False; the reasons are the provenance (e.g.
+        # markup_not_drawing_evidence: the row rests on handwriting).
+        if needs_rev_count and "NeedsReviewReason" in df.columns:
+            pdf.ln(2)
+            pdf.set_font("Helvetica", "B", 9)
+            pdf.cell(0, 6, "Review items (not fabrication-ready until resolved)", ln=True)
+            pdf.set_font("Helvetica", "", 7)
+            flagged = df.fillna("")
+            for n, (_, r) in enumerate(flagged.iterrows(), 1):      # n = the row number on screen
+                if str(r.get("NeedsReview", "")).lower() not in {"true", "1", "yes"}:
+                    continue
+                head = f"Row {n}  {r.get('BarMark', '')}  {r.get('Quantity', '')} {r.get('BarSize', '')}"
+                where = str(r.get("Location", "") or "")
+                why = str(r.get("NeedsReviewReason", "") or "").strip() or "(no reason recorded)"
+                # fpdf2 leaves the cursor at the right edge after multi_cell by default.
+                pdf.multi_cell(0, 4, _pdf_text(f"{head}  {where}: {why}"), new_x="LMARGIN", new_y="NEXT")
 
         buf = io.BytesIO(pdf.output())
         buf.seek(0)

@@ -910,6 +910,13 @@ def _merge_callout_with_candidate(
             "source_conflict",
         )
 
+    # A printed callout that absorbed anything from a handwritten one is no
+    # longer purely printed: it must not leave here labelled PRINTED.
+    cand_src = str(candidate.get("evidence_source") or "").strip().upper()
+    if changed and cand_src in ("MARKUP", "MIXED"):
+        if str(merged.get("evidence_source") or "").strip().upper() != "MARKUP":
+            merged["evidence_source"] = "MIXED"
+
     return merged, changed, had_conflict
 
 
