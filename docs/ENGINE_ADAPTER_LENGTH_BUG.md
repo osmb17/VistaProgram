@@ -1,6 +1,22 @@
-# Known issue: vendored-engine adapter alters fabricated lengths (NOT fixed)
+# Known issue: vendored-engine adapter alters fabricated lengths (PARTIALLY FIXED 2026-11-01)
 
-Status: documented 2026-10-02 on branch `topology/la4525-slice1`. **Deliberately not fixed.** Any fix changes production fabrication output, so it must be its own controlled, regression-gated change.
+Status: documented 2026-10-02 on branch `topology/la4525-slice1`. The **leg double-count is fixed** as of `34c6391` on `checkpoint/pro-security-recovery` — that was the controlled, regression-gated change this file asked for. Several items below remain open.
+
+## What is fixed (2026-11-01, `34c6391`)
+
+`_bar_row_to_callout()` now writes `BarRow.leg_b_in` into `dim_b`, falling back to `length_in` only for straight bars (which have no legs, so there the finished length IS the body). Defects 1 and 3 below — leg loss and the calculator's double-count — are resolved for every shape the calculator can represent.
+
+Measured at $0: `estimated_cut_length` equals the engine's finished length EXACTLY on all 8 representable bent rows across catch basin, wingwall and pipe encasement. The residual on `cut_length_final` is exactly the JIP bend deduction (801: est 11'-0", jip 0-6, fab 10'-6"), i.e. fabricator cut vs finished length — intended, not drift. Gauntlet `DOWNSTREAM_FIDELITY` legs 0% -> 67%; `LEG_LOSS_AT_ADAPTER` 11 -> 4; `FINISHED_LENGTH_REINTERPRETATION` 9 -> 0; 20 known failure instances fixed, 0 regressions. Full suite 1481 passed.
+
+Defect 2 (shape flattening) is **deliberately NOT fixed by mapping**. `Rect`/`Rng` closed hoops, `C`/`L13` C-bars and `S`/`S6` standees carry C/D/K/O/R legs the calculator has nowhere to put; mapping them silently drops those legs and UNDERSTATES the cut, the expensive direction of wrong for an estimator. They stay unmapped and the adapter flags the callout instead. Cost: wingwall 601 (L13) loses an accidental length match it only had because the total was landing in B.
+
+## Still open
+
+- Defect 2 proper: multi-leg shapes need C/D/K/O/R support in the calculator and `BarRecord` before they can round-trip.
+- Defect 4: the wingwall 401 standee row is still dropped by `_apply_support_height_rule`.
+- The bar dict carries no notes/review channel, so neither the adapter's new flag nor the engine's own `review_flag` reaches the exported row. A flagged row currently looks clean on export.
+
+The original analysis follows, unchanged.
 
 Related audits:
 - `docs/EXISTING_REBAR_TOPOLOGY_KNOWLEDGE.md` §0.4 and §4 (2026-09-30)
