@@ -949,6 +949,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # (region crop vs whole-page recovery vs detail second pass).
     from .engine_review import reconcile_withheld_cages
     all_bars, engine_review = reconcile_withheld_cages(all_bars, engine_review)
+    # Reviewer comments on the PDF (sticky notes) flag the rows they name; never applied.
+    from .pdf_comments import flag_rows_named_by_comments, read_pdf_comments
+    flag_rows_named_by_comments(all_bars, read_pdf_comments(pdf))
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
                bar_records=all_bars, schedule_review=schedule_review, engine_review=engine_review)
 
