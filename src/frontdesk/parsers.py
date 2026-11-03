@@ -1,0 +1,350 @@
+"""Deterministic order adapters + the extractor interface.
+
+``OrderExtractor`` is the seam for future AI-assisted extraction. Any
+implementation must return an ``OrderDraft`` that leaves unknowns as ``None``
+and records provenance; the draft then goes through the same deterministic
+validation and human approval as everything else. No model is called here.
+
+The text adapter is intentionally conservative: it recognizes labeled header
+lines and rebar item lines with explicit digits. A line that mentions a bar
+size but cannot be parsed fully is still kept as an item (with ``None``
+fields and its raw text) so validation flags it instead of dropping it.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Protocol, Tuple
+
+from .schema import (Contact, Customer, FieldProvenance, Fulfillment,
+                     FulfillmentMethod, OrderDraft, OrderItem, OrderSource,
+                     Project, SourceKind)
+
+
+class OrderExtractor(Protocol):
+    """Interface for anything that turns a source into a draft."""
+
+    def extract(self, source: OrderSource) -> OrderDraft: ...
+
+
+class AIOrderExtractor:
+    """Placeholder for a future model-backed extractor. Deliberately inert."""
+
+    def extract(self, source: OrderSource) -> OrderDraft:  # pragma: no cover
+        raise NotImplementedError(
+            "AI extraction is not enabled in the Front Desk foundation; "
+            "use TextOrderExtractor or FormOrderAdapter.")
+
+
+# ── Length parsing ────────────────────────────────────────────────────────────
+
+_FRAC = r"(?:\d+\s+)?\d+/\d+|\d+(?:\.\d+)?"
+_FT_IN = re.compile(
+    rf"(?P<ft>\d+(?:\.\d+)?)\s*(?:'|ft\b|feet\b)\s*-?\s*(?:(?P<in>{_FRAC})\s*(?:\"|in\b|inches\b))?",
+    re.I)
+_IN_ONLY = re.compile(rf"(?P<in>{_FRAC})\s*(?:\"|in\b|inches\b)", re.I)
+
+
+def _num(text: str) -> float:
+    text = text.strip()
+    if "/" in text:
+        whole, _, frac = text.rpartition(" ")
+        n, d = frac.split("/")
+        if float(d) == 0:
+            raise ValueError("zero denominator")
+        return (float(whole) if whole else 0.0) + float(n) / float(d)
+    return float(text)
+
+
+def parse_length_in(text: str) -> Optional[float]:
+    """``20'-0"`` -> 240.0, ``6'-6 1/2"`` -> 78.5, ``30"`` -> 30.0, else None.
+
+    A bare number without a unit is NOT a length (could be inches or feet).
+    """
+    if not text:
+        return None
+    m = _FT_IN.search(text)
+    try:
+        if m:
+            inches = _num(m.group("in")) if m.group("in") else 0.0
+            return round(float(m.group("ft")) * 12.0 + inches, 3)
+        m = _IN_ONLY.search(text)
+        if m:
+            return round(_num(m.group("in")), 3)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return None
+
+
+# ── Item lines ────────────────────────────────────────────────────────────────
+
+_LEN_TOKEN = rf"\d+(?:\.\d+)?\s*(?:'|ft\b|feet\b)\s*-?\s*(?:(?:{_FRAC})\s*(?:\"|in\b|inches\b))?|(?:{_FRAC})\s*(?:\"|in\b|inches\b)"
+_SIZE = re.compile(r"(?<![A-Za-z0-9])(?:F)?#\s*(\d{1,2})\b|\bno\.?\s*(\d{1,2})\s*bars?\b", re.I)
+# The whole text before the bar size must be "[bullet] [line-no)] qty [unit]":
+# a lone line number ("1) #5 ...") is never read as a quantity.
+_QTY = re.compile(r"\s*(?:[-*\u2022]\s*)?(?:\d+\s*[).:]\s+)?(?:qty\s*:?\s*)?(\d+)\s*(?:pcs?|ea|bars?|x|-|of)?\s*", re.I)
+_GRADE = re.compile(r"\b(?:gr(?:ade)?\.?\s*|a615\s*-?\s*|a706\s*-?\s*)(\d{2,3})\b", re.I)
+_SHAPE = re.compile(r"\b(?:shape|type|bend)\s*(?:#|no\.?)?\s*([A-Za-z]?\d{1,3}[A-Za-z]?)\b", re.I)
+_DIM = re.compile(rf"\b([A-K])\s*=\s*({_LEN_TOKEN})", re.I)
+_MARK = re.compile(r"\bmark\s*:?\s*([A-Za-z0-9\-]{1,12})\b", re.I)
+_STRAIGHT = re.compile(r"\b(straight|str\.?|stock)\b", re.I)
+_BENT = re.compile(r"\b(bent|bend|hook(?:ed)?|stirrups?|ties?|l-?bars?|u-?bars?)\b", re.I)
+_HEDGE = re.compile(r"\b(about|approx(?:imately|\.)?|around|roughly|maybe|or so|ish)\b|~", re.I)
+_LENGTH_FIELD = re.compile(rf"(?:\bx\s*|@\s*|\blength\s*:?\s*|\s)({_LEN_TOKEN})", re.I)
+
+
+def parse_item_line(line: str, line_no: int) -> Tuple[OrderItem, Dict[str, FieldProvenance]]:
+    item = OrderItem(line_no=line_no, raw_text=line.strip())
+    prov: Dict[str, FieldProvenance] = {}
+    p = f"items[{line_no - 1}]"
+
+    def note(name: str, ev: str, conf: float = 0.8) -> None:
+        prov[f"{p}.{name}"] = FieldProvenance(method="parsed", evidence=ev.strip(), confidence=conf)
+
+    m = _SIZE.search(line)
+    if m:
+        item.bar_size = f"#{int(m.group(1) or m.group(2))}"
+        note("bar_size", m.group(0))
+    # Quantity must precede the size token and be explicit digits.
+    head = line[: m.start()] if m else line
+    qm = _QTY.fullmatch(head)
+    if qm:
+        item.quantity = int(qm.group(1))
+        note("quantity", qm.group(0))
+    gm = _GRADE.search(line)
+    if gm:
+        item.grade = gm.group(1)
+        note("grade", gm.group(0))
+    # Strip bend-dimension assignments before looking for the cut length.
+    no_dims = _DIM.sub(" ", line)
+    for dm in _DIM.finditer(line):
+        v = parse_length_in(dm.group(2))
+        if v is not None:
+            item.bend_dims_in[dm.group(1).upper()] = v
+            note(f"bend_dims_in.{dm.group(1).upper()}", dm.group(0))
+    lm = _LENGTH_FIELD.search(no_dims[m.end():] if m else no_dims)
+    if lm:
+        item.length_text = lm.group(1).strip()
+        item.length_in = parse_length_in(lm.group(1))
+        if item.length_in is not None:
+            note("length_in", lm.group(1))
+    sm = _SHAPE.search(no_dims)
+    if sm:
+        item.shape_code = sm.group(1).upper()
+        item.straight = False
+        note("shape_code", sm.group(0))
+    elif _STRAIGHT.search(line):
+        item.straight = True
+        note("straight", _STRAIGHT.search(line).group(0))  # type: ignore[union-attr]
+    elif _BENT.search(line):
+        item.straight = False  # bent, but no shape given -> validation flags it
+        note("straight", _BENT.search(line).group(0))  # type: ignore[union-attr]
+    hm = _HEDGE.search(line)
+    if hm:
+        item.notes = f"hedged wording: {hm.group(0)!r}"
+        for k in list(prov):
+            prov[k].confidence = 0.4
+    mm = _MARK.search(line)
+    if mm:
+        item.mark = mm.group(1)
+        note("mark", mm.group(0))
+    return item, prov
+
+
+# ── Header fields ─────────────────────────────────────────────────────────────
+
+_LABELS: List[Tuple[str, re.Pattern]] = [
+    ("customer.name", re.compile(r"^\s*(?:customer|company|contractor|bill to)\s*:\s*(.+)$", re.I)),
+    ("customer.account_number", re.compile(r"^\s*(?:account|acct)\s*(?:#|no\.?|number)?\s*:\s*(.+)$", re.I)),
+    ("contact.name", re.compile(r"^\s*(?:contact|ordered by|caller)\s*:\s*(.+)$", re.I)),
+    ("contact.phone", re.compile(r"^\s*(?:phone|tel|cell)\s*:\s*(.+)$", re.I)),
+    ("contact.email", re.compile(r"^\s*e-?mail\s*:\s*(.+)$", re.I)),
+    ("project.job_number", re.compile(r"^\s*job\s*(?:#|no\.?|number)\s*:?\s*(.+)$", re.I)),
+    ("project.job_name", re.compile(r"^\s*(?:job|project)(?:\s*name)?\s*:\s*(.+)$", re.I)),
+    ("project.po_number", re.compile(r"^\s*(?:po|p\.o\.|purchase order)\s*(?:#|no\.?)?\s*:?\s*(.+)$", re.I)),
+    ("fulfillment.address", re.compile(r"^\s*(?:address|deliver to|site address|ship to)\s*:\s*(.+)$", re.I)),
+    ("fulfillment.site_contact", re.compile(r"^\s*site contact\s*:\s*(.+)$", re.I)),
+    ("fulfillment.time_window", re.compile(r"^\s*(?:time|window|delivery window)\s*:\s*(.+)$", re.I)),
+    ("special_instructions", re.compile(r"^\s*(?:notes?|instructions|special instructions)\s*:\s*(.+)$", re.I)),
+]
+_METHOD = re.compile(r"^\s*(delivery|deliver|pickup|pick up|pick-up|will call)\s*(?:date)?\s*:?\s*(.*)$", re.I)
+_DATE_LABEL = re.compile(r"^\s*(?:need(?:ed)? by|date|requested date)\s*:\s*(.+)$", re.I)
+_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_US = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+_FROM = re.compile(r"^\s*from\s*:\s*(?:(.*?)\s*<([^>]+)>|(\S+@\S+))\s*$", re.I)
+_WINDOW = re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*-\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I)
+
+
+def parse_date(text: str) -> Optional[str]:
+    """ISO date only when an explicit full date is present. 'Thursday' -> None."""
+    try:
+        m = _ISO.search(text)
+        if m:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        m = _US.search(text)
+        if m:
+            return date(int(m.group(3)), int(m.group(1)), int(m.group(2))).isoformat()
+    except ValueError:
+        return None
+    return None
+
+
+def _set(draft: OrderDraft, path: str, value: str) -> None:
+    obj_name, _, attr = path.rpartition(".")
+    target = getattr(draft, obj_name) if obj_name else draft
+    setattr(target, attr or path, value)
+
+
+def _looks_like_item(line: str) -> bool:
+    return bool(_SIZE.search(line))
+
+
+class TextOrderExtractor:
+    """Email / message / phone-transcript adapter (labeled lines + item lines)."""
+
+    def extract(self, source: OrderSource) -> OrderDraft:
+        text = source.raw_text or ""
+        draft = OrderDraft(source=source)
+        prov = draft.provenance
+        notes: List[str] = []
+        for raw in text.splitlines():
+            line = raw.strip().lstrip(">").strip()
+            if not line:
+                continue
+            fm = _FROM.match(line)
+            if fm and source.kind == SourceKind.EMAIL:
+                name, addr = fm.group(1), fm.group(2) or fm.group(3)
+                if name and draft.contact.name is None:
+                    draft.contact.name = name.strip().strip('"')
+                    prov["contact.name"] = FieldProvenance("parsed", line, 0.7)
+                if addr and draft.contact.email is None:
+                    draft.contact.email = addr.strip()
+                    prov["contact.email"] = FieldProvenance("parsed", line, 0.9)
+                continue
+            if _looks_like_item(line):
+                item, iprov = parse_item_line(line, len(draft.items) + 1)
+                draft.items.append(item)
+                prov.update(iprov)
+                continue
+            mm = _METHOD.match(line)
+            if mm:
+                word = mm.group(1).lower()
+                draft.fulfillment.method = (FulfillmentMethod.DELIVERY if word.startswith("deliver")
+                                            else FulfillmentMethod.PICKUP)
+                prov["fulfillment.method"] = FieldProvenance("parsed", line, 0.9)
+                rest = mm.group(2).strip()
+                if rest:
+                    self._date(draft, rest, line)
+                continue
+            dm = _DATE_LABEL.match(line)
+            if dm:
+                self._date(draft, dm.group(1).strip(), line)
+                continue
+            for path, rx in _LABELS:
+                lm = rx.match(line)
+                if lm:
+                    val = lm.group(1).strip()
+                    if path == "special_instructions":
+                        notes.append(val)
+                    else:
+                        _set(draft, path, val)
+                    prov[path] = FieldProvenance("parsed", line, 0.9)
+                    break
+        if notes:
+            draft.special_instructions = "\n".join(notes)
+        return draft
+
+    @staticmethod
+    def _date(draft: OrderDraft, text: str, line: str) -> None:
+        draft.fulfillment.requested_date_text = text
+        iso = parse_date(text)
+        draft.fulfillment.requested_date = iso
+        if iso:
+            draft.provenance["fulfillment.requested_date"] = FieldProvenance("parsed", line, 0.9)
+        wm = _WINDOW.search(text)
+        if wm and not draft.fulfillment.time_window:
+            draft.fulfillment.time_window = wm.group(0)
+            draft.provenance["fulfillment.time_window"] = FieldProvenance("parsed", line, 0.8)
+
+
+class FormOrderAdapter:
+    """CNStruct structured form -> draft. Values are taken as typed by the user;
+    lengths given as text are parsed, never guessed. Unknown keys are refused."""
+
+    ITEM_KEYS = {"quantity", "bar_size", "grade", "length", "shape_code", "straight",
+                 "bend_dims", "mark", "notes"}
+
+    def extract(self, source: OrderSource, form: Dict[str, Any]) -> OrderDraft:
+        draft = OrderDraft(source=source)
+        prov = draft.provenance
+        simple = {
+            "customer_name": "customer.name", "account_number": "customer.account_number",
+            "contact_name": "contact.name", "contact_phone": "contact.phone",
+            "contact_email": "contact.email", "job_name": "project.job_name",
+            "job_number": "project.job_number", "po_number": "project.po_number",
+            "address": "fulfillment.address", "site_contact": "fulfillment.site_contact",
+            "time_window": "fulfillment.time_window",
+            "special_instructions": "special_instructions",
+        }
+        allowed = set(simple) | {"method", "requested_date", "items"}
+        extra = set(form) - allowed
+        if extra:
+            raise ValueError(f"unknown form field(s): {sorted(extra)}")
+        for key, path in simple.items():
+            v = form.get(key)
+            if v not in (None, ""):
+                _set(draft, path, str(v).strip())
+                prov[path] = FieldProvenance("form", None, 1.0)
+        method = form.get("method")
+        if method:
+            try:
+                draft.fulfillment.method = FulfillmentMethod(str(method).lower())
+                prov["fulfillment.method"] = FieldProvenance("form", None, 1.0)
+            except ValueError:
+                raise ValueError("method must be delivery or pickup") from None
+        if form.get("requested_date"):
+            txt = str(form["requested_date"])
+            draft.fulfillment.requested_date_text = txt
+            draft.fulfillment.requested_date = parse_date(txt)
+        items = form.get("items") or []
+        if not isinstance(items, list):
+            raise ValueError("items must be a list")
+        for i, row in enumerate(items):
+            if not isinstance(row, dict) or set(row) - self.ITEM_KEYS:
+                raise ValueError(f"items[{i}] has unknown or malformed fields")
+            item = OrderItem(line_no=i + 1)
+            q = row.get("quantity")
+            if isinstance(q, int) and not isinstance(q, bool):
+                item.quantity = q
+            elif isinstance(q, str) and q.strip().isdigit():
+                item.quantity = int(q.strip())
+            elif q not in (None, ""):
+                item.notes = f"unparsed quantity: {q!r}"
+            size = str(row.get("bar_size") or "").strip()
+            sm = _SIZE.search(size) if size else None
+            item.bar_size = f"#{int(sm.group(1) or sm.group(2))}" if sm else (size or None)
+            item.grade = str(row["grade"]).strip() if row.get("grade") not in (None, "") else None
+            if row.get("length") not in (None, ""):
+                item.length_text = str(row["length"])
+                item.length_in = parse_length_in(item.length_text)
+            item.shape_code = str(row["shape_code"]).strip().upper() if row.get("shape_code") else None
+            if isinstance(row.get("straight"), bool):
+                item.straight = row["straight"]
+            elif item.shape_code:
+                item.straight = False
+            for k, v in (row.get("bend_dims") or {}).items():
+                val = parse_length_in(str(v))
+                if val is not None and re.fullmatch(r"[A-Ka-k]", str(k)):
+                    item.bend_dims_in[str(k).upper()] = val
+            item.mark = row.get("mark") or None
+            if row.get("notes"):
+                item.notes = (item.notes + "; " if item.notes else "") + str(row["notes"])
+            draft.items.append(item)
+            for name in ("quantity", "bar_size", "grade", "length_in", "shape_code"):
+                if getattr(item, name) is not None:
+                    prov[f"items[{i}].{name}"] = FieldProvenance("form", None, 1.0)
+        return draft
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")

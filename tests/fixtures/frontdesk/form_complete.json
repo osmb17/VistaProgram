@@ -1,0 +1,16 @@
+{
+  "customer_name": "Example Builders Inc",
+  "account_number": "EB-1001",
+  "contact_name": "Dana Example",
+  "contact_email": "dana@example-builders.test",
+  "job_name": "Oak St Slab",
+  "job_number": "24-118",
+  "po_number": "PO-6001",
+  "method": "pickup",
+  "requested_date": "2030-12-01",
+  "items": [
+    {"quantity": 50, "bar_size": "#4", "grade": "60", "length": "20'-0\"", "straight": true},
+    {"quantity": 12, "bar_size": "#5", "grade": "60", "length": "8'-0\"", "shape_code": "17",
+     "bend_dims": {"A": "12\"", "B": "6'-0\""}}
+  ]
+}

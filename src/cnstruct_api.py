@@ -2979,6 +2979,13 @@ def create_app(
             "queue_depth_local": get_local_queue_depth(),
         }
 
+    # ── 17. Front Desk (internal order intake; off unless enabled) ───────────
+    # Admin-only via the /api/v1/admin prefix; see src/frontdesk/api.py.
+    if os.getenv("CNSTRUCT_FRONTDESK_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        from .frontdesk.api import build_router, default_db_path
+        from .frontdesk.workflow import FrontDeskStore
+        app.include_router(build_router(FrontDeskStore(default_db_path(db_path))))
+
     return app
 
 
