@@ -276,3 +276,90 @@ def test_routes_absent_unless_enabled(monkeypatch, tmp_path):
     from tests.pro_auth_support import bearer, secured_client
     with secured_client(monkeypatch, tmp_path) as c:
         assert c.get("/api/v1/admin/frontdesk/orders", headers=bearer("admin_d")).status_code == 404
+
+
+# ── pre-merge safety review regressions ──────────────────────────────────────
+
+def test_concurrent_edit_cannot_slip_under_an_approval(tmp_path, monkeypatch):
+    """Two API workers share one DB file. A worker's edit landing between an
+    approver's version check and the approval write used to be approved
+    unseen (lost update). Now the approval holds the write lock: the racing
+    edit is refused and the approved content is what the approver saw."""
+    import src.frontdesk.workflow as wf
+    monkeypatch.setattr(wf, "LOCK_TIMEOUT_S", 0.2)
+    a, b = FrontDeskStore(tmp_path / "fd.db"), FrontDeskStore(tmp_path / "fd.db")
+    rec = a.intake(EDITOR, "cnstruct_form", form=form(), today=TODAY)
+    oid, ver = rec["order_id"], rec["version"]
+    orig, outcome = a._validate, {}
+
+    def racing(c, *x, **k):
+        items = rec["draft"]["items"]
+        items[0]["quantity"] = 999
+        try:
+            b.edit(EDITOR, oid, ver, {"items": items}, today=TODAY)
+            outcome["edit"] = "committed"
+        except Conflict:
+            outcome["edit"] = "refused"
+        return orig(c, *x, **k)
+
+    monkeypatch.setattr(a, "_validate", racing)
+    res = a.approve(APPROVER, oid, ver, today=TODAY)
+    assert outcome["edit"] == "refused"
+    assert res["status"] == "approved" and res["draft"]["items"][0]["quantity"] == 50
+    assert "edited" not in [e["action"] for e in a.audit(oid)]
+
+
+def test_stale_version_refused_by_guarded_update(store):
+    rec = store.intake(EDITOR, "cnstruct_form", form=form(), today=TODAY)
+    store.edit(EDITOR, rec["order_id"], rec["version"], {"special_instructions": "x"}, today=TODAY)
+    for fn in (lambda: store.approve(APPROVER, rec["order_id"], rec["version"], today=TODAY),
+               lambda: store.reject(APPROVER, rec["order_id"], rec["version"], "r")):
+        with pytest.raises(Conflict):
+            fn()
+
+
+def test_db_file_is_owner_only(tmp_path):
+    import os
+    import stat
+    p = tmp_path / "fd.db"
+    p.write_bytes(b"")
+    os.chmod(p, 0o644)
+    FrontDeskStore(p)
+    assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
+
+
+@pytest.mark.parametrize("change", [
+    {"items": [{"line_no": 1, "bend_dims_in": [1]}]},
+    {"items": [{"line_no": "a", "quantity": 1}]},
+    {"items": [{"line_no": 1, "quantity": "5"}]},
+    {"items": [{"line_no": 1, "quantity": True}]},
+    {"items": [{"line_no": 1, "shape_code": "1", "bend_dims_in": {"A": "x"}}]},
+    {"items": "x"},
+    {"special_instructions": 5},
+    {"customer": {"name": ["x"]}},
+])
+def test_wrong_typed_edit_is_refused_not_stored(store, change):
+    rec = store.intake(EDITOR, "cnstruct_form", form=form(), today=TODAY)
+    with pytest.raises(FrontDeskError):
+        store.edit(EDITOR, rec["order_id"], rec["version"], change, today=TODAY)
+    assert store.get(rec["order_id"])["version"] == rec["version"]
+
+
+def test_malformed_form_is_400_not_500(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    with secured_client(monkeypatch, tmp_path, CNSTRUCT_FRONTDESK_ENABLED="1",
+                        CNSTRUCT_FRONTDESK_APPROVER_IDS="admin_d") as c:
+        for patch in ({"bend_dims": [1]}, {"mark": {"x": 1}}):
+            f = form()
+            f["items"][1].update(patch)
+            r = c.post("/api/v1/admin/frontdesk/orders", headers=bearer("admin_d"),
+                       json={"source_kind": "cnstruct_form", "form": f})
+            assert r.status_code == 400, r.text
+
+
+def test_no_frontdesk_routes_registered_by_default(monkeypatch, tmp_path):
+    from tests.pro_auth_support import secured_client
+    with secured_client(monkeypatch, tmp_path) as c:
+        paths = [getattr(r, "path", "") for r in c.app.routes]
+        assert not [p for p in paths if "frontdesk" in p]
+        assert not (tmp_path / "frontdesk.db").exists()

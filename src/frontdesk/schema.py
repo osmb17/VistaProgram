@@ -135,6 +135,9 @@ class OrderDraft:
             extra = set(data) - names
             if extra:
                 raise ValueError(f"unknown field(s) in {path}: {sorted(extra)}")
+            for f in fields(klass):
+                if f.name in data:
+                    _check_type(str(f.type), data[f.name], f"{path}.{f.name}")
             return klass(**data)
 
         src = dict(d.get("source") or {})
@@ -159,6 +162,9 @@ class OrderDraft:
         extra = set(d) - top
         if extra:
             raise ValueError(f"unknown field(s) in order: {sorted(extra)}")
+        if d.get("items") is not None and not isinstance(d.get("items"), list):
+            raise ValueError("items must be a list")
+        _check_type("Optional[str]", d.get("special_instructions"), "special_instructions")
         return cls(
             source=build(OrderSource, src, "source"),
             customer=build(Customer, d.get("customer"), "customer"),
@@ -169,6 +175,27 @@ class OrderDraft:
             special_instructions=d.get("special_instructions"),
             provenance=prov,
         )
+
+
+def _check_type(ann: str, v: Any, path: str) -> None:
+    """Enforce the dataclass annotation on untrusted input (edits, stored JSON)
+    so a wrong-typed value is refused as a 400 instead of being stored."""
+    if v is None:
+        if ann.startswith("Optional[") or ann.startswith("Dict["):
+            return
+        raise ValueError(f"{path} is required")
+    base = ann[9:-1] if ann.startswith("Optional[") else ann
+    ok = {
+        "str": lambda x: isinstance(x, str),
+        "int": lambda x: isinstance(x, int) and not isinstance(x, bool),
+        "float": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+        "bool": lambda x: isinstance(x, bool),
+        "Dict[str, float]": lambda x: isinstance(x, dict) and all(
+            isinstance(k, str) and isinstance(y, (int, float)) and not isinstance(y, bool)
+            for k, y in x.items()),
+    }.get(base)
+    if ok is not None and not ok(v):
+        raise ValueError(f"{path} has the wrong type")
 
 
 VALID_BAR_SIZES = tuple(f"#{n}" for n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18))
