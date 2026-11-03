@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import threading
 import uuid
@@ -40,6 +41,7 @@ log = logging.getLogger("cnstruct.frontdesk")
 ROLE_EDITOR = "editor"
 ROLE_APPROVER = "approver"
 MAX_RAW_TEXT = 200_000
+LOCK_TIMEOUT_S = 5.0
 
 _OPEN = (OrderStatus.EXTRACTED, OrderStatus.NEEDS_REVIEW)
 _ACTIVE_FOR_DUP = ("extracted", "needs_review", "approved", "ready_for_entry")
@@ -91,13 +93,24 @@ def _diff(before: Any, after: Any, path: str = "") -> List[Dict[str, Any]]:
     return [] if before == after else [{"field": path, "before": before, "after": after}]
 
 
+def _secure_file(path: Path) -> None:
+    """Create the DB owner-only (0600) and tighten an existing one: it holds
+    customer contact details and original order text. SQLite gives its
+    journal files the same mode as the database."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    os.close(fd)
+    os.chmod(path, 0o600)
+
+
 class FrontDeskStore:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        with self._conn() as c:
-            c.executescript("""
+        _secure_file(self.db_path)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript("""
                 CREATE TABLE IF NOT EXISTS fd_orders (
                     order_id TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
@@ -126,17 +139,39 @@ class FrontDeskStore:
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
             """)
+        finally:
+            conn.close()
 
     @contextmanager
-    def _conn(self) -> Iterator[sqlite3.Connection]:
+    def _conn(self, write: bool = False) -> Iterator[sqlite3.Connection]:
+        """One transaction. Writes take SQLite's write lock up front
+        (BEGIN IMMEDIATE), so the version check, re-validation and update of a
+        mutation are atomic across threads AND processes (several API workers
+        share one file). A writer that cannot get the lock in time is refused
+        with 409 instead of acting on a stale read."""
         with self._lock:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=LOCK_TIMEOUT_S, isolation_level=None)
             conn.row_factory = sqlite3.Row
             try:
-                with conn:
+                try:
+                    conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                except sqlite3.OperationalError:
+                    raise Conflict("Order store is busy; retry.") from None
+                try:
                     yield conn
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+                conn.execute("COMMIT")
             finally:
                 conn.close()
+
+    @staticmethod
+    def _update(c: sqlite3.Connection, sql: str, params: tuple, order_id: str, version: int) -> None:
+        """Version-guarded UPDATE: ``sql`` must end with ``WHERE order_id=? AND version=?``."""
+        cur = c.execute(sql, (*params, order_id, version))
+        if cur.rowcount != 1:
+            raise Conflict("Order changed since it was loaded; reload and retry.")
 
     # ── reads ────────────────────────────────────────────────────────────────
     def _row(self, c: sqlite3.Connection, order_id: str) -> sqlite3.Row:
@@ -230,7 +265,7 @@ class FrontDeskStore:
         order_id = "fd_" + uuid.uuid4().hex[:16]
         source = OrderSource(kind=sk, source_ref=source_ref, received_at=now_iso(), raw_text=raw)
         empty = OrderDraft(source=source).to_dict()
-        with self._conn() as c:
+        with self._conn(write=True) as c:
             ts = now_iso()
             c.execute("INSERT INTO fd_orders(order_id,status,version,draft_json,issues_json,created_at,"
                       "updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
@@ -247,9 +282,9 @@ class FrontDeskStore:
                          "items": len(draft.items)})
             issues = self._validate(c, order_id, draft, today)
             c.execute("UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
-                      "updated_at=? WHERE order_id=?",
+                      "updated_at=? WHERE order_id=? AND version=?",
                       (OrderStatus.NEEDS_REVIEW.value, json.dumps(draft.to_dict()),
-                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id))
+                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id, 1))
             self._audit(c, order_id, actor, "validated", "extracted", "needs_review",
                         {"issue_codes": sorted({i.code for i in issues})})
             return self._out(self._row(c, order_id))
@@ -265,7 +300,7 @@ class FrontDeskStore:
         bad = set(changes) - set(self.EDITABLE)
         if bad:
             raise FrontDeskError(f"Not editable: {sorted(bad)}")
-        with self._conn() as c:
+        with self._conn(write=True) as c:
             row = self._row(c, order_id)
             self._check_version(row, expected_version)
             status = OrderStatus(row["status"])
@@ -294,10 +329,10 @@ class FrontDeskStore:
             issues = self._validate(c, order_id, draft, today)
             revoked = status == OrderStatus.APPROVED
             new_status = OrderStatus.NEEDS_REVIEW
-            c.execute("UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
-                      "updated_at=?, approved_by=NULL, approved_at=NULL WHERE order_id=?",
-                      (new_status.value, json.dumps(draft.to_dict()),
-                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id))
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
+                         "updated_at=?, approved_by=NULL, approved_at=NULL WHERE order_id=? AND version=?",
+                         (new_status.value, json.dumps(draft.to_dict()),
+                          json.dumps([i.to_dict() for i in issues]), now_iso()), order_id, expected_version)
             self._audit(c, order_id, actor, "edited", status.value, new_status.value,
                         {"changes": diffs, "reason": reason, "approval_revoked": revoked,
                          "issue_codes": sorted({i.code for i in issues})})
@@ -308,7 +343,7 @@ class FrontDeskStore:
                 acknowledged: Sequence[str] = (), note: Optional[str] = None,
                 today: Optional[date] = None) -> Dict[str, Any]:
         actor.require(ROLE_APPROVER, "Approval")
-        with self._conn() as c:
+        with self._conn(write=True) as c:
             row = self._row(c, order_id)
             self._check_version(row, expected_version)
             if row["status"] != OrderStatus.NEEDS_REVIEW.value:
@@ -323,10 +358,10 @@ class FrontDeskStore:
             if missing:
                 raise Conflict("Acknowledge review flags before approving: " + ", ".join(sorted(missing)))
             ts = now_iso()
-            c.execute("UPDATE fd_orders SET status=?, version=version+1, issues_json=?, updated_at=?, "
-                      "approved_by=?, approved_at=? WHERE order_id=?",
-                      (OrderStatus.APPROVED.value, json.dumps([i.to_dict() for i in issues]), ts,
-                       actor.user_id, ts, order_id))
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, issues_json=?, updated_at=?, "
+                         "approved_by=?, approved_at=? WHERE order_id=? AND version=?",
+                         (OrderStatus.APPROVED.value, json.dumps([i.to_dict() for i in issues]), ts,
+                          actor.user_id, ts), order_id, expected_version)
             self._audit(c, order_id, actor, "approved", row["status"], "approved",
                         {"acknowledged": sorted(review), "note": note})
             return self._out(self._row(c, order_id))
@@ -335,13 +370,14 @@ class FrontDeskStore:
         actor.require(ROLE_APPROVER, "Rejection")
         if not isinstance(reason, str) or not reason.strip():
             raise FrontDeskError("A rejection reason is required.")
-        with self._conn() as c:
+        with self._conn(write=True) as c:
             row = self._row(c, order_id)
             self._check_version(row, expected_version)
             if row["status"] in (OrderStatus.REJECTED.value, OrderStatus.READY_FOR_ENTRY.value):
                 raise Conflict(f"An order in status {row['status']} cannot be rejected.")
-            c.execute("UPDATE fd_orders SET status=?, version=version+1, updated_at=?, approved_by=NULL, "
-                      "approved_at=NULL WHERE order_id=?", (OrderStatus.REJECTED.value, now_iso(), order_id))
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, updated_at=?, approved_by=NULL, "
+                         "approved_at=NULL WHERE order_id=? AND version=?",
+                         (OrderStatus.REJECTED.value, now_iso()), order_id, expected_version)
             self._audit(c, order_id, actor, "rejected", row["status"], "rejected", {"reason": reason.strip()})
             return self._out(self._row(c, order_id))
 
@@ -351,7 +387,7 @@ class FrontDeskStore:
 
     def mark_ready(self, actor: Actor, order_id: str, expected_version: int) -> Dict[str, Any]:
         actor.require(ROLE_APPROVER, "Marking ready for entry")
-        with self._conn() as c:
+        with self._conn(write=True) as c:
             row = self._row(c, order_id)
             self._check_version(row, expected_version)
             if row["status"] != OrderStatus.APPROVED.value:
@@ -359,8 +395,9 @@ class FrontDeskStore:
             report = pinnacle_mock.dry_run(self._out(row))
             if not report.ok:
                 raise Conflict("Pinnacle dry run has blocking gaps: " + "; ".join(report.blocking))
-            c.execute("UPDATE fd_orders SET status=?, version=version+1, updated_at=? WHERE order_id=?",
-                      (OrderStatus.READY_FOR_ENTRY.value, now_iso(), order_id))
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, updated_at=? "
+                         "WHERE order_id=? AND version=?",
+                         (OrderStatus.READY_FOR_ENTRY.value, now_iso()), order_id, expected_version)
             self._audit(c, order_id, actor, "ready_for_entry", "approved", "ready_for_entry",
                         {"dry_run_lines": len(report.entry.get("lines", [])),
                          "unsupported_fields": report.unsupported_fields, "submitted": False})

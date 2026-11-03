@@ -332,11 +332,17 @@ class FormOrderAdapter:
                 item.straight = row["straight"]
             elif item.shape_code:
                 item.straight = False
-            for k, v in (row.get("bend_dims") or {}).items():
+            dims = row.get("bend_dims") or {}
+            if not isinstance(dims, dict):
+                raise ValueError(f"items[{i}].bend_dims must be an object")
+            for k, v in dims.items():
                 val = parse_length_in(str(v))
                 if val is not None and re.fullmatch(r"[A-Ka-k]", str(k)):
                     item.bend_dims_in[str(k).upper()] = val
-            item.mark = row.get("mark") or None
+            mark = row.get("mark")
+            if mark not in (None, "") and not isinstance(mark, (str, int)):
+                raise ValueError(f"items[{i}].mark must be text")
+            item.mark = str(mark) if mark not in (None, "") else None
             if row.get("notes"):
                 item.notes = (item.notes + "; " if item.notes else "") + str(row["notes"])
             draft.items.append(item)

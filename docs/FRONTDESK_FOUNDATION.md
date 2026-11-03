@@ -76,6 +76,30 @@ any non-terminal → rejected (reason required)
 | POST | `/orders/{id}/reject` `{expected_version, reason}` | approver |
 | POST | `/orders/{id}/ready` `{expected_version}` | approver |
 
+## Data safety and concurrency
+
+* `frontdesk.db` is created/tightened to mode `0600` (owner only); SQLite
+  journal files inherit that mode.
+* Every mutation runs in one `BEGIN IMMEDIATE` transaction (version check,
+  re-validation, guarded `UPDATE … AND version=?`, audit insert), so two API
+  workers cannot interleave an edit under an approval. A writer that cannot
+  get the lock within 5 s gets 409, never a stale write.
+* Edits and stored drafts are type-checked against the schema; wrong-typed
+  values are refused with 400 and never stored.
+* Error messages name fields, not values. Original order text is returned
+  only to Front Desk staff on `GET /orders/{id}`; never in list views or logs.
+
+## Blockers before enabling on a server
+
+* **Backups:** `src/ops_backup.py` backs up `cnstruct.db` only. `frontdesk.db`
+  (drafts + audit trail) is NOT covered. Add it to the backup/verify/restore
+  runbook before setting `CNSTRUCT_FRONTDESK_ENABLED=1` anywhere real.
+* **Retention:** no retention or purge policy for raw order text and contact
+  details yet. Decide one (and how purges interact with the append-only
+  audit) before real customer orders are ingested.
+* Fill both role lists (`CNSTRUCT_FRONTDESK_APPROVER_IDS`,
+  `CNSTRUCT_FRONTDESK_EDITOR_IDS`); with neither set, every request is 403.
+
 ## Known limitations
 
 * No review UI yet — API only. Next step: a small page in the CNStruct web
