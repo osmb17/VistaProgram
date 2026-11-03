@@ -89,16 +89,89 @@ any non-terminal → rejected (reason required)
 * Error messages name fields, not values. Original order text is returned
   only to Front Desk staff on `GET /orders/{id}`; never in list views or logs.
 
-## Blockers before enabling on a server
+## Backup and restore (`src/frontdesk/backup.py`)
 
-* **Backups:** `src/ops_backup.py` backs up `cnstruct.db` only. `frontdesk.db`
-  (drafts + audit trail) is NOT covered. Add it to the backup/verify/restore
-  runbook before setting `CNSTRUCT_FRONTDESK_ENABLED=1` anywhere real.
-* **Retention:** no retention or purge policy for raw order text and contact
-  details yet. Decide one (and how purges interact with the append-only
-  audit) before real customer orders are ingested.
-* Fill both role lists (`CNSTRUCT_FRONTDESK_APPROVER_IDS`,
-  `CNSTRUCT_FRONTDESK_EDITOR_IDS`); with neither set, every request is 403.
+`src/ops_backup.py` covers `cnstruct.db` only; `frontdesk.db` has its own
+tool built on the same primitives. A backup is the whole database: every
+draft (including original order text and contact details) and the complete
+append-only audit history.
+
+```bash
+python -m src.frontdesk.backup backup --db /data/frontdesk.db --dest /data/backups
+```
+
+```bash
+python -m src.frontdesk.backup verify --db /data/frontdesk.db
+```
+
+```bash
+python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/backups/frontdesk_<ts>.db
+```
+
+The restore command above is a dry run. To apply, re-run with the counts it
+reports plus `--confirm`, while the PRO server runs with
+`CNSTRUCT_PRO_MAINTENANCE=1` (or `--offline` when no server runs at all):
+
+```bash
+python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/backups/frontdesk_<ts>.db --accept-order-loss N --accept-audit-loss M --confirm
+```
+
+* Backups are consistent while the API writes (SQLite backup API snapshot);
+  run them on the same schedule as `ops_backup backup`.
+* Backup files, `.json` summaries, staging and `pre_restore` copies are
+  `0600`; a destination directory the tool creates is `0700`. Keep backups on
+  the protected data volume — never under job output (`out/`), artifacts,
+  logs or tickets.
+* Output is counts, statuses, schema facts and SHA-256 digests only.
+* Restore refuses: a missing/empty/non-SQLite/wrong-schema source, a source
+  with a pending `-wal`, any order or audit-event loss not acknowledged by
+  exact count (a live order whose version differs from the backup counts as
+  lost), other processes holding the database, and a server not in
+  maintenance mode. The live database is kept as
+  `frontdesk.pre_restore_<ts>.db`; if post-restore verification fails it is
+  put back automatically.
+
+## Proposed retention policy (NOT active — needs owner approval)
+
+Nothing deletes or redacts data today. Proposal for the owner to approve,
+change or reject; no code path runs it until a separate approved change adds
+an explicit, dry-run-first command:
+
+| Data | Proposed default | Config (proposed, unimplemented) |
+|---|---|---|
+| Original order text (`draft.source.raw_text`) of `ready_for_entry` / `rejected` orders | redact 90 days after the terminal status | `CNSTRUCT_FRONTDESK_RAW_TEXT_DAYS` (unset = keep forever) |
+| Contact name/phone/email and site contact on terminal orders | redact 365 days after terminal status | `CNSTRUCT_FRONTDESK_CONTACT_DAYS` (unset = keep) |
+| Open orders (`received` … `approved`) | never purged automatically; listed for staff after 30 days idle | `CNSTRUCT_FRONTDESK_STALE_DAYS` |
+| Structured order lines, statuses, approver ids | keep (business record) | — |
+| Audit events | keep; append-only is preserved. Redaction would replace personal values inside `details_json` with `"[redacted]"` through a dedicated, itself-audited migration, never by deleting events | — |
+| Backups | retained per the backup volume's rotation; redaction does not reach existing backups, so backup rotation must be ≤ the longest window above | operator rotation |
+
+Rules for any future implementation: dry run by default, prints counts only,
+requires an explicit `--confirm`, writes one audit event per redacted order,
+and never runs on a timer without the owner's written approval.
+
+## Role configuration
+
+Set on the server only (Fly secrets or environment), comma-separated Clerk
+**user ids** (never emails, never tokens). Placeholders shown:
+
+```bash
+fly secrets set CNSTRUCT_ADMIN_IDS="user_<staff1>,user_<staff2>" CNSTRUCT_FRONTDESK_EDITOR_IDS="user_<staff2>" CNSTRUCT_FRONTDESK_APPROVER_IDS="user_<staff1>"
+```
+
+* A Front Desk user must also be on `CNSTRUCT_ADMIN_IDS` (the routes are under
+  `/api/v1/admin`). Admins on neither Front Desk list get 403.
+* Approvers can also edit. Editors can take in and edit only.
+* The service key (`CNSTRUCT_SERVICE_KEY`) acts as an editor, never an
+  approver. Local dev without Clerk acts as both.
+* Changes take effect on the next request; removing an id revokes access.
+
+## Enabling (owner decision — not done)
+
+`CNSTRUCT_FRONTDESK_ENABLED` is unset by default; with it unset no Front Desk
+route is registered and no `frontdesk.db` is created. Before setting it:
+backups scheduled for `frontdesk.db`, retention policy decided, role lists set.
+The Pinnacle adapter remains a dry-run mock regardless of this flag.
 
 ## Known limitations
 
