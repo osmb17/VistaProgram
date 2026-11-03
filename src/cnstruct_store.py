@@ -263,6 +263,10 @@ class JobStore:
                 "ALTER TABLE job_metrics ADD COLUMN llm_tokens INTEGER DEFAULT 0",
                 "ALTER TABLE barlist_overrides ADD COLUMN note TEXT",
                 "ALTER TABLE barlist_overrides ADD COLUMN curation_status TEXT",
+                # Evidence the reviewer saw when confirming/correcting a row
+                # (src/row_evidence.py snapshot plus any location the reviewer
+                # pointed at). JSON; NULL for reviews made before it existed.
+                "ALTER TABLE job_row_review ADD COLUMN evidence_json TEXT",
             ):
                 try:
                     conn.execute(_col_sql)
@@ -557,6 +561,7 @@ class JobStore:
         corrector: str = "",
         note: str = "",
         row_key: Optional[str] = None,
+        evidence_json: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Record that a human reviewed one row. Re-reviewing updates in place;
         the audit trail of what changed lives in barlist_overrides and the
@@ -566,17 +571,18 @@ class JobStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO job_row_review (job_id, row_idx, status, corrector, note, row_key)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO job_row_review (job_id, row_idx, status, corrector, note, row_key, evidence_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id, row_idx) DO UPDATE SET
                     status = excluded.status,
                     corrector = excluded.corrector,
                     note = COALESCE(excluded.note, note),
                     row_key = COALESCE(excluded.row_key, row_key),
+                    evidence_json = COALESCE(excluded.evidence_json, evidence_json),
                     reviewed_at = datetime('now')
                 """,
                 (job_id, row_idx, status, corrector.strip() or None,
-                 note.strip() or None, row_key),
+                 note.strip() or None, row_key, evidence_json),
             )
             row = conn.execute(
                 "SELECT * FROM job_row_review WHERE job_id = ? AND row_idx = ?",
