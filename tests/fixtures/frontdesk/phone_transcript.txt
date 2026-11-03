@@ -1,0 +1,11 @@
+[SYNTHETIC CALL TRANSCRIPT]
+Caller: Pat Placeholder
+Customer: Demo Formwork Co
+Phone: 555-010-0222
+Project: Elm Ave Footings
+Pickup: 11/20/2030
+30 #5 Gr60 10'-0" straight
+30 #5 Gr60 10'-0" straight
+16 #4 Gr60 4'-0" shape 2 A=6" mark F1
+8 #4 Gr60 5'-0" straight mark F1
+Caller says: "maybe a few more of the #6 ones, I'll check"
