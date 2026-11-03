@@ -104,3 +104,67 @@ def test_rings_on_the_same_cage_still_ship_a_cut_length():
     rings = [r for r in recs if r["bar_size"] == "#3"]
     assert rings and all(r["cut_length"] for r in rings)
     assert not any(UNMODELLED_SHAPE_TOKEN in (r["needs_review_reason"] or "") for r in rings)
+
+
+# ── downstream consumers of length / cut_length ───────────────────────────────
+# A withheld row must stay VISIBLE and COUNTED everywhere, must not hand the
+# withheld number back through another column, and must not have its weight
+# silently counted as settled steel.
+
+def test_withheld_straight_row_does_not_leak_the_length_through_dim_b():
+    # dim_b of a straight Classic row is the length restated, not a bend leg.
+    # barlist.csv DimB, the PDF export and the HTML barlist all read it.
+    recs = _records(ROUTED)
+    v = next(r for r in recs if r["bar_size"] == "#5")
+    assert v["dim_b"] in (None, "")
+    # a U-bar's dim_b IS a real leg and still shows, withheld or not
+    brace = next(r for r in recs if r["bar_size"] == "#4")
+    assert brace["bar_shape"] == "u_bar" and brace["dim_b"]
+
+
+def test_withheld_row_survives_barlist_csv_with_its_identity_and_evidence(tmp_path):
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.export import export_bar_takeoff
+    import csv
+    out = apply_parametric_solvers(copy.deepcopy(ROUTED), None)
+    recs = convert_barlist_to_records(generate_full_barlist(out), "T", 1)
+    export_bar_takeoff(recs, tmp_path)
+    with (tmp_path / "barlist.csv").open() as f:
+        rows = {r["BarSize"]: r for r in csv.DictReader(f)}
+    v = rows["#5"]
+    assert v["Quantity"] == "4" and v["BarShape"] == "straight"      # not dropped
+    assert "J-HOOK" in v["EvidenceText"]                             # evidence kept
+    assert v["NeedsReview"] == "True" and UNMODELLED_SHAPE_TOKEN in v["NeedsReviewReason"]
+    for col in ("Length", "EstimatedCutLength", "FabricatorCutLength",
+                "CutLength", "CutLengthRaw", "CutLengthFinal", "DimB"):
+        assert v[col] == "", col
+    # barlist.csv carries no weight column, so nothing is silently under-weighed
+    assert not [c for c in v if "weight" in c.lower()]
+
+
+def test_withheld_row_is_still_counted_in_the_html_barlist_piece_count():
+    from src.export_html_barlist import _to_int_qty
+    recs = _records(ROUTED)
+    assert sum(_to_int_qty(r["quantity"]) for r in recs) == 14          # 4 + 8 + 2
+    v = next(r for r in recs if r["bar_size"] == "#5")
+    assert _to_int_qty(v["quantity"]) == 4
+
+
+def test_classic_barlist_splits_settled_weight_from_withheld_weight(tmp_path):
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.export import export_classic_barlist
+    out = apply_parametric_solvers(copy.deepcopy(ROUTED), None)
+    recs = convert_barlist_to_records(generate_full_barlist(out), "T", 1)
+    assert export_classic_barlist(recs, tmp_path)
+    s = json.loads((tmp_path / "classic_barlist.json").read_text())["structures"][0]
+    # v1.1 meaning preserved: the total still covers every engine row
+    assert s["total_weight_lb"] == round(s["fabrication_ready_weight_lb"]
+                                         + s["withheld_weight_lb"], 2)
+    assert s["fabrication_ready_weight_lb"] > 0 and s["withheld_weight_lb"] > 0
+    by_mark = {b["row"]["mark"]: b for b in s["bars"]}
+    # the hooked vertical's weight is in the withheld bucket, and it says why
+    assert by_mark["S500"]["fabrication_withheld"]["token"] == UNMODELLED_SHAPE_TOKEN
+    assert by_mark["S500"]["weight_lb"] > 0          # a lower bound, never dropped
+    assert by_mark["400"]["fabrication_withheld"]["token"] == "shop_default_not_on_drawing"
+    assert by_mark["300"]["fabrication_withheld"] is None
+    assert s["fabrication_ready_weight_lb"] == by_mark["300"]["weight_lb"]

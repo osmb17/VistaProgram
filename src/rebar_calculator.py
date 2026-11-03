@@ -4054,6 +4054,11 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
         for key in ("length", "estimated_cut_length", "fabricator_cut_length",
                     "cut_length_raw", "cut_length_final", "cut_length"):
             bar[key] = None
+        if shape == "Str":
+            # dim_b of a straight Classic row IS the length restated (above),
+            # not a bend leg. Leaving it set hands the withheld number straight
+            # back to barlist.csv DimB, the PDF export and the HTML barlist.
+            bar["dim_b"] = None
         bar["needs_review"] = True
     return bar
 
