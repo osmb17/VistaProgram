@@ -59,6 +59,10 @@ TEMPLATE_FIELDS = (
     "top_clear_in", "bot_clear_in", "cover_in", "transverse_type", "ring_bar_size",
     "ring_schedule", "ring_spacing_in", "spiral_end_turns", "top_zone_len_in",
     "top_zone_spacing_in", "brace_count", "brace_leg_in", "brace_type", "brace_step_factor",
+    # Opt-in bottom 180-degree J-hook on the verticals (upstream cnstruct_v1 PR #11,
+    # provisional). Only the bridge sets vert_hook, and only behind
+    # CNSTRUCT_CAGE_VERT_JHOOK; vert_hook_leg_in is never defaulted (0 = not drawn).
+    "vert_hook", "vert_hook_leg_in",
 )
 
 _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "rule_cage_rack_braces"
@@ -94,6 +98,12 @@ _SHAPE_MAP = {
     # is not, so no legacy routing key is claimed; the payload carries the truth.
     "Rect": {"shape_type": None, "bar_shape": "closed_tie", "bend_type": "closed_tie"},
     "Z": {"shape_type": "z_bar", "bar_shape": "z_bar", "bend_type": "z_bar"},
+    # Circular cage only: the provisional single-ended J-hook vertical (straight body
+    # B + one 180-degree hook at the bottom; upstream cnstruct_v1 PR #11). No routing
+    # key and no bend chart are claimed (chart Type 1 hooks BOTH ends). "j_hook", not
+    # "hook" (overloaded upstream) nor "hooked" (the generic calculator's printed hook
+    # with undetermined ends).
+    "Hook": {"shape_type": None, "bar_shape": "j_hook", "bend_type": "j_hook"},
 }
 
 
@@ -317,6 +327,27 @@ _SHOP_DEFAULT_ROWS = {
     "rule_rect_cage_braces": "brace_count",
 }
 SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
+ENGINE_CUT_WITHHELD_TOKEN = "engine_cut_length_withheld"
+
+
+def engine_cut_withheld(row: Any) -> Optional[Dict[str, str]]:
+    """The engine itself established no cut length for this row, or None.
+
+    Scoped to the provisional J-hook vertical (shape "Hook"): the engine stores
+    a 0.0 length there (upstream's ``BarRow.length_withheld`` convention, not
+    vendored - only upstream's web/api layers use it) because no 180-degree bend
+    deduction or single-hook bend type is confirmed. Publishing that 0.0 would read as a
+    0'-0" bar, so the row keeps its mark, size, qty, shape and body leg B, and
+    only the cut length is withheld. Other 0.0 rows are out of scope here.
+    """
+    if getattr(row, "source_rule", "") != _VERTS or getattr(row, "shape", "") != "Hook":
+        return None
+    if float(getattr(row, "length_in", 0.0) or 0.0) > 0:
+        return None
+    return {"token": ENGINE_CUT_WITHHELD_TOKEN, "field": "vert_hook",
+            "why": "the engine withheld the cut length of this hooked vertical (no confirmed "
+                   "180-degree bend deduction or single-hook bend type) — no fabrication length "
+                   "until the hook is detailed and reviewed"}
 
 # Ambiguity fields (see src/param_solver_bridge.py) that say the DRAWING prints
 # a bend or hook on this bar which the engine's shape does not include. That is
@@ -383,9 +414,22 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
         pv = contract["provenance"]["spiral_end_turns"]
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
+    # Both withholding rules can fire on one row, and on the J-hook vertical they
+    # do: PR #7 keeps the `vertical_end_hook` ambiguity so PR #3's trigger still
+    # fires, while the engine ALSO stores no length for a "Hook" row. Both facts
+    # are true and both are reported. The engine's statement wins the
+    # `fabrication_withheld` record because it is the more specific one: PR #3
+    # says the engine length is SHORT of the real bar, which on a "Hook" row would
+    # mislead - there is no engine length at all (length_in == 0.0).
+    # With the flag off the vertical is shape "Str", `engine_cut_withheld` returns
+    # None, and this is exactly PR #3's behaviour.
     withheld = fabrication_withheld(row, contract["provenance"], affected)
     if withheld:
         reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
+    engine_held = engine_cut_withheld(row)
+    if engine_held:
+        withheld = engine_held
+        reasons.insert(0, f"{engine_held['token']}: {engine_held['why']}")
     if row.source_rule == _RINGS:
         # The engine's spacing check now validates the spacing(s) that placed
         # these bars (transverse_spacings); a violation belongs on this row.
@@ -395,8 +439,12 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
                 reasons.append(f"engine validator: {msg}")
     return {
         "row": raw,
-        "fmt": {"length": fmt_inches(row.length_in), "legs": legs},
-        "weight_lb": round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2),
+        # An engine-withheld cut length is not a length: never "0'-0\"" or a 0 lb
+        # weight (both would read as settled steel). Unknown is None; the engine's
+        # own 0.0 stays auditable in "row".
+        "fmt": {"length": None if engine_held else fmt_inches(row.length_in), "legs": legs},
+        "weight_lb": (None if engine_held else
+                      round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2)),
         "bend_dims_required": list(dims_for(row.bend_type)) if row.bend_type else [],
         "engine": {"template": contract.get("template", "Circular Cage"),
                    "template_version": contract.get("template_version", "3.0"),

@@ -437,6 +437,7 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "dimension_authority": p.get("dimension_authority"),
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
             "fabrication_ready_weight_lb": 0.0, "withheld_weight_lb": 0.0,
+            "unweighed_marks": [],
         })
         s["rows"].append([
             r.get("mark"), r.get("size"), r.get("qty"), f.get("length"), r.get("shape"), r.get("bend_type"),
@@ -454,10 +455,25 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
         # A withheld row's weight comes from the engine's own length, which for
         # an unmodelled bend is a LOWER BOUND on the real bar — never a
         # fabrication-ready weight, and never extrapolated to one here.
-        w = float(p.get("weight_lb") or 0.0)
+        # A row can also have NO weight: the engine published none because it
+        # established no length (`engine_cut_length_withheld`). `or 0.0` would
+        # fold that into the totals as a settled zero, so the three weights
+        # would balance while quietly omitting real steel. Such a row is named
+        # in `unweighed_marks` instead, and no weight is estimated for it.
+        raw_w = p.get("weight_lb")
+        if raw_w is None:
+            if p.get("fabrication_withheld"):
+                s["unweighed_marks"].append(str((p.get("row") or {}).get("mark") or "") or "(no mark)")
+            continue
+        w = float(raw_w)
         s["total_weight_lb"] = round(s["total_weight_lb"] + w, 2)
         bucket = "withheld_weight_lb" if p.get("fabrication_withheld") else "fabrication_ready_weight_lb"
         s[bucket] = round(s[bucket] + w, 2)
+    for s in structures.values():
+        # Present only when it has something to say: a structure whose every row
+        # has a weight makes no claim about unweighed steel (contract v1.3).
+        if not s["unweighed_marks"]:
+            s.pop("unweighed_marks")
     path = out_dir / "classic_barlist.json"
     path.write_text(json.dumps({"format": "classic_barlist.v1", "structures": list(structures.values())},
                                indent=2, default=str), encoding="utf-8")

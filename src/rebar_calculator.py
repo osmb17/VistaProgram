@@ -4042,6 +4042,16 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     }
     if shape == "SPI" and row.get("leg_c_in"):
         bar["spacing"] = f"{row['leg_c_in']:g}in"
+    if shape == "Hook" and row.get("source_rule") == "rule_cage_verticals":
+        # Provisional single bottom 180-degree J-hook (upstream cnstruct_v1 PR #11).
+        # Keyed on the rule too: Classic "Hook" is overloaded upstream (Caltrans
+        # e-bars carry bend 1; junction standees use it), so the bare token is not
+        # this shape. "j_hook" names it unambiguously; the hook end is unresolved, as
+        # the generic lane marks the same printed hook; and no bend deduction is
+        # claimed - "0-0" would assert a confirmed zero deduction.
+        bar["bar_shape"] = bar["bend_type"] = "j_hook"
+        bar["hook_right"] = "unresolved"
+        bar["jip_deduction"] = None
     if callout.get("needs_review") or payload.get("needs_review"):
         bar["needs_review"] = True
         bar["needs_review_reason"] = (
