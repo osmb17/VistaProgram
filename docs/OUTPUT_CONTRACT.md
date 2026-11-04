@@ -1,7 +1,9 @@
 # Vista Rebar Estimator — Output Contract
 
-**Version:** 1.2 (2026-11-03: additive `fabrication_withheld` + weight split in
-`classic_barlist.json`; no existing column, type or path changed)
+**Version:** 1.3 (2026-11-04: additive `engine_cut_length_withheld` token and the
+`j_hook` BarShape, both reachable only with `CNSTRUCT_CAGE_VERT_JHOOK` on;
+1.2 added `fabrication_withheld` + the `classic_barlist.json` weight split.
+No existing column, type or path changed in either.)
 **Status:** FROZEN — do not change column names, types, or file paths without bumping version and updating consumers (web app, regression scorer, review dashboard).
 
 This document defines every artifact the pipeline writes per job. The web app and any downstream tooling must consume these files exactly as specified here. prretty much a big legend of what you get
@@ -119,7 +121,8 @@ Cnstruct/RebarGenerator barlist losslessly; `barlist.csv` keeps its v1.0 columns
                 "legs": {a..r: {"in","fmt"}}, "length", "weight_lb", "bend_dims_required",
                 "assumptions", "needs_review", "review_reasons",
                 "fabrication_withheld": null | {"token","field","why"}}],
-    "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb"}]}
+    "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb",
+    "unweighed_marks"?}]}
 ```
 
 `fabrication_withheld` (added 2026-11-03, additive) names why a row carries no cut
@@ -132,6 +135,32 @@ and for a straight row `DimB` too, since that column restates the length.
 `fabrication_ready_weight_lb + withheld_weight_lb`. A withheld row's `weight_lb` is
 computed from the engine's own length, which for an unmodelled bend is a LOWER BOUND on
 the fabricated bar; it is never extrapolated into a fabrication-ready weight.
+
+A third token, `engine_cut_length_withheld` (added 1.3), means the engine itself
+established no length for the row — it emitted `length_in` 0.0 rather than a short one.
+It is reachable only with the opt-in `CNSTRUCT_CAGE_VERT_JHOOK` flag on, on a circular-cage
+vertical the drawing gives a bottom 180° J-hook (`docs/CAGE_VERT_JHOOK.md`). Such a row
+publishes no `weight_lb` at all (`null`, never 0), so it adds nothing to either weight
+bucket while still being listed with its qty, size, body leg B and evidence. Both this
+token and `printed_bend_not_modelled` can be true of one row; the review reasons then
+carry both and `fabrication_withheld` records this one, because "the engine length is
+short" would misdescribe a row that has no engine length.
+
+With the flag off, nothing in 1.3 is reachable: a cage vertical stays `BarShape`
+`straight` under `printed_bend_not_modelled`, byte-identical to 1.2.
+
+`BarShape` `j_hook` (added 1.3, flag-on only) is a straight body with ONE 180° hook at
+the bottom. `BendChartType` stays blank for it: chart Type 1 hooks both ends, and no
+single-hook chart or bend deduction is claimed (`JipDeduction` is blank, not `0-0`).
+`DimB` carries the straight body; `DimA` is blank — no hook leg is invented.
+
+`unweighed_marks` (added 1.3) lists the marks of withheld rows for which the engine
+published no `weight_lb` at all. Their steel is real but its weight is unresolved, so it
+is NOT folded into the three weight figures as a zero — those stay the sum over rows that
+have a weight, and this list says what they leave out. **The key is present only when such
+a row exists**, so its absence is not a claim that nothing is unweighed; it means every
+row had a weight. A row with no weight and no `fabrication_withheld` record is not listed
+(it is not unresolved steel). No weight is ever estimated for a listed row.
 
 Provenance classes: `OBSERVED` (read from the drawing), `INFERRED` (derived from drawing
 facts), `COMPANY_STANDARD` (engine/shop default, drawing silent), `UNRESOLVED` (needed but

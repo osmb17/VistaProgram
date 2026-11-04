@@ -23,6 +23,8 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
 from src.bar_takeoff import convert_barlist_to_records
 from src.cage_engine import (
     UNMODELLED_SHAPE_TOKEN,
@@ -39,6 +41,16 @@ ROUTED = json.loads((Path(__file__).parent / "fixtures" / "cage_xerox_1027"
 
 _CUT_KEYS = ("cut_length", "cut_length_final", "fabricator_cut_length",
              "estimated_cut_length", "cut_length_raw", "length")
+
+
+@pytest.fixture(autouse=True)
+def _vert_jhook_flag_off(monkeypatch):
+    """These cases describe the DEFAULT (flag-off) vertical: a straight bar whose
+    cut length is withheld. With CNSTRUCT_CAGE_VERT_JHOOK on, that same row is a
+    `j_hook` with a body leg B instead (PR #7); that state is covered by
+    tests/test_pr3_pr7_reconciliation.py and tests/test_cage_vert_jhook_pro.py.
+    Pinning the flag off here keeps these assertions about one behaviour."""
+    monkeypatch.delenv("CNSTRUCT_CAGE_VERT_JHOOK", raising=False)
 
 
 def _records(extracted):

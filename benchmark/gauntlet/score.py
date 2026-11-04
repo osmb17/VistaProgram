@@ -34,6 +34,11 @@ ALL_DIMS = DIMENSIONS + ("routing",)
 
 _SHAPE = {"straight": "str", "str": "str", "": "str", "0": "str", "u": "u", "u_bar": "u", "bent_type_2": "u",
           "hooked2": "u", "l": "l", "l_bar": "l", "right_angle": "l", "hooked1": "l", "standee": "standee",
+          # PRO's provisional single 180-degree J-hook vertical (Classic "Hook" on
+          # rule_cage_verticals) -> the single-hook class. Bare "hook" stays unmapped:
+          # upstream also uses it for standees and a Type-1-labelled bar, and Type 1
+          # hooks BOTH ends. "hooked" (generic lane, ends undetermined) stays unmapped.
+          "j_hook": "l",
           "s": "standee", "bent_type_27": "standee", "closed": "closed", "rect": "closed", "stirrup": "closed",
           "closed_tie": "closed", "tie": "closed", "circular_hoop": "ring", "ring": "ring", "hoop": "ring",
           "spiral": "spiral", "spi": "spiral", "continuous_spiral": "spiral",

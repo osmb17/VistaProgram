@@ -55,6 +55,10 @@ def _shape_key(s, legs=None):
         return "str"
     if s in ("standee", "s"):
         return "standee"       # Type 27 S-standee (engine "S"; estimator sheets write "Standee")
+    if s == "j_hook":
+        # provisional single 180-degree J-hook vertical (see normalize.classic_shape):
+        # the single-hook class. Bare "hook" is NOT mapped - upstream overloads it.
+        return "l"
     if s == "hooked" and legs is not None:
         n = len([k for k in legs if k != "b"])
         return {2: "u", 1: "l"}.get(n, s)
