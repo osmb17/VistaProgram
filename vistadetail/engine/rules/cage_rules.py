@@ -460,6 +460,9 @@ def rule_cage_verticals(p: Params, log: ReasoningLogger) -> list[BarRow]:
     log.result("V1", f"{p.vert_bar_size} × {qty} @ {fmt_inches(bar_len)} [vert]",
                detail="longitudinal cage bars", source="CageRules")
 
+    if str(getattr(p, "vert_hook", "None")) == "180 J-hook bottom":
+        return [_vert_jhook_row(p, log, bar_len, qty)]
+
     return [BarRow(
         mark="V1",
         size=p.vert_bar_size,
@@ -469,6 +472,50 @@ def rule_cage_verticals(p: Params, log: ReasoningLogger) -> list[BarRow]:
         notes="Cage verts, full depth less top and bottom clearance",
         source_rule="rule_cage_verticals",
     )]
+
+
+_JHOOK_SHAPE_UNCONFIRMED = (
+    "bend type not assigned: chart Type 1 is a straight bar with 180° hooks at BOTH ends "
+    "(A, G, J); a single bottom J-hook is not confirmed as Type 1")
+_JHOOK_CUT_UNVERIFIED = (
+    "cut length withheld: no confirmed 180° bend deduction (shape_1 is a 90° table) and "
+    "chart note 1 says A is not out-to-out on 180° hooks")
+_JHOOK_DIM_UNRESOLVED = (
+    "hook dimension not on the drawing ('STANDARD 180° J-HOOK' only); CRSI A/G, ACI 4db and "
+    "estimator values are not established as the same dimension")
+
+
+def _vert_jhook_drawn_leg_in(p: Params) -> float | None:
+    """Hook leg A as drawn, or None. No default: an undrawn leg stays unresolved."""
+    drawn = float(getattr(p, "vert_hook_leg_in", 0.0) or 0.0)
+    return drawn if drawn > 0 else None
+
+
+def _vert_jhook_row(p: Params, log: ReasoningLogger, main_in: float, qty: int) -> BarRow:
+    """V1 with a 180° J-hook at the bottom. Representation only, never fabrication-ready:
+
+    * the hooked bar, its qty and its known straight body B (depth − clearances) are kept;
+    * a drawn hook leg is recorded as A with drawing provenance, an undrawn one stays blank;
+    * the cut length is WITHHELD (0.0 -> BarRow.length_withheld) on both paths until the
+      180° deduction and the single-hook shape convention are confirmed;
+    * no bend type is claimed (chart Type 1 is two-hook).
+    """
+    leg = _vert_jhook_drawn_leg_in(p)
+    parts = [f"vertical 180° J-hook: {_JHOOK_CUT_UNVERIFIED}"]
+    if leg is None:
+        parts.append(_JHOOK_DIM_UNRESOLVED)
+    parts.append(_JHOOK_SHAPE_UNCONFIRMED)
+    flag = "; ".join(parts) + ". Review required before fabrication"
+    a_txt = f"A(={fmt_inches(leg)}, drawing)" if leg is not None else "A unresolved"
+    log.warn(flag, source="CageRules")
+    log.result("V1", f"{p.vert_bar_size} × {qty} @ (withheld) [vert, 180° J-hook]",
+               detail=f"B = {fmt_inches(main_in)}; {a_txt}", source="CageRules")
+    return BarRow(
+        mark="V1", size=p.vert_bar_size, qty=qty, length_in=0.0,
+        shape="Hook", bend_type="", leg_a_in=leg, leg_b_in=main_in,
+        notes=f"Cage verts, 180° J-hook bottom: B(={fmt_inches(main_in)}), {a_txt}; cut length withheld",
+        source_rule="rule_cage_verticals", review_flag=flag,
+    )
 
 
 # ---------------------------------------------------------------------------

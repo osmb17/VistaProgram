@@ -94,6 +94,21 @@ class CageTemplate(BaseTemplate):
                 hint="Verts stop this far above the bottom of the hole",
             ),
             InputField(
+                "vert_hook", str,
+                label="Vertical Bar Bottom Hook",
+                choices=["None", "180 J-hook bottom"], default="None",
+                hint="Only when the drawing calls it, e.g. 'STANDARD 180 J-HOOK AT "
+                     "BOTTOM OF VERTICAL REBAR'",
+            ),
+            InputField(
+                "vert_hook_leg_in", float,
+                label="Vertical Hook Leg A (in, 0 = not drawn)",
+                min=0.0, max=24.0, default=0.0,
+                hint="Drawn hook leg, recorded as A. Leave 0 when the drawing gives "
+                     "none: A stays unresolved (no default leg). The cut length is "
+                     "withheld for review either way",
+            ),
+            InputField(
                 "cover_in", float,
                 label="Side Clearance / Cover (in)",
                 min=1.5, max=6.0, default=3.0,
