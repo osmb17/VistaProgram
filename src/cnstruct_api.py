@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -168,6 +169,10 @@ class RowReviewIn(BaseModel):
     note: str = ""
     corrector: str = ""
     feed_to_gold: bool = False
+    # Optional: where on the drawing the reviewer verified the row,
+    # {"page": int, "bbox": [x, y, w, h]} in rendered page pixels. Stored as
+    # reviewer-supplied provenance; it never becomes the row's BBox.
+    evidence_location: Optional[Dict[str, Any]] = None
 
 
 class RowOverrideIn(BaseModel):
@@ -402,6 +407,22 @@ def _barlist_missing(job: Dict[str, Any]) -> HTTPException:
         from .engine_review import describe
         return HTTPException(status_code=409, detail=describe(items, has_bars=False))
     return HTTPException(status_code=404, detail="Barlist not yet generated")
+
+
+_BAR_SIZE_RE = re.compile(r"^#(?:[2-9]|1[0-8])$")
+
+
+def _invalid_review_values(fields: Dict[str, Any]) -> Optional[str]:
+    """Why a corrected value is unusable, or None. Never repairs the value:
+    a reviewer typing "5" for a size is told so instead of guessed at."""
+    if "Quantity" in fields:
+        q = str(fields["Quantity"]).strip()
+        if not q.isdigit() or int(q) > 100000:
+            return "Quantity must be a whole number of bars (0-100000)"
+    if "BarSize" in fields:
+        if not _BAR_SIZE_RE.match(str(fields["BarSize"]).strip()):
+            return "BarSize must be a standard size token #2-#18 (e.g. #5)"
+    return None
 
 
 def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
@@ -2309,8 +2330,18 @@ def create_app(
         ov_map: Dict[int, Dict[str, str]] = {}
         for ov in overrides:
             ov_map.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
+        from .row_evidence import evidence_summary, row_evidence
+        orig_map: Dict[int, Dict[str, Any]] = {}
+        for ov in overrides:
+            orig_map.setdefault(ov["row_idx"], {})[ov["field"]] = {
+                "ai_value": ov.get("old_value"), "by": ov.get("override_by")}
+        csv_rows = df.fillna("").to_dict(orient="records")
         rows_out = []
-        for i, r in enumerate(df.fillna("").to_dict(orient="records")):
+        for i, r in enumerate(csv_rows):
+            # Evidence comes from the pipeline's own row, never from a
+            # human-edited value, so a correction cannot move a highlight.
+            r["_evidence"] = row_evidence(dict(r))
+            r["_original"] = orig_map.get(i, {})
             if i in ov_map:
                 r.update(ov_map[i])
                 r["_overridden"] = True
@@ -2322,9 +2353,41 @@ def create_app(
             rv = reviews.get(i)
             r["_review_status"] = (rv or {}).get("status") or "unreviewed"
             r["_reviewed_at"] = (rv or {}).get("reviewed_at")
+            r["_reviewed_by"] = (rv or {}).get("corrector")
+            r["_review_note"] = (rv or {}).get("note")
+            try:
+                r["_review_evidence"] = json.loads((rv or {}).get("evidence_json") or "null")
+            except (TypeError, ValueError):
+                r["_review_evidence"] = None
             rows_out.append(r)
         return {"job_id": job_id, "total": len(rows_out), "rows": rows_out,
+                "evidence_summary": evidence_summary(csv_rows),
                 "engine_review": _engine_review_summary(row)}
+
+    # ── 12b. Reverse link: drawing point -> barlist rows ─────────────────────
+    @app.get("/api/v1/jobs/{job_id}/evidence/at")
+    def evidence_at(job_id: str, page: int, x: float, y: float, pad: float = 0.0) -> Dict[str, Any]:
+        """Rows whose recorded drawing evidence lies at (x, y) on `page`.
+
+        Coordinates are rendered page pixels (pages/page_NNN.png). `hits` are
+        exact boxes; `candidates` are boxes the pipeline flagged as ambiguous;
+        `page_only` rows have drawing text on that page but no box. Nothing is
+        inferred from proximity.
+        """
+        if page < 1 or page > 999:
+            raise HTTPException(status_code=400, detail="page out of range")
+        if not all(math.isfinite(v) for v in (x, y, pad)) or x < 0 or y < 0 or not 0 <= pad <= 200:
+            raise HTTPException(status_code=400, detail="invalid point")
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        try:
+            df = _load_barlist(job)
+        except FileNotFoundError:
+            raise _barlist_missing(job)
+        from .row_evidence import rows_at_point
+        return {"job_id": job_id,
+                **rows_at_point(df.fillna("").to_dict(orient="records"), page, x, y, pad)}
 
     # ── 12a. Cages withheld from fabrication (structured review items) ───────
     @app.get("/api/v1/jobs/{job_id}/engine-review")
@@ -2405,6 +2468,27 @@ def create_app(
         if row_idx < 0 or row_idx >= len(df):
             raise HTTPException(status_code=400, detail=f"row_idx {row_idx} out of range")
 
+        # Provenance: what drawing evidence the pipeline recorded for this row,
+        # plus (optionally) where the reviewer says they checked it. Validated
+        # before anything is written.
+        from .row_evidence import parse_bbox, row_evidence
+        evidence_record: Dict[str, Any] = {
+            "pipeline": row_evidence(df.iloc[row_idx].fillna("").to_dict()),
+            "reviewer_location": None,
+        }
+        if payload.evidence_location is not None:
+            loc = payload.evidence_location or {}
+            try:
+                loc_page = int(str(loc.get("page")))
+            except (TypeError, ValueError):
+                loc_page = 0
+            loc_bbox = parse_bbox(loc.get("bbox"))
+            if not 1 <= loc_page <= 999 or loc_bbox is None:
+                raise HTTPException(status_code=400,
+                                    detail="evidence_location needs page >= 1 and bbox [x, y, w, h] with w, h > 0")
+            evidence_record["reviewer_location"] = {
+                "page": loc_page, "bbox": loc_bbox, "source": "reviewer"}
+
         # The row as the reviewer saw it: CSV plus any existing overrides.
         base = {k: ("" if v is None else v) for k, v in df.iloc[row_idx].fillna("").to_dict().items()}
         for ov in store.get_overrides(job_id):
@@ -2425,6 +2509,10 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=f"invalid revised length: {exc}")
         if action in ("correct", "revise"):
+            # Reject values the calculator cannot use rather than coercing them.
+            bad = _invalid_review_values(fields_in)
+            if bad:
+                raise HTTPException(status_code=400, detail=bad)
             if not fields_in:
                 raise HTTPException(status_code=400, detail=f"a {action} must change at least one field")
             for field, new_value in fields_in.items():
@@ -2500,6 +2588,7 @@ def create_app(
             job_id, row_idx,
             {"confirm": "confirmed", "correct": "corrected", "revise": "revised"}[action],
             corrector=payload.corrector, note=payload.note, row_key=key,
+            evidence_json=json.dumps(evidence_record, sort_keys=True),
         )
         return {
             "ok": True, "job_id": job_id, "row_idx": row_idx,
