@@ -436,6 +436,7 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "provenance": p.get("provenance"), "engine_warnings": p.get("engine_warnings"),
             "dimension_authority": p.get("dimension_authority"),
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
+            "fabrication_ready_weight_lb": 0.0, "withheld_weight_lb": 0.0,
         })
         s["rows"].append([
             r.get("mark"), r.get("size"), r.get("qty"), f.get("length"), r.get("shape"), r.get("bend_type"),
@@ -446,8 +447,17 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "row": r, "legs": legs, "length": f.get("length"), "weight_lb": p.get("weight_lb"),
             "bend_dims_required": p.get("bend_dims_required"), "assumptions": p.get("assumptions"),
             "needs_review": p.get("needs_review"), "review_reasons": p.get("review_reasons"),
+            "fabrication_withheld": p.get("fabrication_withheld"),
         })
-        s["total_weight_lb"] = round(s["total_weight_lb"] + float(p.get("weight_lb") or 0.0), 2)
+        # total_weight_lb keeps its v1.1 meaning (every engine row), and is split
+        # so a consumer can tell settled steel from steel that is not cut-ready.
+        # A withheld row's weight comes from the engine's own length, which for
+        # an unmodelled bend is a LOWER BOUND on the real bar — never a
+        # fabrication-ready weight, and never extrapolated to one here.
+        w = float(p.get("weight_lb") or 0.0)
+        s["total_weight_lb"] = round(s["total_weight_lb"] + w, 2)
+        bucket = "withheld_weight_lb" if p.get("fabrication_withheld") else "fabrication_ready_weight_lb"
+        s[bucket] = round(s[bucket] + w, 2)
     path = out_dir / "classic_barlist.json"
     path.write_text(json.dumps({"format": "classic_barlist.v1", "structures": list(structures.values())},
                                indent=2, default=str), encoding="utf-8")

@@ -40,10 +40,19 @@ def test_oct27_braces_are_listed_but_not_cuttable():
 
 
 def test_drawing_bars_keep_their_cut_lengths():
+    # The shop-default withholding must not spill onto bars the drawing calls
+    # for. The #3 rings are the drawing bars on this sheet whose shape the
+    # engine models end to end. (The #5 verticals are a drawing bar too, but
+    # the sheet prints a 180 deg J-hook the Circular Cage engine does not
+    # model, so their cut length is withheld under its own token — see
+    # test_cage_unmodelled_bend_rows.py.)
     recs = _records(ROUTED)
+    rings = [r for r in recs if r["bar_size"] == "#3"]
+    assert rings
+    for r in rings:
+        assert r["cut_length"], r["bar_size"]
     for r in recs:
-        if r["bar_size"] in ("#3", "#5"):
-            assert r["cut_length"], r["bar_size"]
+        if r["bar_size"] != "#4":
             assert SHOP_DEFAULT_TOKEN not in (r["needs_review_reason"] or "")
 
 

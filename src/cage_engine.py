@@ -318,14 +318,39 @@ _SHOP_DEFAULT_ROWS = {
 }
 SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
 
+# Ambiguity fields (see src/param_solver_bridge.py) that say the DRAWING prints
+# a bend or hook on this bar which the engine's shape does not include. That is
+# not a defaulted dimension: the engine's straight length is structurally short
+# of the fabricated bar, so it is never offered as a cut length.
+_UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook"}
+UNMODELLED_SHAPE_TOKEN = "printed_bend_not_modelled"
 
-def fabrication_withheld(row: Any, provenance: Dict[str, Any]) -> Optional[Dict[str, str]]:
+
+def fabrication_withheld(row: Any, provenance: Dict[str, Any],
+                         assumptions: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, str]]:
     """Why this engine row must not be fabricated from as generated, or None.
 
-    A row whose existence rests on a COMPANY_STANDARD default (no drawing
-    evidence, no approved rule) stays visible so an estimator can accept it,
-    but its cut length is withheld: it is a review item, not a drawing bar."""
-    field = _SHOP_DEFAULT_ROWS.get(getattr(row, "source_rule", ""))
+    Two cases, both of which keep the row and its shape visible so an estimator
+    can act on it, and both of which withhold the cut length:
+
+    * the drawing prints a bend/hook on this bar that the engine's shape does
+      not model (``_UNMODELLED_SHAPE_FIELDS``) — the engine length is short of
+      the real bar, so publishing it would under-cut the steel;
+    * the row's existence rests on a COMPANY_STANDARD default (no drawing
+      evidence, no approved rule) — it is a review item, not a drawing bar.
+
+    ``assumptions`` is this row's own assumption list (``classic_payload``
+    already filters ``contract["assumptions"]`` by ``source_rule``).
+    """
+    rule = str(getattr(row, "source_rule", "") or "")
+    for a in assumptions or []:
+        field = str(a.get("field") or "")
+        if field in _UNMODELLED_SHAPE_FIELDS and rule in (a.get("affects") or [rule]):
+            return {"token": UNMODELLED_SHAPE_TOKEN, "field": field,
+                    "why": f"{field}: the drawing prints a bend on this bar that the engine's shape "
+                           f"does not include, so the engine length is short of the fabricated bar — "
+                           f"cut length withheld until the bend is detailed"}
+    field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
     pv = provenance.get(field) or {}
@@ -358,7 +383,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
         pv = contract["provenance"]["spiral_end_turns"]
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
-    withheld = fabrication_withheld(row, contract["provenance"])
+    withheld = fabrication_withheld(row, contract["provenance"], affected)
     if withheld:
         reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
     if row.source_rule == _RINGS:

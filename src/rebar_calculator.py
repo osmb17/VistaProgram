@@ -4048,11 +4048,17 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
             callout.get("needs_review_reason") or " | ".join(payload.get("review_reasons") or [])
         )
     if payload.get("fabrication_withheld"):
-        # A shop-default row (no drawing evidence): shape and legs stay visible
-        # for the estimator; no cut length is offered until someone accepts it.
+        # A shop-default row (no drawing evidence), or a row whose printed bend
+        # the engine does not model: shape and legs stay visible for the
+        # estimator; no cut length is offered until someone resolves it.
         for key in ("length", "estimated_cut_length", "fabricator_cut_length",
                     "cut_length_raw", "cut_length_final", "cut_length"):
             bar[key] = None
+        if shape == "Str":
+            # dim_b of a straight Classic row IS the length restated (above),
+            # not a bend leg. Leaving it set hands the withheld number straight
+            # back to barlist.csv DimB, the PDF export and the HTML barlist.
+            bar["dim_b"] = None
         bar["needs_review"] = True
     return bar
 
