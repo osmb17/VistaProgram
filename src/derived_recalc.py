@@ -34,7 +34,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
+from .cage_engine import SHOP_DEFAULT_TOKEN, UNMODELLED_SHAPE_TOKEN
 from .rebar_calculator import (
+    MARKUP_TOKEN,
     _bend_reduction_inches,
     _estimate_stirrup_90_bend_count,
     _estimate_truss_bend_count,
@@ -198,6 +200,29 @@ def _is_straight(row: Dict[str, Any]) -> bool:
     return shape in ("", "straight") and chart in ("", "0", "straight")
 
 
+# NeedsReviewReason tokens meaning the pipeline withheld the cut length on purpose.
+WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN)
+
+
+def _cut_length_withheld(row: Dict[str, Any]) -> bool:
+    """True when the pipeline deliberately withheld this row's cut length.
+
+    Such a row can LOOK straight (PR #3 writes an unmodelled J-hook vertical as
+    a `Str` row with BarShape "straight"), so `_is_straight` alone would turn a
+    revised length into its cut length and ship a straight bar with no hook.
+
+    The withholding tokens live in NeedsReviewReason (cage_engine.
+    UNMODELLED_SHAPE_TOKEN / SHOP_DEFAULT_TOKEN, rebar_calculator.MARKUP_TOKEN).
+    NeedsReview itself is not a safe signal: "Accept flagged" clears it while
+    the bend is still undetailed.
+    """
+    # All three stay withheld after a revision (engineering decision, 2026-11-05):
+    # a new length does not detail an unmodelled bend, accept a shop default,
+    # or turn handwritten markup into drawing evidence.
+    reason = _cell(row, "NeedsReviewReason")
+    return any(token in reason for token in WITHHELD_CUT_LENGTH_TOKENS)
+
+
 def derived_after_revision(
     row: Dict[str, Any], revised_fields: Dict[str, Any],
 ) -> Dict[str, str]:
@@ -221,7 +246,7 @@ def derived_after_revision(
     new_len_in = parse_revised_length(_cell(row, "Length"))    # the API validated it first
     present = [f for f in CUT_LENGTH_FIELDS if f in row]
 
-    if not _is_straight(row):
+    if not _is_straight(row) or _cut_length_withheld(row):
         # Hooks, bends and legs were detailed for the drawn bar; a new length
         # does not say how they change. Blank every stale cut length and send
         # the row to engineering rather than guess a development length.

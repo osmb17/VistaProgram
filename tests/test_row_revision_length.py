@@ -40,6 +40,30 @@ OCT27_HOOKED = {
     "HookRight": "0-9", "Location": "pier vertical", "Description": "pier vertical (fixed qty=4)",
     "EvidenceText": "#5 VERTICAL REBAR TYPICAL OF 4; STANDARD 180 J-HOOK AT BOTTOM",
 }
+# PR #3: a J-hook pier vertical the cage engine cannot bend. Classic writes it
+# as a straight `Str` row with every cut length (and DimB) withheld.
+JHOOK_WITHHELD = {
+    **UCSB_66,
+    "StructureLabel": "Circular pier cage", "BarSize": "#5", "Length": "", "CutLength": "",
+    "CutLengthRaw": "", "CutLengthFinal": "", "EstimatedCutLength": "", "FabricatorCutLength": "",
+    "DimB": "", "Location": "pier vertical", "Description": "pier vertical (fixed qty=8)",
+    "EvidenceText": "(8) #5 VERT W/ 180 J-HOOK",
+    "NeedsReviewReason": "printed_bend_not_modelled: vertical_end_hook: the drawing prints a bend on "
+                         "this bar that the engine's shape does not include, so the engine length is "
+                         "short of the fabricated bar — cut length withheld until the bend is detailed",
+}
+# A shop-default row (no drawing evidence) and a markup row, withheld the same
+# way; the markup reason is combined with an unrelated earlier reason.
+SHOP_DEFAULT_WITHHELD = {
+    **JHOOK_WITHHELD, "StructureLabel": "Circular pier cage", "Location": "cage stiffener ring",
+    "EvidenceText": "", "NeedsReviewReason": "shop_default_not_on_drawing: stiffener_ring is a shop "
+    "default, not on the drawing — cut length withheld until an estimator accepts the shop practice for this job",
+}
+MARKUP_WITHHELD = {
+    **JHOOK_WITHHELD, "Location": "added dowel (handwritten)", "EvidenceText": "4 #5 DOWELS (markup)",
+    "NeedsReviewReason": "placeholder_bar_mark markup_not_drawing_evidence",
+}
+WITHHELD = {2: "printed_bend_not_modelled", 3: "shop_default_not_on_drawing", 4: "markup_not_drawing_evidence"}
 CUTS = ("CutLength", "CutLengthRaw", "CutLengthFinal", "EstimatedCutLength", "FabricatorCutLength")
 NOTE = "Carlos 2026-10-30: customer wants 48in verticals"
 
@@ -59,7 +83,7 @@ def env(tmp_path, monkeypatch):
         with open(job_dir / "barlist.csv", "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(UCSB_66))
             w.writeheader()
-            w.writerows([UCSB_66, OCT27_HOOKED])
+            w.writerows([UCSB_66, OCT27_HOOKED, JHOOK_WITHHELD, SHOP_DEFAULT_WITHHELD, MARKUP_WITHHELD])
         make = lambda: create_app(out_root=Path(d) / "jobs", db_path=db,  # noqa: E731
                                   redis_url="local://inproc", queue_name="t")
         jobs = JobStore(db)
@@ -129,6 +153,89 @@ def test_hooked_bar_revision_blanks_stale_cut_lengths_and_requires_review(env):
     row = rows(c)[1]
     assert row["Length"] == "4-0" and not any(row[f] for f in CUTS)
     assert row["DimA"] == "0-9" and row["HookRight"] == "0-9"       # the drawn hook is not re-detailed
+
+
+# ── withheld cut length (PR #3) ────────────────────────────────────────────────
+
+def _assert_still_withheld(c, idx, rec, length="6-0"):
+    token = WITHHELD[idx]
+    assert not any(rec.get(f) for f in CUTS) and not rec.get("DimB")
+    assert rec["NeedsReview"] == "True"
+    assert "customer_revision_cut_length_pending" in rec["NeedsReviewReason"]
+    assert token in rec["NeedsReviewReason"]                  # the restriction is not cleared
+    row = rows(c)[idx]
+    assert row["Length"] == length                             # the customer's length is recorded
+    assert not any(row[f] for f in CUTS) and not row["DimB"]   # ...but is never a cut length
+    assert str(row["NeedsReview"]).lower() == "true" and token in row["NeedsReviewReason"]
+
+
+@pytest.mark.parametrize("idx", sorted(WITHHELD))
+def test_withheld_row_revision_never_ships_a_cut_length(env, idx):
+    """These rows look straight (Str, BarShape "straight"), but their cut length
+    was withheld on purpose. A revised length must not become it."""
+    c, _, _ = env
+    r = revise(c, idx, "6-0")
+    assert r.status_code == 200, r.text
+    _assert_still_withheld(c, idx, r.json()["recalculated"])
+
+
+@pytest.mark.parametrize("idx", sorted(WITHHELD))
+def test_accept_flagged_then_revision_still_withholds(env, idx):
+    """'Accept flagged' clears NeedsReview but leaves the reason; the bar is still
+    unresolved, so a later revision withholds again and re-flags the row."""
+    c, _, _ = env
+    assert c.post("/api/v1/jobs/J_LEN/accept").status_code == 200
+    assert str(rows(c)[idx]["NeedsReview"]).lower() == "false"
+    r = revise(c, idx, "6-0")
+    assert r.status_code == 200, r.text
+    _assert_still_withheld(c, idx, r.json()["recalculated"])
+
+
+def test_markup_reason_combined_with_another_reason_keeps_both():
+    from src.derived_recalc import derived_after_revision
+    out = derived_after_revision({**MARKUP_WITHHELD, "Length": "6-0"},
+                                 {"Length": {"old_value": "", "new_value": "6-0"}})
+    assert out["NeedsReviewReason"].startswith("placeholder_bar_mark markup_not_drawing_evidence")
+    assert not any(out.get(f) for f in CUTS)
+
+
+def test_straight_bar_with_unrelated_reason_still_takes_the_revised_length():
+    """The fix keys on withholding tokens only; a straight bar flagged for an
+    unrelated reason (here placeholder_bar_mark) is unaffected."""
+    from src.derived_recalc import derived_after_revision
+    out = derived_after_revision({**UCSB_66, "Length": "4-0"},
+                                 {"Length": {"old_value": "5-6", "new_value": "4-0"}})
+    assert {f: out[f] for f in CUTS} == {f: "4-0" for f in CUTS} and out["DimB"] == "4-0"
+    assert "NeedsReview" not in out and "NeedsReviewReason" not in out
+
+
+def test_withheld_revisions_stay_blank_in_every_export(env):
+    import openpyxl
+    import fitz
+
+    c, _, _ = env
+    for idx in WITHHELD:
+        assert revise(c, idx, "6-0").status_code == 200
+    # XLSX: the Barlist sheet carries every column, merged with the overrides.
+    wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/v1/jobs/J_LEN/export/xlsx").content))
+    bl = list(wb["Barlist"].iter_rows(values_only=True))
+    h = bl[0]
+    for idx, token in WITHHELD.items():
+        r = bl[idx + 1]
+        assert r[h.index("Length")] == "6-0"
+        assert all(r[h.index(f)] in (None, "") for f in CUTS) and r[h.index("DimB")] in (None, "")
+        assert token in r[h.index("NeedsReviewReason")]
+        assert str(r[h.index("NeedsReview")]).lower() == "true"
+    # PDF: the Cut length column never prints the revised length, and each row is a review item.
+    text = " ".join(p.get_text() for p in fitz.open(stream=c.get("/api/v1/jobs/J_LEN/export/pdf").content,
+                                                     filetype="pdf"))
+    assert "6-0" not in text
+    for token in WITHHELD.values():
+        assert token in text
+    # Raw barlist.csv artifact: unchanged by the revision, cut lengths still blank.
+    raw = list(csv.DictReader(io.StringIO(c.get("/api/v1/jobs/J_LEN/download/barlist.csv").text)))
+    for idx in WITHHELD:
+        assert not any(raw[idx][f] for f in CUTS)
 
 
 # ── invalid lengths are rejected and nothing is stored ────────────────────────
