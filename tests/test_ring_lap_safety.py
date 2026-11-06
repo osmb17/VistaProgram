@@ -410,7 +410,10 @@ def test_xlsx_and_pdf_exports_show_no_cut_length_for_the_ring(job):
     assert r.status_code == 200, r.text[:300]
     text = " ".join(p.get_text() for p in fitz.open(stream=r.content, filetype="pdf"))
     # the provisional number is never printed as a cut; PR #9 may print it as a labelled "EST" estimate
-    assert "7'-8 1/2" not in text
+    # The provisional length may appear only inside its own labelled review text
+    # ("provisional 7'-8 1/2" ... (estimate only, not for fabrication)"), never as a cut.
+    for m in re.finditer(r"7'-8 1/2", text):
+        assert "not for fabrication" in text[m.start():m.start() + 160].lower(), text[m.start():m.start() + 160]
     assert all(text[max(0, m.start() - 4):m.start()].strip().endswith("EST")
                for m in re.finditer(r"7-8\.5", text)), "provisional ring length printed outside the estimate column"
     assert "4-6" in text                                                 # the verticals still print
