@@ -83,7 +83,9 @@ def test_g07_routed_from_drawing_params_keeps_referenced_detail_unresolved():
     for k in ("cover_in", "tie_ear_in", "top_clear_in", "bot_clear_in", "tie_bend_type"):
         assert prov[k] == "UNRESOLVED", k
     assert prov["has_confinement_zone"] == "OBSERVED" and prov["long_count"] == "OBSERVED"
-    assert by["S600"].cut_length_final == "4-9" and t.quantity == "7"
+    assert by["S600"].classic_engine_row["row"]["length_in"] == 57.0 and t.quantity == "7"
+    # end clears and cover deferred to the missing 1/S3.1: no cut length offered (2026-11-06)
+    assert by["S600"].cut_length_final is None and t.cut_length_final is None
 
 
 def test_explicit_end_clears_reach_the_engine():

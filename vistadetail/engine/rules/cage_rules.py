@@ -402,9 +402,42 @@ def _cover_in(p: Params) -> float:
     return float(getattr(p, "cover_in", _COVER_IN))
 
 
+# Ring lap. The 3'-0" gold lap comes from drilled-shaft cages (the gold example
+# is a #5 ring on a 2'-6" OD, where 36" is 38% of the ring). On a small cage the
+# same flat lap is a large share of the whole ring -- a #3 tie on an 1'-6" OD is
+# 56.5" around, so 36" is 64% of it, and the cut comes out far above what the
+# shop laps by hand (Dane quoted 12" on exactly that tie, UCSB pole base,
+# 2026-10-30). The lap is now an input: when the detailer types one it is used
+# as given, and when it is left blank the gold 36" is kept but flagged for
+# review once it passes half the ring, rather than being applied silently.
+_LAP_REVIEW_SHARE = 0.50
+
+
+def _ring_lap_in(p: Params) -> float:
+    """The ring lap: the typed value, else the gold 3'-0"."""
+    typed = getattr(p, "ring_lap_in", None)
+    if typed is not None and float(typed) > 0:
+        return float(typed)
+    return _LAP_FT * 12
+
+
+def _lap_review(p: Params, OD_in: float) -> str:
+    """Flag a derived lap that is a large share of the ring it closes."""
+    if getattr(p, "ring_lap_in", None):
+        return ""                      # the detailer typed it; nothing to query
+    lap = _ring_lap_in(p)
+    circumference = _PI * OD_in
+    if circumference <= 0 or lap <= circumference * _LAP_REVIEW_SHARE:
+        return ""
+    return (f"Ring lap {fmt_inches(lap)} is {lap / circumference:.0%} of the "
+            f"{fmt_inches(circumference)} ring. The 3'-0\" default is the "
+            f"drilled-shaft convention; confirm the lap for this ring size "
+            f"(Ring Lap input)")
+
+
 def _ring_dims(p: Params) -> tuple[float, float]:
     OD_in = p.hole_diameter_ft * 12 - 2 * _cover_in(p)
-    ring_len = _PI * OD_in + _LAP_FT * 12
+    ring_len = _PI * OD_in + _ring_lap_in(p)
     return OD_in, ring_len
 
 
@@ -606,11 +639,15 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
         sched_note = (f"first {zone:g}\" @{zone_sp:g}oc then @{p.ring_spacing_in:g}\" oc"
                       if zone > 0 else f"@{p.ring_spacing_in:g}\" oc")
 
+    lap_in = _ring_lap_in(p)
+    lap_txt = fmt_inches(lap_in)
+    lap_flag = _lap_review(p, OD_in)
+
     if ttype == "T13 Rings":
         hook = max(6 * bar_diameter(ring_size), 3.0)
         length = ring_len + 2 * hook
         log.step(
-            f"T13 ring = π×{OD_in:.1f} + {_LAP_FT * 12:.0f} lap + 2×{hook:.2f} hooks "
+            f"T13 ring = π×{OD_in:.1f} + {lap_in:.0f} lap + 2×{hook:.2f} hooks "
             f"= {length:.1f} in = {fmt_inches(length)}",
             detail="lapped ring with 135° hooks, A=G=6db (ACI Table 25.3.2)",
             source="CageRules",
@@ -625,18 +662,18 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
             shape="Rng",
             bend_type="T13",
             leg_c_in=OD_in,             # C = diameter (T13 chart)
-            leg_k_in=_LAP_FT * 12,      # K = lap
+            leg_k_in=lap_in,            # K = lap
             leg_a_in=hook,              # A = hook
             leg_g_in=hook,              # G = hook
             notes=f"T13 rings {sched_note}, {fmt_inches(OD_in)} OD, "
-                  f"3'-0\" lap, hooked",
+                  f"{lap_txt} lap, hooked",
             source_rule="rule_cage_hoops_standard",
-            review_flag=_T13_REVIEW,
+            review_flag="; ".join(f for f in (_T13_REVIEW, lap_flag) if f),
         )]
 
     # T3 (default; matches every gold)
     log.step(
-        f"T3 ring = π×{OD_in:.1f} + {_LAP_FT * 12:.0f} lap = {ring_len:.1f} in"
+        f"T3 ring = π×{OD_in:.1f} + {lap_in:.0f} lap = {ring_len:.1f} in"
         f" = {fmt_inches(ring_len)}",
         detail="plain lapped ring, no hooks — gold",
         source="CageRules",
@@ -651,9 +688,10 @@ def rule_cage_hoops_standard(p: Params, log: ReasoningLogger) -> list[BarRow]:
         shape="Rng",
         bend_type="T3",
         leg_o_in=OD_in,                 # O = diameter (T3 chart)
-        leg_k_in=_LAP_FT * 12,          # K = lap
-        notes=f"T3 rings {sched_note}, {fmt_inches(OD_in)} OD, 3'-0\" lap",
+        leg_k_in=lap_in,                # K = lap
+        notes=f"T3 rings {sched_note}, {fmt_inches(OD_in)} OD, {lap_txt} lap",
         source_rule="rule_cage_hoops_standard",
+        review_flag=lap_flag,
     )]
 
 

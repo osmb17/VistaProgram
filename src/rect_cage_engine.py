@@ -63,6 +63,52 @@ DIMENSION_FIELDS = ("section_width_in", "section_depth_in", "cage_length_ft", "t
 
 _LONGS, _TIES, _BRACES = "rule_rect_cage_longs", "rule_rect_cage_ties", "rule_rect_cage_braces"
 
+# Dimensions each row's cut length is built from (Classic Rectangular Cage rules):
+# longs = cage length less the end clears (+ an end hook leg); closed ties = the
+# section less 2 x cover, the ear length and the T1/T2 chart. Counts and spacing
+# are not here: they never withhold a row (they stay visible, flagged).
+_CUT_GEOMETRY = {
+    _LONGS: ("cage_length_ft", "top_clear_in", "bot_clear_in", "long_hook_in"),
+    _TIES: ("section_width_in", "section_depth_in", "cover_in", "tie_ear_in", "tie_bend_type"),
+}
+UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
+
+
+def unverified_geometry(source_rule: str, provenance: Dict[str, Dict[str, Any]]) -> Any:
+    """
+    Why this row's cut length must not be offered for fabrication, or None.
+
+    A dimension the cut length is built from is unverified when
+      * the drawing defers it to a referenced detail that is not in hand
+        (governing_status MISSING), so the value running is a shop default;
+      * no source governs it: dimension authority UNRESOLVED or CONFLICT
+        (an unaccepted markup, an unverified revision, competing values); or
+      * it is UNRESOLVED for any other reason (a stated value the bridge could
+        not use, a value supplied as UNRESOLVED).
+    The T1/T2 chart label is UNRESOLVED on every rectangular tie by design
+    (the drawing never names the chart); on its own it only flags, and it
+    withholds only when the drawing defers bends to a missing detail.
+    A value the drawing simply does not state (COMPANY_STANDARD, no deferral)
+    and legacy inputs without authority metadata are NOT unverified here: they
+    stay flagged with their cut length, as before. Nothing is recomputed; only
+    the reason is returned.
+    """
+    hits: List[Tuple[str, str]] = []
+    for f in _CUT_GEOMETRY.get(source_rule, ()):
+        pv = provenance.get(f) or {}
+        if pv.get("governing_status") == "MISSING":
+            hits.append((f, f"{f} deferred to detail {pv.get('governing_ref') or '(unnamed)'}, not in hand"))
+        elif pv.get("authority") and pv.get("resolution") in (UNRESOLVED, "CONFLICT"):
+            hits.append((f, f"{f} is a {pv['authority']} value nobody has accepted ({pv['resolution']})"))
+        elif f != "tie_bend_type" and str(pv.get("class") or "").upper() == UNRESOLVED:
+            hits.append((f, f"{f} is UNRESOLVED ({pv.get('evidence') or 'value not established'})"))
+    if not hits:
+        return None
+    return {"token": UNVERIFIED_DIMENSION_TOKEN, "field": hits[0][0],
+            "fields": [f for f, _ in hits],
+            "why": "; ".join(w for _, w in hits) + " — cut length withheld until these dimensions are "
+                   "verified; count, size, spacing, shape and legs stay for review"}
+
 # Missing field → (engine default, class, rows affected, why). Labels only; the
 # engine's own defaults (templates/rectangular_cage.py) are what run.
 _ASSUMABLE: Dict[str, Tuple[Any, str, Tuple[str, ...], str]] = {
@@ -169,6 +215,15 @@ def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for row in rows:
         payload = classic_payload(row, contract, warnings)
+        if not payload["fabrication_withheld"]:
+            # Rectangular only: a cut length built on an unverified dimension is
+            # review evidence, not fabrication data (G07: markup length, cover and
+            # end clears deferred to the missing 1/S3.1).
+            unverified = unverified_geometry(row.source_rule, contract["provenance"])
+            if unverified:
+                payload["fabrication_withheld"] = unverified
+                payload["review_reasons"].insert(0, f"{unverified['token']}: {unverified['why']}")
+                payload["needs_review"] = True
         legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None})
         callout: Dict[str, Any] = {
             "quantity": int(row.qty), "bar_size": row.size, "bar_type": "fixed_qty",

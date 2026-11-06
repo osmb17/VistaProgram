@@ -62,7 +62,10 @@ def test_rejected_model_reviewer_decisions_are_explained_on_every_record():
 
 
 def test_engine_review_reasons_are_kept_ahead_of_dispatcher_reason():
-    clean, _, _ = _main_vision(_vision_struct(RECT))
+    # Same markup length on both sides: a MARKUP length now adds the engine's own
+    # unverified_dimension withholding reason, which belongs to both runs.
+    red = {"verbatim": "5'-3\"", "authority": "MARKUP", "source_ref": "red handwritten"}
+    clean, _, _ = _main_vision(_vision_struct(_with(RECT, "cage_length", red)))
     flagged, _, _ = _main_vision(_vision_struct(_rejected_params()))
     # Drawing-evidence tokens (cage rows carry evidence since this change) are
     # appended after every other reason; the ordering under test is engine

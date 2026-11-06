@@ -60,7 +60,10 @@ def test_crs_and_heritage_notes():
 ])
 def test_equivalent_wordings(rings, expected):
     t = _tie(*rings)
-    assert t["ring_schedule"] == expected and not t["ambiguities"]
+    # A count within a top length ("3 TIES IN TOP 5 IN") followed by another zone
+    # keeps its reading but carries the unverified L/N spacing flag
+    # (cage_tie_schedule.RING_COUNT_WITHIN_LENGTH_RULE); nothing else is flagged.
+    assert t["ring_schedule"] == expected and all("L/N" in a for a in t["ambiguities"])
 
 
 # ── ambiguity is carried, never resolved ───────────────────────────────────
