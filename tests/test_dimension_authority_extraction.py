@@ -125,7 +125,10 @@ def test_conflicting_extracted_values_produce_no_rows():
 
 def test_legacy_string_extraction_is_unchanged():
     by = _run(G07_PARAMS)
-    assert _pv(by)["authority"] == "UNKNOWN" and by["S600"].cut_length_final == "4-9" and by["400"].quantity == "7"
+    assert _pv(by)["authority"] == "UNKNOWN" and by["400"].quantity == "7"
+    # G07_PARAMS defers the end clears to the missing 1/S3.1: the engine length is kept
+    # in the payload, the cut length is withheld (2026-11-06).
+    assert by["S600"].classic_engine_row["row"]["length_in"] == 57.0 and by["S600"].cut_length_final is None
     g06 = _run(CIRC, label="Drilled pier footing - RBP")
     v = g06["S400"]
     assert v.cut_length_final == "9-7" and v.classic_engine_row["provenance"]["cage_depth_ft"]["authority"] == "UNKNOWN"
@@ -149,4 +152,5 @@ def test_g07_red_markup_from_frozen_evidence():
     assert (pv["class"], pv["authority"], pv["provisional"]) == ("OBSERVED", "MARKUP", True)
     assert pv["candidates"][0]["verbatim"] == "5ft 3in"                              # stays visible
     assert by["S600"].classic_engine_row["dimension_authority"]["approval_ready"] is False
-    assert by["S600"].cut_length_final == "4-9" and by["400"].classic_engine_row["row"]["qty"] == 7
+    assert by["S600"].classic_engine_row["row"]["length_in"] == 57.0 and by["400"].classic_engine_row["row"]["qty"] == 7
+    assert by["S600"].cut_length_final is None                                       # withheld (2026-11-06)
