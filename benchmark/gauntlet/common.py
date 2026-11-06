@@ -159,5 +159,33 @@ def contract_inputs(solver, given):
     return ok, unknown, sorted(missing)
 
 
+# Cage engines publish their contract as module constants (REQUIRED_FIELDS /
+# TEMPLATE_FIELDS) instead of a vistadetail template; extra keys each contract reads.
+_CAGE_CONTRACTS = {"CAGE_DRILLED_PIER": ("src.cage_engine", ("has_confinement_zone",)),
+                   "CAGE_RECTANGULAR": ("src.rect_cage_engine", ())}
+
+
+def cage_contract(plan_code):
+    """(accepted input names, required names) of a cage engine, or None for other plans.
+    Read from the engine module itself so the harness cannot drift from the engine."""
+    entry = _CAGE_CONTRACTS.get(plan_code)
+    if entry is None:
+        return None
+    import importlib
+    mod = importlib.import_module(entry[0])
+    return tuple(mod.TEMPLATE_FIELDS) + entry[1], tuple(mod.REQUIRED_FIELDS)
+
+
+def refusal_missing(reason: str):
+    """Field names out of an engine contract refusal ('... required facts missing: [...]')."""
+    import ast
+    import re
+    m = re.search(r"required facts missing: (\[.*?\])", reason or "")
+    try:
+        return sorted(ast.literal_eval(m.group(1))) if m else []
+    except (ValueError, SyntaxError):
+        return []
+
+
 def has_input_contract(solver) -> bool:
     return bool(getattr(solver, "_required_inputs", None)) and hasattr(solver, "_template_cls")

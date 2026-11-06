@@ -192,14 +192,55 @@ def test_expected_final_evidence_quotes_the_drawing(res):
     assert all(note in (r.get("evidence_text") or "") for r in res["pipeline"]["records"])
 
 
-def test_known_failure_calculator_doubles_on_negated_mat_note(res):
-    """Without the template, the calculator reads the AI's note 'no T&B stated' as T&B
-    and doubles both quantities (28/42 instead of 14/22); lengths are right."""
+def test_calculator_on_cached_ai_respects_negated_mat_note(res):
+    """Fixed 2026-11-06 (was a known failure: the calculator read the AI's note
+    'no T&B stated' as T&B and doubled both quantities to 28/42)."""
     dp = res["diagnostic_paths"]["pro_calculator_on_cached_ai"]
     assert "no T&B stated" in dp["ai_callout_notes"]
-    assert sorted((r["qty"], r["length"]) for r in dp["rows"]) == [(28, "31'-2\""), (42, "20'-4\"")]
+    assert sorted((r["qty"], r["length"]) for r in dp["rows"]) == [(14, "31'-2\""), (22, "20'-4\"")]
 
 
-@pytest.mark.xfail(reason="calculator double-mat keyword match ignores negation in free-text notes", **STRICT)
 def test_expected_calculator_on_cached_ai_matches_gold(res):
     assert res["diagnostic_paths"]["pro_calculator_on_cached_ai"]["status"] == "PASS"
+
+
+# ── double-mat signal vs. negation (unit level) ───────────────────────────────
+
+_DM_STRONG = r'\b(?:double\s*mat|each\s+mat|EM|EN)\b'
+_DM_WEAK = r'T\s*(?:OP)?\s*[&/]\s*B(?:OT(?:TOM)?)?|\bT\s+AND\s+B\b'
+
+
+@pytest.mark.parametrize("text", [
+    "Note gives EA WAY spacing only; no T&B stated, so single mat assumed.",  # G01 cached AI
+    "single mat, not T&B",
+    "without T&B",
+    "NOT DOUBLE MAT",
+    "no double mat",
+])
+def test_negated_double_mat_phrasing_is_not_a_signal(text):
+    from src.rebar_calculator import _has_unnegated_signal
+    assert not _has_unnegated_signal(_DM_STRONG, text)
+    assert not _has_unnegated_signal(_DM_WEAK, text)
+
+
+@pytest.mark.parametrize("text, pattern", [
+    ("#5 @ 12 T&B EW", _DM_WEAK),
+    ("#4 @ 18 TOP & BOT", _DM_WEAK),
+    ("#5 @ 12 EM", _DM_STRONG),
+    ("double mat EW", _DM_STRONG),
+    ("No laps shown. #5 @ 12 T&B", _DM_WEAK),   # negation in an earlier sentence does not leak
+])
+def test_genuine_double_mat_callout_is_still_a_signal(text, pattern):
+    from src.rebar_calculator import _has_unnegated_signal
+    assert _has_unnegated_signal(pattern, text)
+
+
+def test_genuine_t_and_b_note_still_doubles_g01_through_the_calculator():
+    """Same cached G01 structure, but the note now really says T&B: the calculator
+    must still apply the double-mat recount (the pre-fix 28/42 doubling)."""
+    import copy
+    fx = copy.deepcopy(G.load_fixture())
+    callout = fx["vision_structure"]["rebar_callouts"][0]
+    callout["notes"] = "#4 @ 18 EA WAY T&B."
+    dp = G.calculator_on_cached_ai(fx)
+    assert sorted((r["qty"], r["length"]) for r in dp["rows"]) == [(28, "31'-2\""), (42, "20'-4\"")]

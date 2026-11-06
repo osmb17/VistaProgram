@@ -1,0 +1,9 @@
+{
+ "case_id": "GX_synthetic_pier",
+ "quality": "C_PROVISIONAL",
+ "source": "SYNTHETIC - invented for tests, not a real estimator sheet",
+ "drawing_source": "SYNTHETIC drawing.pdf",
+ "barlist_source": "SYNTHETIC barlist.pdf",
+ "pairing": "SYNTHETIC: drawing p1 pairs with barlist p1",
+ "transcribed": "2026-11-03 synthetic fixture, no human transcription"
+}

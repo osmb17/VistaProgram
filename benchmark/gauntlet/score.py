@@ -36,6 +36,10 @@ _SHAPE = {"straight": "str", "str": "str", "": "str", "0": "str", "u": "u", "u_b
           "hooked2": "u", "l": "l", "l_bar": "l", "right_angle": "l", "hooked1": "l", "standee": "standee",
           "s": "standee", "bent_type_27": "standee", "closed": "closed", "rect": "closed", "stirrup": "closed",
           "closed_tie": "closed", "tie": "closed", "circular_hoop": "ring", "ring": "ring", "hoop": "ring",
+          # "Rng" is the Classic/RebarGenerator token for a ring (cage_engine._SHAPE_MAP,
+          # success_regression cases). Without it a circular-cage gold written in Classic
+          # tokens canonicalizes to "rng" and silently never pairs on shape.
+          "rng": "ring",
           "spiral": "spiral", "spi": "spiral", "continuous_spiral": "spiral",
           "bent_type_11": "c", "c": "c"}
 
@@ -65,6 +69,9 @@ def _mat_pref(location: Any, text: str) -> Optional[str]:
     """The row's own location field names its layer; the free text (callout/evidence) often
     quotes the whole note ("TOP & BOT") and must not override it (v1.2)."""
     return mat_of(str(location or "")) or mat_of(text)
+
+
+_PRED_DIRECTIONS = ("transverse", "longitudinal")   # everything dir_of can return
 
 
 def dir_of(text: str) -> Optional[str]:
@@ -273,7 +280,11 @@ def _pair_cost(g, p) -> Optional[float]:
         c += 50
     if g["mat"] and p["mat"] and g["mat"] != p["mat"] and g["mat"] != "both":
         c += 20
-    if g["direction"] and p["direction"] and g["direction"] != p["direction"]:
+    # Only a direction the prediction side can express may steer pairing. dir_of()
+    # emits transverse/longitudinal only; a gold "vertical" (cage verticals, wall
+    # verts) could never match, so it used to charge every directional row +10 and
+    # hand the family to a row with no direction at all (G06: a lengthless brace).
+    if g["direction"] in _PRED_DIRECTIONS and p["direction"] and g["direction"] != p["direction"]:
         c += 10
     glen, plen = like_for_like_lengths(g, p)
     if glen and plen:
