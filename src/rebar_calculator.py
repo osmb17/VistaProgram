@@ -2934,7 +2934,7 @@ def _generate_bar_list_entry_impl(
             evidence_text = rebar_callout.get('evidence_text') or ''
             notes_text = rebar_callout.get('notes') or ''
             combined_lower = (evidence_text + ' ' + notes_text).lower()
-            if 'double mat' in combined_lower:
+            if _has_unnegated_signal(r'double mat', combined_lower):
                 m = re.match(r'^\s*(\d+)', evidence_text.strip())
                 if m:
                     ev_qty = int(m.group(1))
@@ -4510,6 +4510,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                 _prev = str(_c.get("needs_review_reason") or "").strip()
                 _c["needs_review_reason"] = f"{_prev} spacing_was_bar_length".strip()
             _text = f"{_c.get('evidence_text') or ''} {_c.get('notes') or ''}".lower()
+            _says_double_mat = _has_unnegated_signal(r"double mat", _text)  # "not double mat" is not
             _current_qty = int(float(_c.get("quantity") or 0)) if (_c.get("quantity") or 0) else 0
             _leading_qty = _recover_leading_fixed_qty_quantity(_c)
             if _leading_qty and (_current_qty <= 0 or _leading_qty > _current_qty):
@@ -4517,7 +4518,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     _current_qty <= 0
                     or _leading_qty == (_current_qty * 2)
                     or "bars total" in _text
-                    or "double mat" in _text
+                    or _says_double_mat
                 ):
                     logger.info(
                         "fixed-qty leading-count recovery: '%s' loc='%s' qty=%s → %s from evidence text",
@@ -4532,7 +4533,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
             if _ubr:
                 _c.update(_ubr)
                 _c["bend_chart_type"] = "2"
-                if str(_c.get("location") or "").strip().lower() == "mat" and "double mat" in _text:
+                if str(_c.get("location") or "").strip().lower() == "mat" and _says_double_mat:
                     _c["location"] = "double mat"
                 logger.info(
                     "bracketed U-bar recovery: '%s' loc='%s' dims=(%s, %s, %s)",
@@ -4542,7 +4543,7 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
                     _c.get("dim_b"),
                     _c.get("dim_g"),
                 )
-            elif str(_c.get("location") or "").strip().lower() == "mat" and "double mat" in _text:
+            elif str(_c.get("location") or "").strip().lower() == "mat" and _says_double_mat:
                 _c["location"] = "double mat"
 
             _spacing_override = _recover_fixed_qty_spacing_override(_c)
