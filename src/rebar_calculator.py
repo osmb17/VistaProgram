@@ -4137,6 +4137,10 @@ def _withheld_estimate_basis(withheld: Dict[str, Any], shape: str) -> str:
         fields = ", ".join(withheld.get("fields") or [field])
         return (f"the engine length built on unverified dimensions ({fields}); "
                 f"it may change once they are verified")
+    if token == "transverse_unresolved":
+        # PR #17: the ring/tie note could not be read, so no count or length was built.
+        return ("not made: the drawing's tie note is unreadable or contradictory, so the ring count, "
+                "spacing and length are open until the note is confirmed")
     if token == "ring_lap_unconfirmed":
         # PR #11: no lap stated on the drawing and no verified shop rule.
         return ("the engine's provisional ring length with its placeholder lap; the lap is not stated "
@@ -4161,7 +4165,8 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     shape = row.get("shape")
     length_text = _f(row["length_in"])
     bar: Dict[str, Any] = {
-        "quantity": int(row["qty"]),
+        # None = count withheld (cage_engine.withheld_transverse_callout): kept open, never 0.
+        "quantity": int(row["qty"]) if row.get("qty") is not None else None,
         "bar_size": row["size"],
         "length": length_text,
         "hook_left": "none",
