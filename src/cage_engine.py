@@ -258,6 +258,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
             provenance["top_zone_len_in"] = {"class": INFERRED, "value": 0.0,
                                              "evidence": "no tighter top zone stated"}
 
+    if not is_spiral:
+        _flag_schedule_overrun(inputs, provenance, assumptions)
+
     # Missing governing detail: before the dimension-authority reasons (see rect contract).
     missing_details = mark_governing(governing, provenance, assumptions, (_VERTS, _RINGS, _BRACES))
 
@@ -283,6 +286,39 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         "provenance": provenance,
         "assumptions": assumptions,
     }
+
+
+def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
+                           assumptions: List[Dict[str, Any]]) -> None:
+    """Counted ring zones that run past the cage contradict the drawing.
+
+    The engine places a counted zone's full count whatever the cage length
+    (only the balance zone is fitted), so "(20) TIES @ 6\"" on a 5' pier would
+    place rings below the cage without a word. The run is the one the engine
+    uses: depth less the top and bottom clearances, stated or defaulted."""
+    sched = str(inputs.get("ring_schedule") or "").strip()
+    if not sched or inputs.get("cage_depth_ft") in (None, ""):
+        return
+    from vistadetail.engine.rules.cage_rules import RingScheduleError, _read_ring_schedule, ring_positions
+    try:
+        zones = _read_ring_schedule(sched).zones
+    except RingScheduleError:
+        return                                      # the engine reports an unreadable schedule itself
+
+    def _clear(field: str) -> float:
+        pv = provenance.get(field) or {}
+        v = inputs.get(field, pv.get("value"))
+        return float(v if v not in (None, "") else _ASSUMABLE[field][0])
+
+    run = float(inputs["cage_depth_ft"]) * 12 - _clear("top_clear_in") - _clear("bot_clear_in")
+    counted = [pos for pos, _, zi in ring_positions(zones, run) if zones[zi][0] is not None]
+    if counted and max(counted) > run + 1e-6:
+        why = (f"ring schedule \"{sched}\": the counted zones reach {max(counted):g}\" down, longer than the "
+               f"{run:g}\" cage run — the count, the spacing or the cage length is wrong")
+        assumptions.append({"field": "ring_schedule", "value": sched, "class": UNRESOLVED,
+                            "affects": [_RINGS], "why": why})
+        if "ring_schedule" in provenance:
+            provenance["ring_schedule"]["class"] = UNRESOLVED
 
 
 # ---------------------------------------------------------------------------
