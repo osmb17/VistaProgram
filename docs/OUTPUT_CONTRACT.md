@@ -1,6 +1,8 @@
 # Vista Rebar Estimator — Output Contract
 
-**Version:** 1.2 (2026-11-03: additive `fabrication_withheld` + weight split in
+**Version:** 1.3 (2026-11-06: additive `transverse_unresolved` withheld ring row and the
+`TRANSVERSE_WITHHELD` engine-review status; a blank `Quantity` is documented as an open
+count. 1.2, 2026-11-03: additive `fabrication_withheld` + weight split in
 `classic_barlist.json`; no existing column, type or path changed)
 **Status:** FROZEN — do not change column names, types, or file paths without bumping version and updating consumers (web app, regression scorer, review dashboard).
 
@@ -58,7 +60,7 @@ One row per bar group. This is the primary file consumed by estimators and the w
 | `StructureDimensions` | string | Dimensions text (e.g. `8ft 6in x 4ft 1in`) |
 | `BarMark` | string | Bar mark (e.g. `400`, `401`, `AUTO-1`) — `AUTO-*` means no mark on drawing |
 | `BarSize` | string | Bar size token (e.g. `#4`, `#5`) |
-| `Quantity` | int | Number of bars |
+| `Quantity` | int | Number of bars. Blank = count open (not given by the drawing, or withheld): never 0, never totalled |
 | `Length` | string | Length before hooks/deductions (e.g. `8ft 6in`) |
 | `CutLength` | string | Final fabrication cut length (preferred for output) |
 | `CutLengthRaw` | string | Calculated cut length before rounding |
@@ -128,6 +130,16 @@ a shop default) or `printed_bend_not_modelled` (the drawing prints a bend the en
 shape does not build, so the engine length is short of the real bar). Such a row keeps
 its mark, size, qty, shape, legs and evidence; only its cut-length columns are blank —
 and for a straight row `DimB` too, since that column restates the length.
+`transverse_unresolved` (added 2026-11-06, additive) is a circular cage whose ring/tie note
+is unreadable or contradictory: the ring rule does not run and its row carries the ring
+size only — `qty`, `length_in`, every leg, `weight_lb` and the mark are null/blank, and
+`barlist.csv` has a blank `Quantity` and cut length. Its `review_reasons` quote the note
+and the engine refusal. The cage's other rows (verticals, braces) are generated as usual,
+`dimension_authority.approval_ready` is false, and `engine_review.json` / `.csv` carry one
+item with status `TRANSVERSE_WITHHELD`, `approval_ready` false and `withholds_bars` false
+(the item does not pull the cage's rows out of the barlist). Bulk accept
+(`POST /jobs/{id}/accept`) skips rows with a blank `Quantity` and lists them in
+`skipped_open_quantity`.
 `total_weight_lb` keeps its v1.1 meaning (every engine row) and now equals
 `fabrication_ready_weight_lb + withheld_weight_lb`. A withheld row's `weight_lb` is
 computed from the engine's own length, which for an unmodelled bend is a LOWER BOUND on

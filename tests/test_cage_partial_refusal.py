@@ -72,7 +72,11 @@ CASES = [pytest.param(_contradictory, CONTRADICTORY, id="contradictory"),
 @pytest.mark.parametrize("make,notes", CASES)
 def test_vertical_row_survives_a_bad_tie_note(make, notes):
     struct, recs = _routed(make())
-    assert "engine_refusal" not in struct                     # the cage is not withheld wholesale
+    item = struct["engine_refusal"]                           # a cage-level review item, but ...
+    assert item["status"] == cage_engine.TRANSVERSE_WITHHELD
+    assert item["withholds_bars"] is False                    # ... the cage is not withheld wholesale
+    assert item["approval_ready"] is False
+    assert all(n in " ".join(item["problems"]) for n in notes)
     verts = [r for r in recs if _rule(r) == "rule_cage_verticals"]
     assert len(verts) == 1
     v = verts[0]

@@ -71,6 +71,8 @@ _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "ru
 # refusal. A cage whose drawing never states transverse steel still refuses.
 TRANSVERSE_UNRESOLVED_TOKEN = "transverse_unresolved"
 _TRANSVERSE_PLACEMENT = "ring_spacing_in|ring_schedule"
+# engine_review status for such a cage (see transverse_review_item).
+TRANSVERSE_WITHHELD = "TRANSVERSE_WITHHELD"
 # Validator warnings about the transverse spacing (vistadetail cage_rules.rule_validate_cage).
 _SPACING_WARNINGS = ("Ring spacing", "Spiral pitch")
 
@@ -536,6 +538,39 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
         "needs_review": True,
         "needs_review_reason": " | ".join(reasons),
         CLASSIC_ROW_KEY: payload,
+    }
+
+
+def transverse_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Cage-level review item for a cage whose ring row was withheld, or None.
+
+    Same record shape as a withheld cage (``engine_refusal``), so the review
+    panel, engine_review.json/.csv and the API list it as not approval-ready.
+    ``withholds_bars`` is False: the vertical and brace rows came from the
+    drawing's own facts and stay in the barlist, flagged as they are.
+    """
+    import copy as _copy
+    ring = next((r for r in rows if isinstance(r, dict) and isinstance(r.get(CLASSIC_ROW_KEY), dict)
+                 and ((r[CLASSIC_ROW_KEY].get("fabrication_withheld") or {}).get("token")
+                      == TRANSVERSE_UNRESOLVED_TOKEN)), None)
+    if ring is None:
+        return None
+    w = ring[CLASSIC_ROW_KEY]["fabrication_withheld"]
+    return {
+        "plan_code": PLAN_CODE,
+        "status": TRANSVERSE_WITHHELD,
+        "structure_ref": struct.get("structure_ref"),
+        "structure_label": struct.get("structure_label") or struct.get("element_label"),
+        "reason": (f"ring/tie steel withheld: the tie note is unreadable or contradictory, so no ring count, "
+                   f"spacing or cut length was generated ({w['refusal']}). The vertical and brace rows are "
+                   f"in the barlist; the {ring['bar_size']} ring row carries its size only"),
+        "problems": list(w.get("evidence") or []),
+        "cage_params": _copy.deepcopy(struct.get("cage_params")),
+        "param_extraction": _copy.deepcopy(struct.get("param_extraction")),
+        "withheld_callouts": [],
+        "withholds_bars": False,
+        "fabrication_rows": 0,
+        "approval_ready": False,
     }
 
 

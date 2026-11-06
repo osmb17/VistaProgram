@@ -17,6 +17,13 @@ from typing import List, Optional, Dict, Tuple
 
 logger = logging.getLogger(__name__)
 
+def _is_open_qty(value) -> bool:
+    """A count the pipeline left open (``quantity`` None / blank): shown as "—",
+    never as 0 bars (e.g. a withheld circular-cage ring row, or a count the
+    drawing does not print)."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _to_int_qty(value) -> int:
     """
     Normalize quantity values from mixed pipeline sources into safe integers.
@@ -209,8 +216,9 @@ def export_html_barlist(
                 "struct_label": struct_meta[key]["label"],
                 "struct_dims":  struct_meta[key]["dims"],
                 "mark":  str(b.bar_mark or ""),
-                # Coerce to int for stable UI sorting/aggregation.
-                "qty":   _to_int_qty(b.quantity),
+                # Coerce to int for stable UI sorting/aggregation; an open
+                # count is shown as "—" (like every other missing field).
+                "qty":   "—" if _is_open_qty(b.quantity) else _to_int_qty(b.quantity),
                 "size":  b.bar_size or "",
                 "shape":      shape,
                 "shape_type": _shape_type or shape,
@@ -240,6 +248,7 @@ def export_html_barlist(
 
     # Guard against mixed int/string quantities so export never raises TypeError.
     total_qty  = sum(_to_int_qty(b.quantity) for b in bar_records)
+    open_qty   = sum(1 for b in bar_records if _is_open_qty(b.quantity))
     mark_count = len(bar_records)
     sizes = sorted({b.bar_size for b in bar_records if b.bar_size})
 
@@ -264,7 +273,8 @@ def export_html_barlist(
         job_id=job_id,
         pdf_name=pdf_name or out_dir.name,
         mark_count=mark_count,
-        total_qty=total_qty,
+        # Known pieces only; open counts are named, never added in as 0.
+        total_qty=f"{total_qty} + {open_qty} open" if open_qty else str(total_qty),
         sizes_str=sizes_str,
         struct_count=len(struct_order),
     )
@@ -286,7 +296,7 @@ def _build_html(
     job_id: str,
     pdf_name: str,
     mark_count: int,
-    total_qty: int,
+    total_qty: str,
     sizes_str: str,
     struct_count: int,
 ) -> str:

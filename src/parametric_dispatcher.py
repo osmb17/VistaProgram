@@ -1005,6 +1005,15 @@ def apply_parametric_solvers(
                     conf, structure_label,
                 )
 
+        # A circular cage whose ring row was withheld (unreadable tie note) keeps
+        # its other rows but is listed as not approval-ready. None for any other
+        # result (only that withheld ring row carries the token), however matched.
+        from .cage_engine import transverse_review_item
+        _partial = transverse_review_item(struct, parametric_rows)
+        if _partial is not None:
+            struct["needs_review"] = True
+            struct["engine_refusal"] = _partial
+
         out_structures.append(struct)
 
     # Structures governed by a standard plan PRO cannot solve (unsupported plan,

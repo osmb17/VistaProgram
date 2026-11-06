@@ -429,7 +429,16 @@ def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
     p = Path(job["out_dir"]) / "barlist.csv"
     if not p.exists():
         raise FileNotFoundError(str(p))
-    return pd.read_csv(p)
+    df = pd.read_csv(p)
+    if "Quantity" in df.columns and df["Quantity"].dtype.kind == "f":
+        # One open count (blank Quantity: a withheld ring row, a count the drawing
+        # does not print) makes pandas read the column as float, so every other
+        # row would show "8.0" in /rows, the PDF and the XLSX. Keep whole counts
+        # whole; the open one stays blank, never 0.
+        vals = [None if pd.isna(v) else float(v) for v in df["Quantity"].tolist()]
+        if None in vals and all(v is None or v.is_integer() for v in vals):
+            df["Quantity"] = pd.Series([None if v is None else int(v) for v in vals], index=df.index, dtype=object)
+    return df
 
 
 # Served at "/" everywhere except explicit open local development. Static: no
@@ -2620,13 +2629,23 @@ def create_app(
         # an override is judged on stale CSV state and the accept silently
         # disagrees with what the user sees.
         ov_map: Dict[int, str] = {}
+        qty_ov: Dict[int, str] = {}
         for ov in store.get_overrides(job_id):
             if ov["field"] == "NeedsReview":
                 ov_map[int(ov["row_idx"])] = ov["new_value"]
+            elif ov["field"] == "Quantity":
+                qty_ov[int(ov["row_idx"])] = ov["new_value"]
         accepted = 0
+        open_count: List[int] = []
         for i, r in df.fillna("").iterrows():
             flag_val = ov_map.get(int(i), str(r.get("NeedsReview", "false")))  # type: ignore[arg-type]
             needs_review = str(flag_val).lower() in {"true", "1", "yes"}
+            if "Quantity" in df.columns and not str(qty_ov.get(int(i), r.get("Quantity", ""))).strip():  # type: ignore[arg-type]
+                # No count on the row (e.g. a withheld circular-cage ring row):
+                # a bulk accept cannot confirm a quantity nobody has given. It
+                # stays flagged until a reviewer enters the count on that row.
+                open_count.append(int(i))  # type: ignore[arg-type]
+                continue
             if not reviewed_only or needs_review:
                 store.upsert_override(
                     job_id=job_id,
@@ -2637,7 +2656,10 @@ def create_app(
                     feed_to_gold=False,
                 )
                 accepted += 1
-        return {"ok": True, "accepted": accepted}
+        out: Dict[str, Any] = {"ok": True, "accepted": accepted}
+        if open_count:
+            out["skipped_open_quantity"] = open_count    # row indexes left flagged
+        return out
 
     # ── 12b. Customer-feedback review (weekly triage) ────────────────────────
     # The bank the team reviews each week: every customer row edit plus each
