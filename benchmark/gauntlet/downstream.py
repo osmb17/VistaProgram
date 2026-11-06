@@ -307,6 +307,19 @@ def run_solver_case(case: Dict[str, Any]) -> Dict[str, Any]:
     out = apply_parametric_solvers({"job_id": "gauntlet_df", "structures": [struct]}, None)
     s0 = out["structures"][0]
     dispatched = list(s0.get("rebar_callouts") or [])
+    refusal = s0.get("engine_refusal") or {}
+    if refusal and not dispatched:
+        # Truth here is the dispatched rows; with none, every check would pass vacuously.
+        # A refusal is an input-contract outcome and is reported with the engine's reason.
+        from .common import INPUT_MISSING, refusal_missing
+        reason = str(refusal.get("reason") or "")
+        return {"case_id": case["case_id"], "mode": "DOWNSTREAM_FIDELITY", "status": INPUT_MISSING,
+                "how": "real dispatcher (caltrans_params): the engine refused the manifest inputs",
+                "inputs": spec["kwargs"], "unknown_inputs": [], "missing_inputs": refusal_missing(reason),
+                "engine_refusal_reason": reason, "dispatched_rows": 0,
+                "truth_rows": 0, "preserved_rows": 0, "corrupted_rows": 0, "final_rows": 0,
+                "extra_rows": 0, "earliest_wrong_stage_counts": {}, "fingerprint_counts": {},
+                "dims": {}, "rows": [], "extras": []}
     callouts = []
     for i, r in enumerate(dispatched):
         c = dict(r)
