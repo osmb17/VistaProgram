@@ -199,6 +199,58 @@ def test_markup_reason_combined_with_another_reason_keeps_both():
     assert not any(out.get(f) for f in CUTS)
 
 
+def test_bar_size_correction_never_revives_a_withheld_cut_length():
+    """`recalculate_after_correction` is a SECOND entry point: the review
+    endpoint calls it unconditionally, one line before `derived_after_revision`.
+
+    Today a withheld row reaches it with every cut length already blank
+    (rebar_calculator blanks all six when it withholds), so `recompute_derived`
+    finds no raw length and returns {}. This test pins the guarantee to the
+    WITHHOLDING itself rather than to that upstream blanking: a withheld row
+    that still carries a raw cut length must not get one back either.
+    """
+    from src.derived_recalc import recalculate_after_correction
+
+    stale = {**JHOOK_WITHHELD, "CutLengthRaw": "10-0", "EstimatedCutLength": "10-0",
+             "JipDeduction": ""}
+    out = recalculate_after_correction(stale, {"BarSize": {"old_value": "#5", "new_value": "#6"}})
+    assert not any(out.get(f) for f in CUTS), f"a withheld row got a cut length back: {out}"
+
+
+_RAW_ONLY = {"CutLengthRaw": "10-0", "EstimatedCutLength": "10-0", "JipDeduction": "",
+             "CutLength": "", "CutLengthFinal": "", "FabricatorCutLength": ""}
+
+
+@pytest.mark.parametrize("withheld", [JHOOK_WITHHELD, SHOP_DEFAULT_WITHHELD, MARKUP_WITHHELD],
+                         ids=list(WITHHELD.values()))
+def test_recompute_derived_never_derives_a_withheld_cut_length(withheld):
+    """Direct call at the computation boundary: raw length present, finals blank
+    (the realistic leftover shape). Nothing derived — not FabricatorCutLength,
+    CutLengthFinal or JipDeduction — and {} rather than blank overrides."""
+    from src.derived_recalc import recompute_derived
+
+    assert recompute_derived({**withheld, **_RAW_ONLY}) == {}
+
+
+def test_recompute_derived_still_works_with_the_same_raw_length_when_not_withheld():
+    """Control for the test above: the identical raw-only row without a
+    withholding token does derive a cut length, so the {} is the guard's doing."""
+    from src.derived_recalc import recompute_derived
+
+    out = recompute_derived({**UCSB_66, **_RAW_ONLY})
+    assert out.get("FabricatorCutLength") == "10-0" and out.get("CutLengthFinal") == "10-0"
+
+
+def test_bar_size_correction_still_refreshes_a_normal_bent_bar():
+    """The guard must not freeze ordinary rows: the hooked pier bar still has its
+    deduction and final cut length refreshed after a bar-size correction."""
+    from src.derived_recalc import recalculate_after_correction
+
+    out = recalculate_after_correction({**OCT27_HOOKED, "BarSize": "#6"},
+                                       {"BarSize": {"old_value": "#5", "new_value": "#6"}})
+    assert out.get("CutLengthFinal") and out.get("JipDeduction")
+
+
 def test_straight_bar_with_unrelated_reason_still_takes_the_revised_length():
     """The fix keys on withholding tokens only; a straight bar flagged for an
     unrelated reason (here placeholder_bar_mark) is unaffected."""

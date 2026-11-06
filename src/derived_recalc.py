@@ -94,6 +94,13 @@ def recompute_derived(row: Dict[str, Any]) -> Dict[str, str]:
     cannot subtract a deduction from anything, and inventing one would be
     worse than leaving the row as extracted.
     """
+    # A deliberately withheld cut length is never derived, whoever calls this.
+    # The guard sits here, at the computation, so no caller can bypass it, and
+    # returns {} rather than blanks: blanks would be persisted as system-owned
+    # overrides on an ordinary bar-size correction.
+    if _cut_length_withheld(row):
+        return {}
+
     raw_text = _cell(row, "EstimatedCutLength") or _cell(row, "CutLengthRaw")
     cut_raw_in = _length_text_to_inches(raw_text)
     if cut_raw_in is None or cut_raw_in <= 0:
