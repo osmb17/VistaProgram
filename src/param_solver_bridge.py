@@ -422,6 +422,92 @@ _PAREN_COUNT_RE = re.compile(r"\((\d{1,3})\)(?!\s*[\"'])")
 _TOP_BAND_RE = re.compile(r"\(?(\d+)\)?\s*(?:extra\s+)?(?:#\s*\d+\s*)?(?:ties?|stirrups?|hoops?)?\s*"
                           r"(?:within|in|at)\s+(?:the\s+)?top\s+([\d.]+)\s*(?:\"|in\b)", re.I)
 
+# Tie-note content the Classic Rectangular Cage engine has no input for
+# (it runs floor(run / spacing) + 1, plus 2 for the "(2) WITHIN TOP 5\"" band).
+_TIE_SPACING_RE = re.compile(r"@\s*(\d+(?:\.\d+)?(?:\s*'\s*-?\s*\d+(?:\.\d+)?\s*\"?|\s*'|\s*(?:\"|in\b))?)", re.I)
+_TIE_ZONE_RE = re.compile(r"\b(?:(?:within|in|at|over|for)\s+(?:the\s+)?)?(?:top|bottom|bot|first|last)\s+[\d(]"
+                          r"|\b(?:within|in|at|over|for)\s+(?:the\s+)?(?:top|bottom|bot|first|last)\b"
+                          r"|\b(?:remainder|balance|remaining|rest)\b", re.I)
+
+
+def _tie_note_text(entries: List[Dict[str, Any]], field: str = "verbatim") -> str:
+    """
+    One field of every tie callout, joined with " ; " so no pattern can match
+    across two callouts. `verbatim` is the drawing text and the evidence;
+    `distribution` is Vision's own paraphrase and is only ever a secondary
+    warning signal (see _unmodelled_tie_note), never a measured fact.
+    """
+    parts = (re.sub(r"\s+", " ", str(e.get(field) or "")).strip() for e in entries)
+    return " ; ".join(p for p in parts if p)
+
+
+def _tie_note_findings(text: str) -> Dict[str, str]:
+    """Unmodelled tie-note content in one text, keyed by kind (count / spacing / zone)."""
+    consumed = [m.span() for m in _TOP_BAND_RE.finditer(text)]
+
+    def free(m: "re.Match[str]") -> bool:
+        return not any(a <= m.start() and m.end() <= b for a, b in consumed)
+
+    found: Dict[str, str] = {}
+    counts = [m for m in _COUNT_BEFORE_SIZE_RE.finditer(text) if free(m)]
+    if counts:
+        found["count"] = (f"tie note states {counts[0].group(1)} ties (\"{counts[0].group(0).strip()}\"); "
+                          "the engine counts ties from the spacing and does not use a stated count")
+    spacings = sorted({v for v in (_dim_in(m.group(1)) for m in _TIE_SPACING_RE.finditer(text)) if v})
+    if len(spacings) > 1:
+        found["spacing"] = ("tie note gives more than one spacing (" + ", ".join(f'{v:g}"' for v in spacings)
+                            + "); the engine runs a single spacing over the whole cage")
+    zones = [m.group(0).strip() for m in _TIE_ZONE_RE.finditer(text) if free(m)]
+    if zones:
+        found["zone"] = f"tie zone \"{zones[0]}\" is not modelled; the engine spaces ties evenly over the run"
+    return found
+
+
+def _unmodelled_tie_note(entries: List[Dict[str, Any]]) -> Tuple[List[str], bool]:
+    """
+    Reasons a rectangular tie note says more than the engine models, and
+    whether any of them is a tie band (so "no top band stated" would be false).
+
+    Flag only: nothing here changes a count, a length or a provenance class.
+    Read from the verbatim drawing text:
+      * a tie count written before the bar size, "(8) #4 CLOSED STIRRUPS";
+      * more than one spacing, "@ 6\" ... TOP 2'-0\", @ 12\" REMAINDER";
+      * a band other than the modelled top band: bottom / first / last zones,
+        a top band in words ("FOUR WITHIN TOP 12\""), "remainder" / "balance";
+      * a `spacing` field that is not a spacing the note gives (conflict);
+      * more than one tie callout (only the first reaches the engine).
+    Top bands _TOP_BAND_RE reads are not reasons here: the modelled 2-in-top-5"
+    runs, and any other count/length already has its own UNRESOLVED reason.
+    Vision's `distribution` paraphrase only adds a secondary warning, for a kind
+    the verbatim text did not already raise (one flag per requirement), and its
+    numbers are quoted as the paraphrase's, never as drawing facts.
+    """
+    verbatim = _tie_note_text(entries, "verbatim")
+    paraphrase = _tie_note_text(entries, "distribution")
+    primary = _tie_note_findings(verbatim)
+    secondary = {k: v for k, v in _tie_note_findings(paraphrase).items() if k not in primary}
+    reasons = list(primary.values())
+    reasons += [f"secondary warning from Vision's paraphrase, not the drawing text: {why}; "
+                "confirm against the drawing" for why in secondary.values()]
+
+    stated = sorted({v for v in (_dim_in(m.group(1)) for m in _TIE_SPACING_RE.finditer(verbatim)) if v})
+    field = normalize_dim(entries[0].get("spacing")) if entries else None
+    if stated and field and all(abs(field - v) > 1e-6 for v in stated):
+        reasons.append(f"tie spacing field {field:g}\" is not a spacing the tie note gives "
+                       f"(\"{str(entries[0].get('verbatim') or '').strip()}\"); the engine runs {field:g}\"")
+    if (not list(_TOP_BAND_RE.finditer(verbatim))
+            and any(int(m.group(1)) == 2 and abs(float(m.group(2)) - 5.0) < 1e-6
+                    for m in _TOP_BAND_RE.finditer(paraphrase))):
+        reasons.append("the 2 extra ties within the top 5\" come only from Vision's paraphrase "
+                       f"(\"{paraphrase}\"), not the drawing text; confirm against the drawing")
+
+    callouts = {c.upper() for c in (_tie_note_text([e]) for e in entries) if c}
+    if len(callouts) > 1:
+        reasons.append(f"{len(callouts)} tie callouts read; the engine uses only the first "
+                       f"(\"{str(entries[0].get('verbatim') or '').strip()}\")")
+    banded = bool({"spacing", "zone"} & (primary.keys() | secondary.keys())) or len(callouts) > 1
+    return reasons, banded
+
 
 def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -471,6 +557,12 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             out["has_confinement_zone"], prov["has_confinement_zone"] = 0, "UNRESOLVED"
         else:
             out["has_confinement_zone"], prov["has_confinement_zone"] = 0, "INFERRED"   # no top band stated
+        entries = [t for t in (params.get("ties") or []) if isinstance(t, dict)]
+        reasons, banded = _unmodelled_tie_note(entries)
+        for why in reasons:
+            ambig.append({"field": "tie_count", "class": "UNRESOLVED", "why": why})
+        if banded and prov["has_confinement_zone"] == "INFERRED":
+            prov["has_confinement_zone"] = "UNRESOLVED"   # a band IS stated, just not one the engine models
     for field, key, lo, hi in (("top_clear", "top_clear_in", 0.0, 12.0), ("bottom_clear", "bot_clear_in", 0.0, 12.0),
                                ("side_cover", "cover_in", 1.5, 4.0), ("tie_ear", "tie_ear_in", 0.0, 8.0)):
         raw = params.get(field)
