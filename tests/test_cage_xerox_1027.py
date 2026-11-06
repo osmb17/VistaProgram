@@ -213,7 +213,9 @@ def test_tie_schedule_reads_on_center_wording_and_skips_hook_notes():
     from src.cage_tie_schedule import normalize_tie_callouts
     p = ROUTED["structures"][0]["cage_params"]
     res = normalize_tie_callouts(p)
-    assert res["ring_schedule"] == "3@1.66667, bal@12" and res["ambiguities"] == []
+    assert res["ring_schedule"] == "3@1.66667, bal@12"
+    # read as before; the only flag is the unverified L/N spacing of "3 within top 5"
+    assert res["ambiguities"] and all("L/N" in a for a in res["ambiguities"])
     # the model's restatement ("distribution") is not read as a second zone,
     # and the end-hook note is kept as a source but is not a zone
     assert not any(e["distribution"] in res["sources"] for e in p["rings"])
