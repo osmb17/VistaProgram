@@ -34,9 +34,14 @@ def test_oct27_braces_are_listed_but_not_cuttable():
     assert len(braces) == 1
     b = braces[0]
     assert b["quantity"] in (2, "2") and b["bar_shape"] == "u_bar"       # still visible
-    for key in ("cut_length", "cut_length_final", "fabricator_cut_length", "estimated_cut_length", "length"):
+    for key in ("cut_length", "cut_length_final", "fabricator_cut_length", "cut_length_raw", "length"):
         assert b[key] in (None, ""), key
     assert b["needs_review"] and SHOP_DEFAULT_TOKEN in b["needs_review_reason"]
+    # a provisional estimate, labelled, and honest that a bent default's shape is assumed too
+    assert b["estimated_cut_length"]
+    assert f"ESTIMATE / NOT FOR FABRICATION: {b['estimated_cut_length']}" in b["needs_review_reason"]
+    assert "developed (straight stock) length" in b["needs_review_reason"]
+    assert "drawing-verified" in b["needs_review_reason"]
 
 
 def test_drawing_bars_keep_their_cut_lengths():
@@ -45,13 +50,17 @@ def test_drawing_bars_keep_their_cut_lengths():
     # engine models end to end. (The #5 verticals are a drawing bar too, but
     # the sheet prints a 180 deg J-hook the Circular Cage engine does not
     # model, so their cut length is withheld under its own token — see
-    # test_cage_unmodelled_bend_rows.py.)
-    recs = _records(ROUTED)
+    # test_cage_unmodelled_bend_rows.py.) The sheet prints no ring lap, so as
+    # printed the rings are withheld under their own token (ring lap unconfirmed,
+    # tests/test_ring_lap_safety.py); with a lap stated they keep a cut length.
+    lapped = copy.deepcopy(ROUTED)
+    lapped["structures"][0]["cage_params"]["lap"] = '1\'-0"'      # synthetic: as if printed
+    recs = _records(lapped)
     rings = [r for r in recs if r["bar_size"] == "#3"]
     assert rings
     for r in rings:
         assert r["cut_length"], r["bar_size"]
-    for r in recs:
+    for r in recs + _records(ROUTED):
         if r["bar_size"] != "#4":
             assert SHOP_DEFAULT_TOKEN not in (r["needs_review_reason"] or "")
 

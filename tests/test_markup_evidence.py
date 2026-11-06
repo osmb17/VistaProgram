@@ -27,7 +27,9 @@ from src.rebar_calculator import MARKUP_TOKEN, generate_full_barlist
 FIX = Path(__file__).parent / "fixtures" / "cage_xerox_1027"
 ORIGINAL = json.loads((FIX / "original_scan_bar_takeoff_response.json").read_text())
 PRINTED_ONLY = json.loads((FIX / "fallback_bar_takeoff_response.json").read_text())   # handwriting masked
-CUTS = ("cut_length", "cut_length_final", "cut_length_raw", "fabricator_cut_length", "estimated_cut_length")
+# Fabrication keys only. estimated_cut_length carries the labelled ESTIMATE
+# (owner decision, 2026-11-06) and is asserted in test_markup_rows_keep_a_labelled_estimate.
+CUTS = ("cut_length", "cut_length_final", "cut_length_raw", "fabricator_cut_length")
 
 
 def _records(extracted):
@@ -149,3 +151,34 @@ def test_a_tie_with_a_stated_lap_is_not_withheld_for_its_note():
     entry = generate_bar_list_entry("D4", "Round pier", {"length": "2-0", "width": "2-0", "thickness": "6-0"}, call)
     bar = entry["bars"][0]
     assert "tie_end_treatment_in_note" not in (bar.get("evidence_review_tokens") or [])
+
+
+def test_markup_rows_keep_a_labelled_estimate():
+    """Owner decision 2026-11-06: a markup row shows its best supported estimate,
+    with its assumptions, and stays withheld from fabrication."""
+    recs = _records(ORIGINAL)
+    marked = [r for r in recs if MARKUP_TOKEN in (r["needs_review_reason"] or "")]
+    assert marked
+    for r in marked:
+        assert all(r[k] in (None, "") for k in CUTS), r["bar_size"]
+        if r["estimated_cut_length"]:
+            assert f"ESTIMATE / NOT FOR FABRICATION: {r['estimated_cut_length']}" in r["needs_review_reason"]
+            assert "assumes read from handwriting" in r["needs_review_reason"]
+        else:
+            assert "no estimate could be made" in r["needs_review_reason"]
+
+
+def test_markup_questions_name_what_is_missing():
+    from src.rebar_calculator import _markup_questions
+
+    bare = _markup_questions({"bar_size": "", "quantity": None, "field_provenance": {}},
+                             {"evidence_text": "add #5 w/ 90 deg hook", "location": ""})
+    text = " ".join(bare)
+    for ask in ("bar size", "How many bars", "bar length", "hook or bend", "Where on the structure",
+                "approved change"):
+        assert ask in text, ask
+    full = _markup_questions({"bar_size": "#5", "quantity": 4, "dim_a": "0-9",
+                              "field_provenance": {"length": {"unused_calculation": "6-0"}}},
+                             {"evidence_text": "4 #5 W/ 90 DEG HOOK", "location": "pier"})
+    assert full == ["Is this markup an approved change to the issued drawing "
+                    "(who approved it, under which revision)?"]   # only the authority question

@@ -37,8 +37,10 @@ from src.rebar_calculator import generate_full_barlist
 ROUTED = json.loads((Path(__file__).parent / "fixtures" / "cage_xerox_1027"
                      / "routed_bar_takeoff_response.json").read_text())
 
+# Fabrication keys: always blank on a withheld row. estimated_cut_length is not
+# here — it carries the labelled ESTIMATE (owner decision, 2026-11-06).
 _CUT_KEYS = ("cut_length", "cut_length_final", "fabricator_cut_length",
-             "estimated_cut_length", "cut_length_raw", "length")
+             "cut_length_raw", "length")
 
 
 def _records(extracted):
@@ -46,11 +48,24 @@ def _records(extracted):
     return [r.model_dump() for r in convert_barlist_to_records(generate_full_barlist(out), "T", 1)]
 
 
+def _with_stated_lap(extracted, lap='1\'-0"'):
+    """The recorded read with a ring lap added as if the sheet printed one
+    (synthetic). The real sheet prints no lap, so its rings are withheld under
+    their own token (tests/test_ring_lap_safety.py); these tests are about the
+    vertical's bend, so the rings' lap is taken out of the way here."""
+    e = copy.deepcopy(extracted)
+    e["structures"][0]["cage_params"]["lap"] = lap
+    return e
+
+
+ROUTED_LAP = _with_stated_lap(ROUTED)
+
+
 def _verticals(hook_text: str | None):
     """Contract + payload for the cage verticals, with or without the printed hook."""
     dims = {"cage_depth_ft": 6.0, "hole_diameter_ft": 2.0, "vert_bar_size": "#5",
             "vert_count": 4, "ring_bar_size": "#3", "ring_spacing_in": 12.0,
-            "_provenance": {}}
+            "ring_lap_in": 12.0, "_provenance": {"ring_lap_in": "OBSERVED"}}
     if hook_text:
         dims["_ambiguities"] = [{"field": "vertical_end_hook", "class": "UNRESOLVED",
                                  "affects": ["verts"], "why": hook_text}]
@@ -97,13 +112,22 @@ def test_oct27_vertical_is_listed_without_a_cut_length():
     assert "J-HOOK" in v["needs_review_reason"]
     # and the engine's own number is still auditable in the payload
     assert v["classic_engine_row"]["row"]["length_in"] == 66.0
+    # the engine length is shown as an estimate, never a cut length, and says why
+    assert v["estimated_cut_length"] == "5-6"
+    assert "ESTIMATE / NOT FOR FABRICATION: 5-6" in v["needs_review_reason"]
+    assert "excludes the unmodelled" in v["needs_review_reason"] and "SHORTER" in v["needs_review_reason"]
 
 
 def test_rings_on_the_same_cage_still_ship_a_cut_length():
-    recs = _records(ROUTED)
+    recs = _records(ROUTED_LAP)
     rings = [r for r in recs if r["bar_size"] == "#3"]
     assert rings and all(r["cut_length"] for r in rings)
     assert not any(UNMODELLED_SHAPE_TOKEN in (r["needs_review_reason"] or "") for r in rings)
+    # As printed (no lap on the sheet) the rings are withheld for their OWN reason,
+    # never for the verticals' bend.
+    for r in (x for x in _records(ROUTED) if x["bar_size"] == "#3"):
+        assert UNMODELLED_SHAPE_TOKEN not in (r["needs_review_reason"] or "")
+        assert r["classic_engine_row"]["fabrication_withheld"]["token"] == "ring_lap_unconfirmed"
 
 
 # ── downstream consumers of length / cut_length ───────────────────────────────
@@ -135,9 +159,10 @@ def test_withheld_row_survives_barlist_csv_with_its_identity_and_evidence(tmp_pa
     assert v["Quantity"] == "4" and v["BarShape"] == "straight"      # not dropped
     assert "J-HOOK" in v["EvidenceText"]                             # evidence kept
     assert v["NeedsReview"] == "True" and UNMODELLED_SHAPE_TOKEN in v["NeedsReviewReason"]
-    for col in ("Length", "EstimatedCutLength", "FabricatorCutLength",
+    for col in ("Length", "FabricatorCutLength",
                 "CutLength", "CutLengthRaw", "CutLengthFinal", "DimB"):
         assert v[col] == "", col
+    assert v["EstimatedCutLength"] == "5-6" and "NOT FOR FABRICATION" in v["NeedsReviewReason"]
     # barlist.csv carries no weight column, so nothing is silently under-weighed
     assert not [c for c in v if "weight" in c.lower()]
 
@@ -153,7 +178,9 @@ def test_withheld_row_is_still_counted_in_the_html_barlist_piece_count():
 def test_classic_barlist_splits_settled_weight_from_withheld_weight(tmp_path):
     from src.bar_takeoff import convert_barlist_to_records
     from src.export import export_classic_barlist
-    out = apply_parametric_solvers(copy.deepcopy(ROUTED), None)
+    # Lap stated so the #3 rings are the settled steel this split is about (the
+    # unconfirmed-lap split is covered in tests/test_ring_lap_safety.py).
+    out = apply_parametric_solvers(copy.deepcopy(ROUTED_LAP), None)
     recs = convert_barlist_to_records(generate_full_barlist(out), "T", 1)
     assert export_classic_barlist(recs, tmp_path)
     s = json.loads((tmp_path / "classic_barlist.json").read_text())["structures"][0]

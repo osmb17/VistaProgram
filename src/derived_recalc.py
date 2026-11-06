@@ -34,7 +34,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
+from .cage_engine import SHOP_DEFAULT_TOKEN, UNMODELLED_SHAPE_TOKEN
 from .rebar_calculator import (
+    MARKUP_TOKEN,
     _bend_reduction_inches,
     _estimate_stirrup_90_bend_count,
     _estimate_truss_bend_count,
@@ -92,6 +94,13 @@ def recompute_derived(row: Dict[str, Any]) -> Dict[str, str]:
     cannot subtract a deduction from anything, and inventing one would be
     worse than leaving the row as extracted.
     """
+    # A deliberately withheld cut length is never derived, whoever calls this.
+    # The guard sits here, at the computation, so no caller can bypass it, and
+    # returns {} rather than blanks: blanks would be persisted as system-owned
+    # overrides on an ordinary bar-size correction.
+    if _cut_length_withheld(row):
+        return {}
+
     raw_text = _cell(row, "EstimatedCutLength") or _cell(row, "CutLengthRaw")
     cut_raw_in = _length_text_to_inches(raw_text)
     if cut_raw_in is None or cut_raw_in <= 0:
@@ -191,11 +200,81 @@ CUT_LENGTH_FIELDS = ("CutLength", "CutLengthRaw", "CutLengthFinal",
                      "EstimatedCutLength", "FabricatorCutLength")
 
 
+# The fields something could cut steel from. EstimatedCutLength is deliberately
+# absent: on a restricted row it is the labelled estimate, never a cut length.
+FABRICATION_FIELDS = ("CutLength", "CutLengthRaw", "CutLengthFinal", "FabricatorCutLength")
+ESTIMATE_LABEL = "ESTIMATE / NOT FOR FABRICATION"
+
+
 def _is_straight(row: Dict[str, Any]) -> bool:
     """No bends to deduct or develop: a straight bar's cut length is its length."""
     shape = _cell(row, "BarShape").lower()
     chart = _cell(row, "BendChartType").lower()
     return shape in ("", "straight") and chart in ("", "0", "straight")
+
+
+# PR #11 (cage ring-lap safety) withholds a ring's cut length under this token
+# when no lap is stated or verified. It is listed here as a string so either
+# merge order is safe: without it, a BarSize correction on that ring would
+# recompute CutLengthFinal from the stored estimate.
+RING_LAP_UNCONFIRMED_TOKEN = "ring_lap_unconfirmed"
+
+# NeedsReviewReason tokens meaning the pipeline withheld the cut length on purpose.
+WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
+                              RING_LAP_UNCONFIRMED_TOKEN)
+
+
+def _cut_length_withheld(row: Dict[str, Any]) -> bool:
+    """True when the pipeline deliberately withheld this row's cut length.
+
+    Such a row can LOOK straight (PR #3 writes an unmodelled J-hook vertical as
+    a `Str` row with BarShape "straight"), so `_is_straight` alone would turn a
+    revised length into its cut length and ship a straight bar with no hook.
+
+    The withholding tokens live in NeedsReviewReason (cage_engine.
+    UNMODELLED_SHAPE_TOKEN / SHOP_DEFAULT_TOKEN, rebar_calculator.MARKUP_TOKEN).
+    NeedsReview itself is not a safe signal: "Accept flagged" clears it while
+    the bend is still undetailed.
+    """
+    # All three stay withheld after a revision (engineering decision, 2026-11-05):
+    # a new length does not detail an unmodelled bend, accept a shop default,
+    # or turn handwritten markup into drawing evidence.
+    reason = _cell(row, "NeedsReviewReason")
+    return any(token in reason for token in WITHHELD_CUT_LENGTH_TOKENS)
+
+
+def fabrication_restricted(row: Dict[str, Any]) -> bool:
+    """Fabrication approval state, separate from review state.
+
+    True while the row carries a withholding token. "Accept flagged" clears
+    NeedsReview (the uncertainty is acknowledged) but never the token, and a
+    Revise can only change Length, never geometry or bend rules, so neither
+    releases the row for cutting.
+    """
+    return _cut_length_withheld(row)
+
+
+def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
+    """Derived fields whose STORED overrides must not be served for this row.
+
+    `row` is the pipeline's own row (barlist.csv). Before PR #9 a Revise of a
+    withheld row stored the revised length in every cut-length column; those
+    override rows outlive any code change. Every output that merges overrides
+    drops these fields so a stale value is never fabricated from. Nothing in
+    the database is changed.
+
+    Safe because every field here is in the API's DERIVED_FIELDS: a person can
+    never set one, so no human resolution is hidden by this.
+
+    DimB only on a straight row, where it is the bar length restated. On a bent
+    row DimB is a drawn leg and is served as usual.
+    """
+    if not _cut_length_withheld(row):
+        return frozenset()
+    fields = set(FABRICATION_FIELDS)            # the estimate is still served
+    if _is_straight(row):
+        fields.add("DimB")
+    return frozenset(fields)
 
 
 def derived_after_revision(
@@ -220,6 +299,22 @@ def derived_after_revision(
         return {}
     new_len_in = parse_revised_length(_cell(row, "Length"))    # the API validated it first
     present = [f for f in CUT_LENGTH_FIELDS if f in row]
+
+    if _cut_length_withheld(row):
+        # A restricted row: the customer's length becomes the best ESTIMATE, but a
+        # length alone does not detail a bend, accept a shop default or verify
+        # markup, so every fabrication field stays blank and the token stays.
+        out = {f: "" for f in present if f in FABRICATION_FIELDS and _cell(row, f)}
+        if _is_straight(row) and _cell(row, "DimB"):
+            out["DimB"] = ""                    # on a straight row DimB is the length restated
+        estimate = _format_inches_with_step(new_len_in, step_in=0.25)
+        if _length_text_to_inches(_cell(row, "EstimatedCutLength")) != new_len_in:
+            out["EstimatedCutLength"] = estimate
+        reason = _cell(row, "NeedsReviewReason")
+        if REVISION_PENDING_TOKEN not in reason:
+            out["NeedsReviewReason"] = f"{reason} {REVISION_PENDING_TOKEN}".strip()
+        out["NeedsReview"] = "True"
+        return out
 
     if not _is_straight(row):
         # Hooks, bends and legs were detailed for the drawn bar; a new length

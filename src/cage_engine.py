@@ -33,6 +33,8 @@ import io
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.ring_lap import RING_LAP_TOKEN  # a lapped ring whose lap nobody has stated or verified
+
 logger = logging.getLogger(__name__)
 
 PLAN_CODE = "CAGE_DRILLED_PIER"
@@ -51,7 +53,7 @@ PROVENANCE_CLASSES = (OBSERVED, INFERRED, COMPANY_STANDARD, UNRESOLVED)
 REQUIRED_FIELDS = ("cage_depth_ft", "hole_diameter_ft", "vert_bar_size", "vert_count", "ring_bar_size")
 # Dimension-bearing fields that carry source authority (src/dimension_authority.py).
 DIMENSION_FIELDS = ("cage_depth_ft", "hole_diameter_ft", "top_clear_in", "bot_clear_in", "cover_in",
-                    "ring_spacing_in")
+                    "ring_spacing_in", "ring_lap_in")
 
 # Template input names (vistadetail/engine/templates/cage.py, upstream v3.0).
 TEMPLATE_FIELDS = (
@@ -59,6 +61,7 @@ TEMPLATE_FIELDS = (
     "top_clear_in", "bot_clear_in", "cover_in", "transverse_type", "ring_bar_size",
     "ring_schedule", "ring_spacing_in", "spiral_end_turns", "top_zone_len_in",
     "top_zone_spacing_in", "brace_count", "brace_leg_in", "brace_type", "brace_step_factor",
+    "ring_lap_in",
 )
 
 _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "rule_cage_rack_braces"
@@ -175,6 +178,40 @@ def gate_approval(summary: Dict[str, Any], missing: List[Dict[str, Any]]) -> Dic
 # Contract
 # ---------------------------------------------------------------------------
 
+def _resolve_lap(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
+                 reading: Optional[Dict[str, Any]], governing: Dict[str, Dict[str, Any]], assume: Any) -> None:
+    """Decide the ring lap (src/ring_lap.py) and label it. Only a lap the drawing
+    states (OBSERVED) or a verified shop rule (COMPANY_STANDARD + rule_id) reaches
+    the engine as fact; anything else is UNRESOLVED and the ring's cut length is
+    withheld (fabrication_withheld). The engine then runs on its own placeholder
+    lap, so its number survives only as a labelled provisional estimate."""
+    from src.ring_lap import LAP_FIELD, resolve_ring_lap
+    od_in = float(inputs["hole_diameter_ft"]) * 12.0 - 2.0 * float(inputs.get("cover_in", _ASSUMABLE["cover_in"][0]))
+    if LAP_FIELD in inputs:
+        pv = provenance[LAP_FIELD]
+        if pv["class"] == OBSERVED or (pv["class"] == COMPANY_STANDARD and pv.get("rule_id")):
+            return
+        # A lap supplied without drawing evidence or a verified rule: kept as the
+        # engine input (it is what the provisional estimate shows) but never fact.
+        evidence = pv.get("evidence")
+        assume(LAP_FIELD, inputs[LAP_FIELD], UNRESOLVED, (_RINGS,),
+               f"ring lap {float(inputs[LAP_FIELD]):g}\" supplied as {pv['class']}, without drawing "
+               f"evidence or a verified shop rule")
+        provenance[LAP_FIELD]["evidence"] = evidence
+        return
+    reading = reading or {}
+    deferred = (governing.get("lap_splice") or {}).get("ref")
+    res = resolve_ring_lap([tuple(s) for s in reading.get("stated") or []], str(inputs.get("ring_bar_size") or ""),
+                           od_in, unvalued=reading.get("unvalued") or (), deferred_to=deferred)
+    if res["class"] == UNRESOLVED:
+        assume(LAP_FIELD, None, UNRESOLVED, (_RINGS,), res["why"])
+        provenance[LAP_FIELD]["evidence"] = res["evidence"]
+        return
+    inputs[LAP_FIELD] = res["lap_in"]
+    provenance[LAP_FIELD] = {"class": res["class"], "value": res["lap_in"], "evidence": res["evidence"],
+                             "value_origin": res["origin"], "rule_id": res["rule_id"]}
+
+
 def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     """
     Turn solver dims (+ optional ``_provenance`` / ``_evidence``) into the
@@ -246,6 +283,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
     if is_spiral and "spiral_end_turns" not in inputs:
         _assume(*_SPIRAL_TURNS)
+    if not is_spiral:
+        _resolve_lap(inputs, provenance, dims.pop("_ring_lap_reading", None), governing, _assume)
 
     if "top_zone_len_in" not in inputs and not str(inputs.get("ring_schedule") or "").strip():
         if has_conf:
@@ -257,6 +296,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
             inputs["top_zone_len_in"] = 0.0
             provenance["top_zone_len_in"] = {"class": INFERRED, "value": 0.0,
                                              "evidence": "no tighter top zone stated"}
+
+    if not is_spiral:
+        _flag_schedule_overrun(inputs, provenance, assumptions)
 
     # Missing governing detail: before the dimension-authority reasons (see rect contract).
     missing_details = mark_governing(governing, provenance, assumptions, (_VERTS, _RINGS, _BRACES))
@@ -283,6 +325,39 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         "provenance": provenance,
         "assumptions": assumptions,
     }
+
+
+def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
+                           assumptions: List[Dict[str, Any]]) -> None:
+    """Counted ring zones that run past the cage contradict the drawing.
+
+    The engine places a counted zone's full count whatever the cage length
+    (only the balance zone is fitted), so "(20) TIES @ 6\"" on a 5' pier would
+    place rings below the cage without a word. The run is the one the engine
+    uses: depth less the top and bottom clearances, stated or defaulted."""
+    sched = str(inputs.get("ring_schedule") or "").strip()
+    if not sched or inputs.get("cage_depth_ft") in (None, ""):
+        return
+    from vistadetail.engine.rules.cage_rules import RingScheduleError, _read_ring_schedule, ring_positions
+    try:
+        zones = _read_ring_schedule(sched).zones
+    except RingScheduleError:
+        return                                      # the engine reports an unreadable schedule itself
+
+    def _clear(field: str) -> float:
+        pv = provenance.get(field) or {}
+        v = inputs.get(field, pv.get("value"))
+        return float(v if v not in (None, "") else _ASSUMABLE[field][0])
+
+    run = float(inputs["cage_depth_ft"]) * 12 - _clear("top_clear_in") - _clear("bot_clear_in")
+    counted = [pos for pos, _, zi in ring_positions(zones, run) if zones[zi][0] is not None]
+    if counted and max(counted) > run + 1e-6:
+        why = (f"ring schedule \"{sched}\": the counted zones reach {max(counted):g}\" down, longer than the "
+               f"{run:g}\" cage run — the count, the spacing or the cage length is wrong")
+        assumptions.append({"field": "ring_schedule", "value": sched, "class": UNRESOLVED,
+                            "affects": [_RINGS], "why": why})
+        if "ring_schedule" in provenance:
+            provenance["ring_schedule"]["class"] = UNRESOLVED
 
 
 # ---------------------------------------------------------------------------
@@ -326,16 +401,25 @@ _UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook"}
 UNMODELLED_SHAPE_TOKEN = "printed_bend_not_modelled"
 
 
+def _lap_why(pv: Dict[str, Any]) -> str:
+    if pv.get("value") is not None:
+        return f"{float(pv['value']):g}\" given without drawing evidence or a verified rule"
+    return "not on the drawing, no verified shop rule"
+
+
 def fabrication_withheld(row: Any, provenance: Dict[str, Any],
-                         assumptions: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, str]]:
+                         assumptions: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Why this engine row must not be fabricated from as generated, or None.
 
-    Two cases, both of which keep the row and its shape visible so an estimator
-    can act on it, and both of which withhold the cut length:
+    Three cases, all of which keep the row and its shape visible so an estimator
+    can act on it, and all of which withhold the cut length:
 
     * the drawing prints a bend/hook on this bar that the engine's shape does
       not model (``_UNMODELLED_SHAPE_FIELDS``) — the engine length is short of
       the real bar, so publishing it would under-cut the steel;
+    * a lapped ring whose lap is UNRESOLVED (not on the drawing, no verified
+      shop rule; src/ring_lap.py) — the engine's placeholder lap is a
+      convention, not a fact, so its length is a provisional estimate only;
     * the row's existence rests on a COMPANY_STANDARD default (no drawing
       evidence, no approved rule) — it is a review item, not a drawing bar.
 
@@ -350,6 +434,16 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                     "why": f"{field}: the drawing prints a bend on this bar that the engine's shape "
                            f"does not include, so the engine length is short of the fabricated bar — "
                            f"cut length withheld until the bend is detailed"}
+    lap = provenance.get("ring_lap_in") or {}
+    if rule == _RINGS and getattr(row, "shape", "") == "Rng" and lap.get("class") == UNRESOLVED:
+        from src.ring_lap import provisional_note
+        od = getattr(row, "leg_o_in", None) or getattr(row, "leg_c_in", None)
+        return {"token": RING_LAP_TOKEN, "field": "ring_lap_in",
+                "provisional_length_in": getattr(row, "length_in", None),
+                "placeholder_lap_in": getattr(row, "leg_k_in", None),
+                "why": f"ring lap not confirmed ({_lap_why(lap)}); cut length withheld until the lap is "
+                       f"stated or a verified shop rule applies — "
+                       f"{provisional_note(getattr(row, 'length_in', None), getattr(row, 'leg_k_in', None), od)}"}
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
