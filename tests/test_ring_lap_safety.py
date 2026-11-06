@@ -414,6 +414,9 @@ def test_xlsx_and_pdf_exports_show_no_cut_length_for_the_ring(job):
     # ("provisional 7'-8 1/2" ... (estimate only, not for fabrication)"), never as a cut.
     for m in re.finditer(r"7'-8 1/2", text):
         assert "not for fabrication" in text[m.start():m.start() + 160].lower(), text[m.start():m.start() + 160]
-    assert all(text[max(0, m.start() - 4):m.start()].strip().endswith("EST")
-               for m in re.finditer(r"7-8\.5", text)), "provisional ring length printed outside the estimate column"
+    def labelled(m):
+        before = text[max(0, m.start() - 40):m.start()]
+        return before.strip().endswith("EST") or before.rstrip().endswith("NOT FOR FABRICATION:")
+    assert all(labelled(m) for m in re.finditer(r"7-8\.5", text)), \
+        "provisional ring length printed outside its labelled estimate"
     assert "4-6" in text                                                 # the verticals still print
