@@ -4131,6 +4131,12 @@ def _withheld_estimate_basis(withheld: Dict[str, Any], shape: str) -> str:
     if token == _UNMODELLED:
         return (f"the engine length; it excludes the unmodelled {field} hook "
                 f"length and any bend deduction, so it may be SHORTER than the fabricated bar")
+    if token == "unverified_dimension":
+        # PR #18 (rectangular cages): the engine length rests on dimensions that
+        # are not verified (an unaccepted markup, a missing referenced detail).
+        fields = ", ".join(withheld.get("fields") or [field])
+        return (f"the engine length built on unverified dimensions ({fields}); "
+                f"it may change once they are verified")
     if token == "ring_lap_unconfirmed":
         # PR #11: no lap stated on the drawing and no verified shop rule.
         return ("the engine's provisional ring length with its placeholder lap; the lap is not stated "

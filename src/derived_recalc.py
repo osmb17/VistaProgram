@@ -218,10 +218,15 @@ def _is_straight(row: Dict[str, Any]) -> bool:
 # merge order is safe: without it, a BarSize correction on that ring would
 # recompute CutLengthFinal from the stored estimate.
 RING_LAP_UNCONFIRMED_TOKEN = "ring_lap_unconfirmed"
+# PR #18 (rectangular cages): a vertical or tie whose cut length is built on an
+# unaccepted markup, a dimension deferred to a missing detail, or an otherwise
+# UNRESOLVED dimension (src/rect_cage_engine.UNVERIFIED_DIMENSION_TOKEN). A new
+# length does not verify those dimensions, so a revision must not release it.
+UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
 
 # NeedsReviewReason tokens meaning the pipeline withheld the cut length on purpose.
 WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
-                              RING_LAP_UNCONFIRMED_TOKEN)
+                              RING_LAP_UNCONFIRMED_TOKEN, UNVERIFIED_DIMENSION_TOKEN)
 
 
 def _cut_length_withheld(row: Dict[str, Any]) -> bool:

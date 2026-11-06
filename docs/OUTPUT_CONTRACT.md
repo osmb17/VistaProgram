@@ -1,7 +1,9 @@
 # Vista Rebar Estimator — Output Contract
 
-**Version:** 1.2 (2026-11-03: additive `fabrication_withheld` + weight split in
-`classic_barlist.json`; no existing column, type or path changed)
+**Version:** 1.3 (2026-11-06: additive `unverified_dimension` withholding token and
+optional `fields` list for rectangular cage rows; 1.2 2026-11-03: additive
+`fabrication_withheld` + weight split in `classic_barlist.json`; no existing column,
+type or path changed)
 **Status:** FROZEN — do not change column names, types, or file paths without bumping version and updating consumers (web app, regression scorer, review dashboard).
 
 This document defines every artifact the pipeline writes per job. The web app and any downstream tooling must consume these files exactly as specified here. prretty much a big legend of what you get
@@ -97,6 +99,7 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
 - `spacing_was_bar_length` — the model put a stated bar length (`66" LONG`) in the spacing field; spacing cleared, not guessed
 - `ring_lap_unconfirmed` — a lapped cage ring/tie whose lap is neither on the drawing nor covered by a verified shop rule (`src/ring_lap.py`); cut length withheld, the calculated value kept only as a provisional estimate
+- `unverified_dimension` — a rectangular cage vertical or tie whose cut length is built from a dimension that is an unaccepted markup / conflict, deferred to a referenced detail not in hand, or otherwise UNRESOLVED (`src/rect_cage_engine.py`); cut length withheld, the engine length kept only as a labelled estimate
 
 ---
 
@@ -119,17 +122,21 @@ Cnstruct/RebarGenerator barlist losslessly; `barlist.csv` keeps its v1.0 columns
                          notes,ref,source_rule,review_flag,rule_mark>,
                 "legs": {a..r: {"in","fmt"}}, "length", "weight_lb", "bend_dims_required",
                 "assumptions", "needs_review", "review_reasons",
-                "fabrication_withheld": null | {"token","field","why"[,"provisional_length_in","placeholder_lap_in"]}}],
+                "fabrication_withheld": null | {"token","field","why"[,"fields"][,"provisional_length_in","placeholder_lap_in"]}}],
     "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb"}]}
 ```
 
 `fabrication_withheld` (added 2026-11-03, additive) names why a row carries no cut
 length in `barlist.csv`: `shop_default_not_on_drawing` (the row exists only because of
-a shop default) or `printed_bend_not_modelled` (the drawing prints a bend the engine's
-shape does not build, so the engine length is short of the real bar) or, since
-2026-11-06, `ring_lap_unconfirmed` (a lapped ring whose lap is not on the drawing and
-no verified shop rule covers it; the engine ran on its placeholder lap, reported as
-`placeholder_lap_in`, and `provisional_length_in` is an estimate only). Such a row keeps
+a shop default), `printed_bend_not_modelled` (the drawing prints a bend the engine's
+shape does not build, so the engine length is short of the real bar),
+`ring_lap_unconfirmed` (since 2026-11-06: a lapped ring whose lap is not on the drawing
+and no verified shop rule covers it; the engine ran on its placeholder lap, reported as
+`placeholder_lap_in`, and `provisional_length_in` is an estimate only) or
+`unverified_dimension` (added 2026-11-06, rectangular cages only: a dimension the cut
+length is built from is an unaccepted markup / unverified revision / conflict, is
+deferred to a referenced detail that is not in hand, or is otherwise UNRESOLVED; `field`
+is the first such dimension and `fields` lists them all). Such a row keeps
 its mark, size, qty, shape, legs and evidence; only its cut-length columns are blank —
 and for a straight row `DimB` too, since that column restates the length.
 `total_weight_lb` keeps its v1.1 meaning (every engine row) and now equals

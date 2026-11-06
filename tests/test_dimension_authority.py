@@ -109,7 +109,10 @@ def test_g07_red_markup_is_observed_markup_unresolved_and_not_approval_ready():
     assert da["approval_ready"] is False and "cage_length_ft" in da["blocking"]
     for r in by.values():                                               # every row flagged, math unchanged
         assert r.needs_review and "unresolved: cage_length_ft" in r.needs_review_reason
-    assert v.cut_length_final == "4-9" and by["400"].quantity == "7"
+    # The engine's numbers stay in the payload; the markup length (and the clears
+    # deferred to 1/S3.1) are not offered as a cut length (2026-11-06).
+    assert v.classic_engine_row["row"]["length_in"] == 57.0 and by["400"].quantity == "7"
+    assert v.cut_length_final is None and v.classic_engine_row["fabrication_withheld"]["token"] == "unverified_dimension"
 
 
 def test_g07_design_value_beats_the_markup():
@@ -117,7 +120,12 @@ def test_g07_design_value_beats_the_markup():
                            "candidates": [MARKUP_5_3]})
     pv = by["S600"].classic_engine_row["provenance"]["cage_length_ft"]
     assert (pv["authority"], pv["value"], len(pv["candidates"])) == (DESIGN, 5.0, 2)
-    assert by["S600"].cut_length_final == "4-6"                          # 60 - 3 - 3
+    v = by["S600"]
+    assert v.classic_engine_row["row"]["length_in"] == 54.0              # 60 - 3 - 3
+    # The design length governs, but G07's end clears are deferred to the missing
+    # 1/S3.1, so the verticals still carry no cut length (2026-11-06).
+    w = v.classic_engine_row["fabrication_withheld"]
+    assert v.cut_length_final is None and w["field"] == "top_clear_in" and "cage_length_ft" not in w["fields"]
 
 
 def test_g07_conflicting_lengths_produce_no_fabrication_rows():
@@ -142,7 +150,8 @@ def test_g07_locked_fixture_maps_its_markup_evidence_to_markup_authority():
     v = by["S600"]
     pv = v.classic_engine_row["provenance"]["cage_length_ft"]
     assert (pv["class"], pv["authority"], pv["resolution"]) == ("OBSERVED", MARKUP, UNRESOLVED)
-    assert v.cut_length_final == "4-9" and by["400"].classic_engine_row["row"]["length_in"] == 102.0
+    assert v.classic_engine_row["row"]["length_in"] == 57.0 and by["400"].classic_engine_row["row"]["length_in"] == 102.0
+    assert v.cut_length_final is None                                   # markup length: withheld (2026-11-06)
     assert v.classic_engine_row["dimension_authority"]["approval_ready"] is False
 
 
