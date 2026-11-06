@@ -213,8 +213,15 @@ def _is_straight(row: Dict[str, Any]) -> bool:
     return shape in ("", "straight") and chart in ("", "0", "straight")
 
 
+# PR #11 (cage ring-lap safety) withholds a ring's cut length under this token
+# when no lap is stated or verified. It is listed here as a string so either
+# merge order is safe: without it, a BarSize correction on that ring would
+# recompute CutLengthFinal from the stored estimate.
+RING_LAP_UNCONFIRMED_TOKEN = "ring_lap_unconfirmed"
+
 # NeedsReviewReason tokens meaning the pipeline withheld the cut length on purpose.
-WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN)
+WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
+                              RING_LAP_UNCONFIRMED_TOKEN)
 
 
 def _cut_length_withheld(row: Dict[str, Any]) -> bool:
