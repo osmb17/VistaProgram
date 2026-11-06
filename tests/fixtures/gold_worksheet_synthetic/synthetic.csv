@@ -1,0 +1,4 @@
+family_id,label,size,qty,shape,evidence,origin,scorable,drawing_page,barlist_page,mark,length,legs,spacing,mat,direction,drawing_ref,barlist_row,allowance_bars,allowance_why,note
+F01,synthetic verticals,#5,6,Str,"'6 #5 VERT' (synthetic)",DRAWING,family size qty shape length,1,1,,4-0,,,,vertical,synthetic section,line 1,,,
+F02,synthetic rings,#3,9,Rng,"'#3 TIES @ 12 OC' (synthetic)",DRAWING,family size qty shape spacing,1,1,,5-3,,12,,horizontal,synthetic section,line 2,,,
+F03,synthetic shop rack bars,#4,2,U,"not drawn; shop practice (synthetic)",ESTIMATOR_ALLOWANCE,family size,1,2,,3-5,A=1-0;B=1-5,,,,,line 3,2,"estimator adds 2 rack bars per cage by shop practice",

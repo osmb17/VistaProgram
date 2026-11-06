@@ -36,6 +36,10 @@ _SHAPE = {"straight": "str", "str": "str", "": "str", "0": "str", "u": "u", "u_b
           "hooked2": "u", "l": "l", "l_bar": "l", "right_angle": "l", "hooked1": "l", "standee": "standee",
           "s": "standee", "bent_type_27": "standee", "closed": "closed", "rect": "closed", "stirrup": "closed",
           "closed_tie": "closed", "tie": "closed", "circular_hoop": "ring", "ring": "ring", "hoop": "ring",
+          # "Rng" is the Classic/RebarGenerator token for a ring (cage_engine._SHAPE_MAP,
+          # success_regression cases). Without it a circular-cage gold written in Classic
+          # tokens canonicalizes to "rng" and silently never pairs on shape.
+          "rng": "ring",
           "spiral": "spiral", "spi": "spiral", "continuous_spiral": "spiral",
           "bent_type_11": "c", "c": "c"}
 
