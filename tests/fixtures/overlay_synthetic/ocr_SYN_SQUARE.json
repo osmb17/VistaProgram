@@ -1,0 +1,111 @@
+{
+ "ocr_engine": "synthetic (exact drawn text boxes; no OCR engine)",
+ "ocr_args": "n/a",
+ "raster": "page_SYN_SQUARE.png",
+ "raster_sha256": "d3ac4609ee95b2e1fa0c76e3d8770aea016bb2eaab6f42ab559e4c66cbac6950",
+ "frame": {
+  "frame_id": "page_1:raster",
+  "width": 2481,
+  "height": 3508,
+  "space": "PAGE_RASTER_PIXELS",
+  "parent": {
+   "frame_id": "page_1:pdf",
+   "width": 595.2760009765625,
+   "height": 841.8900146484375,
+   "space": "PAGE_PDF_POINTS",
+   "parent": null,
+   "scale_x": 1.0,
+   "scale_y": 1.0,
+   "offset_x": 0.0,
+   "offset_y": 0.0,
+   "source": ""
+  },
+  "scale_x": 0.23993389801554313,
+  "scale_y": 0.23999145229430943,
+  "offset_x": 0.0,
+  "offset_y": 0.0,
+  "source": ""
+ },
+ "words": [
+  {
+   "text": "SECTION",
+   "box": [
+    1360,
+    1029,
+    1503,
+    1053
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "A",
+   "box": [
+    1521,
+    1029,
+    1543,
+    1053
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "#4",
+   "box": [
+    560,
+    1389,
+    599,
+    1413
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "CLOSED",
+   "box": [
+    617,
+    1389,
+    749,
+    1413
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "STIRRUPS",
+   "box": [
+    767,
+    1389,
+    922,
+    1413
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "@",
+   "box": [
+    560,
+    1440,
+    589,
+    1467
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "12\"",
+   "box": [
+    607,
+    1437,
+    659,
+    1463
+   ],
+   "conf": 91.0
+  },
+  {
+   "text": "O.C.",
+   "box": [
+    677,
+    1439,
+    741,
+    1463
+   ],
+   "conf": 91.0
+  }
+ ]
+}

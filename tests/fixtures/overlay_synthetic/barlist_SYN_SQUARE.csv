@@ -1,0 +1,4 @@
+JobID,PageNumber,StructureKey,StructureLabel,BarMark,BarSize,Quantity,BarShape,BendChartType,Length,Location,Description,NeedsReview,NeedsReviewReason,EvidenceText,BBox
+SYN_SQUARE,1,page_1,Synthetic cage,200,#4,9,closed_tie,,,synthetic,synthetic test row,False,,"#4 CLOSED STIRRUPS @ 12"" O.C.",
+SYN_SQUARE,1,page_1,Synthetic cage,201,#4,2,u_bar,,,synthetic,synthetic test row,False,,synthetic lifting hoop,
+SYN_SQUARE,1,page_1,Synthetic cage,S200,#6,8,straight,,,synthetic,synthetic test row,False,,8 #6 VERT (synthetic),

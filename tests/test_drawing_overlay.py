@@ -1,8 +1,9 @@
 """
 PRO drawing-overlay prototype (src/drawing_overlay.py, src/overlay_viewer.py).
 
-Offline: recorded OCR words + the page raster rendered from the unchanged
-customer PDF. No LLM, no network, no tesseract needed.
+Offline, on SYNTHETIC sheets (tools/make_synthetic_overlay_fixtures.py): invented
+drawings that put the tracer through the cases it met on the real G06/G07 scans,
+which are confidential and kept out of Git. No LLM, no network, no tesseract.
 """
 import json
 import hashlib
@@ -18,7 +19,7 @@ from src.drawing_overlay import (APPROXIMATE, MODEL_BBOX_ONLY, OCR_PARTIAL, OCR_
                                  trace_leader)
 from src.overlay_viewer import render_overlay_html
 
-FX = Path(__file__).parent / "fixtures" / "overlay_g06_g07"
+FX = Path(__file__).parent / "fixtures" / "overlay_synthetic"
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -51,44 +52,44 @@ def _near(p, q, tol):
 
 # --- evidence ---------------------------------------------------------------
 
-def test_g06_two_vertical_callouts_found_by_ocr_not_by_window():
-    words, _, _ = _load("G06")
+def test_two_vertical_callouts_found_by_ocr_not_by_window():
+    words, _, _ = _load("SYN_ROUND")
     occ = find_callouts(words, ["VERTICAL", "REBAR"])
     assert len(occ) == 2                                  # TOP VIEW + section (TYP.)
     top, sec = occ
-    assert top["status"] == OCR_PARTIAL and top["missing"] == ["VERTICAL"]   # scan too poor; not filled in
+    assert top["status"] == OCR_PARTIAL and top["missing"] == ["VERTICAL"]   # printed too faint; not filled in
     assert sec["status"] == OCR_VERIFIED
 
 
 def test_model_row_bbox_is_recorded_and_flagged_when_it_misses_the_callout():
-    a = [x for x in _ann("G06") if x["family"] == "vertical"]
+    a = [x for x in _ann("SYN_ROUND") if x["family"] == "vertical"]
     mb = a[0]["evidence"]["model_row_bbox"]
-    assert mb["xywh"] == [925, 505, 100, 40]             # Opus 5.5 r2 read, as returned
-    assert mb["agrees_with_ocr"] is False                 # not in page-raster pixels (see report: ~0.65 scale)
+    assert mb["xywh"] == [600, 300, 100, 40]             # as the spec records it, never adjusted
+    assert mb["agrees_with_ocr"] is False                 # it does not land on either callout
 
 
 def test_missing_ocr_gives_no_arrow():
-    words, gray, geom = _load("G06")
+    words, gray, geom = _load("SYN_ROUND")
     spec = CalloutSpec(id="X", family="x", label="x", evidence_text="NOT ON PAGE", ocr_tokens=["ZZZQQ"],
                        row_size="#4", row_shapes=["Str"], model_row_bbox=[10, 10, 5, 5])
-    (a,) = build_annotations([spec], _rows("G06"), words, gray, geom)
+    (a,) = build_annotations([spec], _rows("SYN_ROUND"), words, gray, geom)
     assert a["evidence"]["status"] == MODEL_BBOX_ONLY
     assert a["placement"]["status"] == UNRESOLVED and "point_px" not in a["placement"]
 
 
 # --- placement --------------------------------------------------------------
 
-# Where the drafter's leaders end (read off the raster when the fixture was
-# recorded; tolerance ~4 pt). These pin the tracer, they do not feed it.
+# Where the synthetic sheets' leaders end, as DRAWN by the generator (the edge
+# of the target ink; tolerance ~4 pt). These pin the tracer, they do not feed it.
 LEADER_ENDS = {
-    "G06-VERT-1": (1350, 814),   # a vertical-bar dot on the TOP VIEW bar circle
-    "G06-VERT-2": (1073, 1810),  # the left vertical bar line in the section
-    "G06-SPI-1": (1344, 858),    # the spiral circle in TOP VIEW
-    "G07-TIE-1": (1624, 862),    # arrowhead at the stirrup, SECTION A
+    "SYN_ROUND-VERT-1": (1128, 1000),   # left edge of the left vertical-bar dot, TOP VIEW
+    "SYN_ROUND-VERT-2": (1410, 2006),   # right edge of the right vertical bar, SECTION
+    "SYN_ROUND-SPI-1": (1466, 858),     # outer edge of the heavy spiral, TOP VIEW
+    "SYN_SQUARE-TIE-1": (1150, 1401),   # base of the arrowhead at the closed tie
 }
 
 
-@pytest.mark.parametrize("job", ["G06", "G07"])
+@pytest.mark.parametrize("job", ["SYN_ROUND", "SYN_SQUARE"])
 def test_arrows_follow_drawn_leaders_and_are_marked_approximate(job):
     for a in _ann(job):
         pl = a["placement"]
@@ -102,17 +103,17 @@ def test_arrows_follow_drawn_leaders_and_are_marked_approximate(job):
 
 
 def test_turns_note_without_readable_first_line_stays_unresolved():
-    spi = [a for a in _ann("G06") if a["family"] == "spiral"]
+    spi = [a for a in _ann("SYN_ROUND") if a["family"] == "spiral"]
     assert [a["placement"]["status"] for a in spi] == [APPROXIMATE, UNRESOLVED]
 
 
 def test_trace_refuses_blank_area():
-    _, gray, _ = _load("G06")
+    _, gray, _ = _load("SYN_ROUND")
     assert trace_leader(gray, (200, 3000, 400, 3040))["status"] == UNRESOLVED
 
 
 def test_evidence_and_placement_coordinates_are_separate_and_in_pdf_points():
-    for a in _ann("G06") + _ann("G07"):
+    for a in _ann("SYN_ROUND") + _ann("SYN_SQUARE"):
         ev, pl = a["evidence"], a["placement"]
         if "point_pt" not in pl:
             continue
@@ -125,7 +126,7 @@ def test_evidence_and_placement_coordinates_are_separate_and_in_pdf_points():
 # --- links ------------------------------------------------------------------
 
 def test_each_family_links_to_exactly_one_barlist_row():
-    for job in ("G06", "G07"):
+    for job in ("SYN_ROUND", "SYN_SQUARE"):
         rows = _rows(job)
         for a in _ann(job):
             assert a["barlist_link"]["status"] == "LINKED"
@@ -139,15 +140,15 @@ def test_ambiguous_row_match_is_not_resolved():
 
 
 def test_expected_rows_are_the_linked_ones():
-    marks = {a["family"]: a["barlist_link"]["row"]["mark"] for a in _ann("G06") + _ann("G07")}
-    assert marks == {"vertical": "S400", "spiral": "400", "closed_tie": "400"}
-    assert {a["barlist_link"]["row"]["qty"] for a in _ann("G06") if a["family"] == "vertical"} == {"18"}
+    marks = {a["family"]: a["barlist_link"]["row"]["mark"] for a in _ann("SYN_ROUND") + _ann("SYN_SQUARE")}
+    assert marks == {"vertical": "S100", "spiral": "100", "closed_tie": "200"}
+    assert {a["barlist_link"]["row"]["qty"] for a in _ann("SYN_ROUND") if a["family"] == "vertical"} == {"12"}
 
 
 def test_rows_are_displayed_not_recomputed():
     from src.drawing_overlay import _CSV_VIEW
-    rows = _rows("G06")
-    for a in _ann("G06"):
+    rows = _rows("SYN_ROUND")
+    for a in _ann("SYN_ROUND"):
         r = rows[a["barlist_link"]["row_index"]]
         for k, col in _CSV_VIEW:
             assert a["barlist_link"]["row"][k] == r[col]
@@ -155,13 +156,14 @@ def test_rows_are_displayed_not_recomputed():
 
 # --- original PDF + viewer --------------------------------------------------
 
-@pytest.mark.parametrize("job", ["G06", "G07"])
+@pytest.mark.parametrize("job", ["SYN_ROUND", "SYN_SQUARE"])
 def test_viewer_embeds_original_pdf_unchanged(job, tmp_path):
     import base64
     import re
-    pdf = REPO.parent / "blind_tests" / job / "drawing.pdf"
-    if not pdf.exists():
-        pytest.skip("blind_tests package not next to the repo")
+    # A PDF of the synthetic sheet, made here: the check is that the viewer embeds
+    # the source PDF byte-for-byte and never modifies it, whatever the PDF is.
+    pdf = tmp_path / f"{job}.pdf"
+    Image.open(FX / f"page_{job}.png").convert("L").save(pdf, resolution=300.0)
     before = hashlib.sha256(pdf.read_bytes()).hexdigest()
     words, gray, geom = _load(job)
     doc = {"job": job, "source_pdf": {"page_size_pt": [geom.pdf_w, geom.pdf_h]}, "annotations": _ann(job),

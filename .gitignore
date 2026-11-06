@@ -17,3 +17,7 @@ data/vision/baseline20/*
 **/.DS_Store
 standards/
 *.pdf
+
+# Real G06/G07 drawing-overlay fixtures (page rasters, OCR of the drawing, project-derived
+# barlists). Confidential: private backup only. Tests use tests/fixtures/overlay_synthetic/.
+tests/fixtures/overlay_g06_g07/

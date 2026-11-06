@@ -5,8 +5,10 @@ Build the PRO drawing-overlay prototype for G06 / G07 (read-only).
 Inputs (none are modified; their hashes are checked before and after):
   * customer PDFs            ../blind_tests/G06|G07/drawing.pdf
   * barlist rows             an existing run's barlist.csv (default: the recorded copies)
-  * page raster + OCR words  tests/fixtures/overlay_g06_g07/ (recorded; no tesseract needed)
-  * callout spec             tests/fixtures/overlay_g06_g07/spec.json
+  * page raster + OCR words  --fixtures DIR (recorded; no tesseract needed)
+  * callout spec             --fixtures DIR/spec.json
+    The real G06/G07 fixtures are confidential and never in Git: DIR defaults to
+    $CNSTRUCT_OVERLAY_FIXTURES, else ../_private_backups/overlay_g06_g07_from_557ae96.
 
 Outputs (new files only):
   <out>/overlay_G06.json, <out>/overlay_G07.json   vista_overlay.v0 annotation layers
@@ -18,6 +20,7 @@ No LLM calls. Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import hashlib
 import json
 import sys
@@ -33,7 +36,7 @@ from src.drawing_overlay import (CalloutSpec, PageGeom, build_annotations, load_
                                  overlay_document)
 from src.overlay_viewer import write_overlay_html  # noqa: E402
 
-FX = REPO / "tests" / "fixtures" / "overlay_g06_g07"
+PRIVATE_FX = REPO.parent / "_private_backups" / "overlay_g06_g07_from_557ae96"
 
 
 def _sha(p: Path) -> str:
@@ -45,7 +48,12 @@ def main() -> int:
     ap.add_argument("--rows", action="append", default=[], help="JOB=path to an existing run's barlist.csv (read-only)")
     ap.add_argument("--blind", default=str(REPO.parent / "blind_tests"))
     ap.add_argument("--out", default=str(REPO / "out" / "overlay_prototype"))
+    ap.add_argument("--fixtures", default=os.environ.get("CNSTRUCT_OVERLAY_FIXTURES", str(PRIVATE_FX)),
+                    help="private G06/G07 fixtures (raster, OCR, spec); never committed")
     a = ap.parse_args()
+    FX = Path(a.fixtures)
+    if not (FX / "spec.json").exists():
+        raise SystemExit(f"no private overlay fixtures at {FX} (they are kept out of Git; see --fixtures)")
     rows_src = dict(r.split("=", 1) for r in a.rows)
     spec = json.loads((FX / "spec.json").read_text())
     out = Path(a.out)

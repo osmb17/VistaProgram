@@ -1,0 +1,80 @@
+{
+ "SYN_ROUND": {
+  "model_bbox_source": "synthetic: a model row_bbox deliberately off the callout",
+  "callouts": [
+   {
+    "id": "SYN_ROUND-VERT",
+    "family": "vertical",
+    "label": "Vertical cage bars",
+    "evidence_text": "VERTICAL REBAR 12#4",
+    "ocr_tokens": [
+     "VERTICAL",
+     "REBAR"
+    ],
+    "row_size": "#4",
+    "row_shapes": [
+     "straight"
+    ],
+    "model_row_bbox": [
+     600,
+     300,
+     100,
+     40
+    ]
+   },
+   {
+    "id": "SYN_ROUND-SPI",
+    "family": "spiral",
+    "label": "Continuous spiral",
+    "evidence_text": "SPIRAL #4 @ 3\" PITCH; 1 1/2 TURNS TOP AND BOTTOM OF SPIRAL",
+    "ocr_tokens": [
+     "SPIRAL",
+     "#4"
+    ],
+    "anchor_tokens": [
+     "SPIRAL"
+    ],
+    "row_size": "#4",
+    "row_shapes": [
+     "spiral"
+    ],
+    "model_row_bbox": [
+     620,
+     360,
+     85,
+     40
+    ]
+   }
+  ]
+ },
+ "SYN_SQUARE": {
+  "model_bbox_source": "synthetic: a model row_bbox deliberately off the callout",
+  "callouts": [
+   {
+    "id": "SYN_SQUARE-TIE",
+    "family": "closed_tie",
+    "label": "Closed stirrups (ties)",
+    "evidence_text": "#4 CLOSED STIRRUPS @ 12\" O.C.",
+    "ocr_tokens": [
+     "#4",
+     "CLOSED",
+     "STIRRUPS"
+    ],
+    "anchor_tokens": [
+     "CLOSED",
+     "STIRRUPS"
+    ],
+    "row_size": "#4",
+    "row_shapes": [
+     "closed_tie"
+    ],
+    "model_row_bbox": [
+     300,
+     300,
+     362,
+     30
+    ]
+   }
+  ]
+ }
+}

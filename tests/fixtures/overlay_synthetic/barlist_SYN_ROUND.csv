@@ -1,0 +1,4 @@
+JobID,PageNumber,StructureKey,StructureLabel,BarMark,BarSize,Quantity,BarShape,BendChartType,Length,Location,Description,NeedsReview,NeedsReviewReason,EvidenceText,BBox
+SYN_ROUND,1,page_1,Synthetic cage,100,#4,1,spiral,,,synthetic,synthetic test row,False,,"SPIRAL #4 @ 3"" PITCH",
+SYN_ROUND,1,page_1,Synthetic cage,101,#4,2,u_bar,,,synthetic,synthetic test row,False,,synthetic lifting hoop,
+SYN_ROUND,1,page_1,Synthetic cage,S100,#4,12,straight,,,synthetic,synthetic test row,False,,VERTICAL REBAR 12#4,
