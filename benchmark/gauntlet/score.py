@@ -71,6 +71,9 @@ def _mat_pref(location: Any, text: str) -> Optional[str]:
     return mat_of(str(location or "")) or mat_of(text)
 
 
+_PRED_DIRECTIONS = ("transverse", "longitudinal")   # everything dir_of can return
+
+
 def dir_of(text: str) -> Optional[str]:
     t = text.lower()
     if re.search(r"transv|short", t):
@@ -277,7 +280,11 @@ def _pair_cost(g, p) -> Optional[float]:
         c += 50
     if g["mat"] and p["mat"] and g["mat"] != p["mat"] and g["mat"] != "both":
         c += 20
-    if g["direction"] and p["direction"] and g["direction"] != p["direction"]:
+    # Only a direction the prediction side can express may steer pairing. dir_of()
+    # emits transverse/longitudinal only; a gold "vertical" (cage verticals, wall
+    # verts) could never match, so it used to charge every directional row +10 and
+    # hand the family to a row with no direction at all (G06: a lengthless brace).
+    if g["direction"] in _PRED_DIRECTIONS and p["direction"] and g["direction"] != p["direction"]:
         c += 10
     glen, plen = like_for_like_lengths(g, p)
     if glen and plen:

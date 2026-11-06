@@ -165,18 +165,42 @@ def _direct_preds(spec) -> Dict[str, Any]:
         from src.parametric_dispatcher import apply_parametric_solvers
         from src.rebar_calculator import generate_full_barlist
         from src.bar_takeoff import convert_barlist_to_records
-        fn = {"CALTRANS_D89A": "src.caltrans_headwall.solve_d89a_headwall", "CAGE_DRILLED_PIER": "src.caltrans_cage.solve_cage"}.get(spec["plan_code"])
+        from .common import cage_contract, refusal_missing
+        fn = {"CALTRANS_D89A": "src.caltrans_headwall.solve_d89a_headwall", "CAGE_DRILLED_PIER": "src.caltrans_cage.solve_cage",
+              "CAGE_RECTANGULAR": "src.rect_cage_engine.solve_rectangular_cage"}.get(spec["plan_code"])
         import importlib
         mod, f = fn.rsplit(".", 1)
-        sig = inspect.signature(getattr(importlib.import_module(mod), f))
-        names = list(sig.parameters)
         inputs = dict(spec.get("direct_inputs") or {})
+        contract = cage_contract(spec["plan_code"])
+        if contract:
+            # Cage engines take one dims dict, so their signature names nothing: the
+            # contract is the engine's own field list. Unknown names are refused, never
+            # dropped (a misspelt optional fact would otherwise run on a shop default).
+            names = list(contract[0])
+            unknown = sorted(k for k in inputs if k not in names)
+            if unknown:
+                return {"kind": "cage engine contract", "template": fn, "template_inputs": names,
+                        "inputs_used": inputs, "inputs_defaulted": [], "preds": [], "n_callouts": 0,
+                        "not_expressible": [], "matches_dane_golden": None, "status": INPUT_MISSING,
+                        "unknown_inputs": unknown, "missing_inputs": []}
+        else:
+            names = list(inspect.signature(getattr(importlib.import_module(mod), f)).parameters)
         defaults_used = [n for n in names if n not in inputs]
         struct = {"structure_label": spec.get("label") or spec["plan_code"], "structure_ref": "P", "page_number": 1,
                   "caltrans_params": {"plan_code": spec["plan_code"], **inputs},
                   "dimensions": dict(spec.get("direct_dims") or {}), "rebar_callouts": []}
         out = apply_parametric_solvers({"job_id": "gauntlet_vtc", "structures": [struct]}, None)
         dispatched = list(out["structures"][0].get("rebar_callouts") or [])
+        refusal = out["structures"][0].get("engine_refusal") or {}
+        if refusal and not dispatched:
+            # The engine refused these inputs and production records why. That is an
+            # input-contract outcome to name, not an extraction accuracy failure.
+            reason = str(refusal.get("reason") or "")
+            return {"kind": "cage engine contract" if contract else "Caltrans solver", "template": fn,
+                    "template_inputs": names, "inputs_used": inputs, "inputs_defaulted": defaults_used,
+                    "preds": [], "n_callouts": 0, "not_expressible": [], "matches_dane_golden": None,
+                    "status": INPUT_MISSING, "unknown_inputs": [], "missing_inputs": refusal_missing(reason),
+                    "engine_refusal_reason": reason}
         barlist = generate_full_barlist(copy.deepcopy(out))
         recs = [r.model_dump() for r in convert_barlist_to_records(copy.deepcopy(barlist), "gauntlet_vtc", 1)]
         preds = [S._pred(r) for r in recs]
