@@ -4,8 +4,8 @@
   "revendored": "2026-10-08",
   "purpose": "Cage Phase 1: PRO routes CAGE_DRILLED_PIER to the validated Classic Circular Cage engine",
   "byte_identical_files": {
-    "vistadetail/engine/templates/cage.py": "e020e1e1dd46e20facbcf4819e0b7d7e29fc91ebdac56c802fec32e1b25381dc",
-    "vistadetail/engine/rules/cage_rules.py": "441172dc141022399fc5efb7677179a883d52589404d073f69552eee8dcee278",
+    "vistadetail/engine/templates/cage.py": "3f7bf5329e52e8295c23e4281cbfe9005396fde18ec12c9dcf8621d2c3e696d1",
+    "vistadetail/engine/rules/cage_rules.py": "779923dec7acf3f9063934e7f635cf82064e7857dda623358676612046d9d4d0",
     "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
     "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b",
     "vistadetail/engine/rules/cage_lingo.py": "ce92504e677812bf99fc08acaf2a1607da7277463f35cbd086b67390287e3179",
@@ -31,8 +31,8 @@
   },
   "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them.",
   "file_commits": {
-    "vistadetail/engine/templates/cage.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
-    "vistadetail/engine/rules/cage_rules.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
+    "vistadetail/engine/templates/cage.py": "2193179fcbcee9afe892fa625b8d0bd108405141+cherry-pick 63ea63661d43dc0960afaacd276fc93dfeaacd3c",
+    "vistadetail/engine/rules/cage_rules.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1+cherry-pick 63ea63661d43dc0960afaacd276fc93dfeaacd3c",
     "vistadetail/engine/schema.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
     "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
     "vistadetail/engine/rules/cage_lingo.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
@@ -83,6 +83,18 @@
         "mat_hooks.py (all newly vendored)",
         "estimator_policy.py (newly vendored; needed by mat_hooks for hooked longs)"
       ]
+    },
+    {
+      "date": "2026-11-06",
+      "fix": "Cage Task 1 \u2014 ring lap is an engine input (ring_lap_in); blank keeps the engine placeholder and flags it past half the ring",
+      "upstream_commit": "63ea63661d43dc0960afaacd276fc93dfeaacd3c",
+      "upstream_branch": "RebarGenerator origin/main. Cherry-pick of 63ea636's cage_rules.py / cage.py hunks only; 9401359 (vert count from spacing) and the Bend 17 commits are NOT vendored.",
+      "files": [
+        "vistadetail/engine/rules/cage_rules.py",
+        "vistadetail/engine/templates/cage.py"
+      ],
+      "parity_reference": "Circular Cage rows identical to a clean RebarGenerator checkout at 63ea636 (set REBARGENERATOR_DIR) for tests/test_cage_engine.py",
+      "local_deviation": "templates/cage.py ring_lap_in omits upstream's blank_is_none=True: schema.py (shared with the slab pin, UPSTREAM_SLAB.json) is not re-vendored, and with default=None the flag only changes a value a Classic UI user clears, which PRO never sends."
     }
   ]
 }

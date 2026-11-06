@@ -343,6 +343,22 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                                        for w in tie["ambiguities"]] + \
                                       [{"field": "ring_schedule", "why": w, "class": "INFERRED"}
                                        for w in tie["notes"]]
+    if rings and out.get("transverse_type") != "Spiral":
+        # What the drawing says about the ring lap, verbatim. The contract
+        # (cage_engine._resolve_lap) decides: stated -> OBSERVED, else a verified
+        # shop rule, else UNRESOLVED with the cut length withheld. The model's
+        # `distribution` paraphrase is never a source.
+        from .ring_lap import stated_laps
+        texts = [str(e.get("verbatim") or "") for e in (params.get("rings") or []) if isinstance(e, dict)]
+        texts += [str(n) for n in (params.get("notes") or []) if n]
+        lap_field = params.get("lap")
+        if lap_field not in (None, ""):
+            lap_txt = str(lap_field.get("verbatim") or lap_field.get("value") or "") if isinstance(lap_field, dict) \
+                else str(lap_field)
+            texts.append(lap_txt if re.search(r"\blap", lap_txt, re.I) else f"LAP {lap_txt}")
+        stated, unvalued = stated_laps(texts, str(out.get("ring_bar_size") or ""))
+        if stated or unvalued:
+            out["_ring_lap_reading"] = {"stated": stated, "unvalued": unvalued}
     if out.get("transverse_type") == "Spiral":
         # Finishing turns are drawing text: a general note, or -- where the
         # schema puts a spiral's own note -- the ring entry's verbatim callout
