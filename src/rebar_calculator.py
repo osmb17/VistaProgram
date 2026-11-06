@@ -408,6 +408,25 @@ def _should_clear_fixed_qty_spacing(callout: Dict[str, Any]) -> bool:
     )
 
 
+# A negation word earlier in the same clause cancels a double-mat signal:
+# "no T&B stated", "not double mat", "single mat, not T&B", "without T&B".
+# Clause = text since the last . ; : ( or newline (commas do NOT end it, so
+# "single mat, not T&B" stays negated).
+_MAT_NEGATION_RE = re.compile(r'\b(?:no|not|non|without|never)\b', re.IGNORECASE)
+_CLAUSE_BREAK_RE = re.compile(r'[.;:(\n]')
+
+
+def _has_unnegated_signal(pattern: str, text: str) -> bool:
+    """True if ``pattern`` matches ``text`` at least once outside a negated clause."""
+    for m in re.finditer(pattern, text, re.IGNORECASE):
+        before = text[:m.start()]
+        breaks = list(_CLAUSE_BREAK_RE.finditer(before))
+        clause = before[breaks[-1].end():] if breaks else before
+        if not _MAT_NEGATION_RE.search(clause):
+            return True
+    return False
+
+
 def calculate_bar_quantity(dimension_inches: int, spacing_inches: int) -> int:
     """
     Calculate number of bars needed based on dimension and spacing.
@@ -3406,13 +3425,13 @@ def _generate_bar_list_entry_impl(
         #   WEAK   — T&B/"TOP & BOT"/"T AND B": describes where bars go but
         #            when the LLM already split the callout into separate top
         #            and bottom entries, the location overrides this signal.
-        _dm_strong = bool(re.search(
-            r'\b(?:double\s*mat|each\s+mat|EM|EN)\b', _dm_text, re.IGNORECASE,
-        ))
-        _dm_weak = bool(re.search(
+        _dm_strong = _has_unnegated_signal(
+            r'\b(?:double\s*mat|each\s+mat|EM|EN)\b', _dm_text,
+        )
+        _dm_weak = _has_unnegated_signal(
             r'T\s*(?:OP)?\s*[&/]\s*B(?:OT(?:TOM)?)?|\bT\s+AND\s+B\b',
-            _dm_text, re.IGNORECASE,
-        ))
+            _dm_text,
+        )
         _loc_lower = location.lower() if location else ''
         _layer_in_loc = bool(re.search(r'\b(?:top|bottom)\b', _loc_lower))
         # Strong signals apply regardless of location label.
