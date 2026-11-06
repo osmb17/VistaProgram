@@ -37,8 +37,10 @@ from src.rebar_calculator import generate_full_barlist
 ROUTED = json.loads((Path(__file__).parent / "fixtures" / "cage_xerox_1027"
                      / "routed_bar_takeoff_response.json").read_text())
 
+# Fabrication keys: always blank on a withheld row. estimated_cut_length is not
+# here — it carries the labelled ESTIMATE (owner decision, 2026-11-06).
 _CUT_KEYS = ("cut_length", "cut_length_final", "fabricator_cut_length",
-             "estimated_cut_length", "cut_length_raw", "length")
+             "cut_length_raw", "length")
 
 
 def _records(extracted):
@@ -110,6 +112,10 @@ def test_oct27_vertical_is_listed_without_a_cut_length():
     assert "J-HOOK" in v["needs_review_reason"]
     # and the engine's own number is still auditable in the payload
     assert v["classic_engine_row"]["row"]["length_in"] == 66.0
+    # the engine length is shown as an estimate, never a cut length, and says why
+    assert v["estimated_cut_length"] == "5-6"
+    assert "ESTIMATE / NOT FOR FABRICATION: 5-6" in v["needs_review_reason"]
+    assert "excludes the unmodelled" in v["needs_review_reason"] and "SHORTER" in v["needs_review_reason"]
 
 
 def test_rings_on_the_same_cage_still_ship_a_cut_length():
@@ -153,9 +159,10 @@ def test_withheld_row_survives_barlist_csv_with_its_identity_and_evidence(tmp_pa
     assert v["Quantity"] == "4" and v["BarShape"] == "straight"      # not dropped
     assert "J-HOOK" in v["EvidenceText"]                             # evidence kept
     assert v["NeedsReview"] == "True" and UNMODELLED_SHAPE_TOKEN in v["NeedsReviewReason"]
-    for col in ("Length", "EstimatedCutLength", "FabricatorCutLength",
+    for col in ("Length", "FabricatorCutLength",
                 "CutLength", "CutLengthRaw", "CutLengthFinal", "DimB"):
         assert v[col] == "", col
+    assert v["EstimatedCutLength"] == "5-6" and "NOT FOR FABRICATION" in v["NeedsReviewReason"]
     # barlist.csv carries no weight column, so nothing is silently under-weighed
     assert not [c for c in v if "weight" in c.lower()]
 

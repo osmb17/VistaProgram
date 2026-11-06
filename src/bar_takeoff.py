@@ -2062,6 +2062,12 @@ def convert_barlist_to_records(
             if _own_reason and (classic_row is not None or bar.get('parametric_plan')
                                 or SWITCHBOARD_PAD_REVIEW in _own_reason):
                 review_reasons.append(_own_reason)
+            # An ESTIMATE / NOT FOR FABRICATION note (rebar_calculator._keep_estimate):
+            # its assumptions and questions must reach the record for every row.
+            _est_note = str(bar.get('estimate_note') or '').strip()
+            if _est_note and not any(_est_note in r for r in review_reasons):
+                needs_review = True
+                review_reasons.append(_est_note)
             # Engine (parametric) rows: the dispatcher linked each row to the
             # drawing text that governs it, or recorded that none does. The
             # generated engineering description is never used as evidence.

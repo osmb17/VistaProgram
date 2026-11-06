@@ -165,3 +165,29 @@ class TestRecalculatedValuesAreNotCustomerEdits:
                json={"action": "correct", "fields": {"BarSize": "#11"}})
         corrections = [e for e in bank_events(bank) if e["event"] == "correction"]
         assert corrections and set(corrections[0]["corrected"]) == {"BarSize"}
+
+
+# ── cross-PR safety (2026-11-06): PR #11's ring-lap withholding ──────────────
+# PR #11 withholds a cage ring's cut length when no lap is stated or verified
+# (token "ring_lap_unconfirmed"). Merged together with this PR, a BarSize
+# correction on that ring recomputed CutLengthFinal from the stored estimate.
+# The ring token must be a restriction here too, whichever PR merges first.
+
+def test_ring_lap_withholding_is_a_fabrication_restriction():
+    from src.derived_recalc import fabrication_restricted
+    ring = row(BarShape="ring", BendChartType="T3",
+               NeedsReviewReason="ring_lap_unconfirmed: ring lap not stated on the drawing",
+               CutLengthRaw="", FabricatorCutLength="", CutLengthFinal="", EstimatedCutLength="7-8.5")
+    assert fabrication_restricted(ring)
+    assert recompute_derived(ring) == {}
+    assert recalculate_after_correction(ring, {"BarSize": "#4"}) == {}
+
+
+def test_ring_lap_estimate_is_explained_as_an_unconfirmed_lap_not_a_shop_default():
+    from src.rebar_calculator import _withheld_estimate_basis
+    basis = _withheld_estimate_basis({"token": "ring_lap_unconfirmed", "field": "ring_lap_in"}, "Rng")
+    assert "lap" in basis and "shop default" not in basis
+    # the other categories keep their wording
+    assert "shop default" in _withheld_estimate_basis({"token": "shop_default_not_on_drawing",
+                                                       "field": "brace_count"}, "U")
+    assert "SHORTER" in _withheld_estimate_basis({"token": "printed_bend_not_modelled", "field": "vert"}, "Str")

@@ -2331,6 +2331,8 @@ def create_app(
         for ov in overrides:
             ov_map.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
         from .row_evidence import evidence_summary, row_evidence
+        from .derived_recalc import (ESTIMATE_LABEL, fabrication_restricted,
+                                     withheld_override_fields)
         orig_map: Dict[int, Dict[str, Any]] = {}
         for ov in overrides:
             orig_map.setdefault(ov["row_idx"], {})[ov["field"]] = {
@@ -2343,11 +2345,20 @@ def create_app(
             r["_evidence"] = row_evidence(dict(r))
             r["_original"] = orig_map.get(i, {})
             if i in ov_map:
-                r.update(ov_map[i])
+                masked = withheld_override_fields(r)
+                r.update({f: v for f, v in ov_map[i].items() if f not in masked})
                 r["_overridden"] = True
             else:
                 r["_overridden"] = False
             r["_row_idx"] = i
+            # Fabrication approval, a separate state from review: Accept flagged
+            # clears NeedsReview, never this.
+            restricted = fabrication_restricted(r)
+            r["_fabrication"] = {
+                "status": "restricted" if restricted else "unrestricted",
+                "label": ESTIMATE_LABEL if restricted else None,
+                "estimate": (str(r.get("EstimatedCutLength") or "") or None) if restricted else None,
+            }
             # Human review state. Absent means unreviewed — an AI row is never
             # presented as confirmed unless a person confirmed it.
             rv = reviews.get(i)
@@ -2827,14 +2838,21 @@ def create_app(
         except FileNotFoundError:
             raise _barlist_missing(row)
 
-        # Apply overrides
+        # Apply overrides, except stale derived values of a withheld row (judged
+        # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
+        from .derived_recalc import withheld_override_fields
+        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
-            if field in df.columns and ridx < len(df):
+            if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
+        from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
+        restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
 
         wb = openpyxl.Workbook()
+
+        df["Fabrication"] = [ESTIMATE_LABEL if x else "" for x in restricted]
 
         # ── Sheet 1: Barlist ──────────────────────────────────────────────
         ws = wb.active
@@ -2862,7 +2880,7 @@ def create_app(
         # human accepted shows NeedsReview False here.
         vista_cols = ["BarMark", "Quantity", "BarSize", "BendType", "DimA", "DimB", "DimG",
                       "EstCutLength", "FabCutLength", "Spacing", "Location", "StructureLabel",
-                      "NeedsReview", "NeedsReviewReason"]
+                      "NeedsReview", "NeedsReviewReason", "Fabrication"]
         ws2 = wb.create_sheet(title="Vista Steel")
         for ci, col in enumerate(vista_cols, 1):
             cell = ws2.cell(row=1, column=ci, value=col)
@@ -2948,23 +2966,32 @@ def create_app(
                 detail="fpdf2 not installed. Run: pip install fpdf2"
             )
 
-        # Apply overrides
+        # Apply overrides, except stale derived values of a withheld row (judged
+        # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
+        from .derived_recalc import withheld_override_fields
+        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
-            if field in df.columns and ridx < len(df):
+            if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
+        from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
+        restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
 
         # Columns to include (subset — wide tables would overflow landscape)
         # CutLengthFinal: a withheld cut length prints blank, never a guess.
         # (This list once named "EstCutLength", a column the barlist does not
         # have, so the PDF showed no cut length at all.)
+        # Estimate: only for a restricted row, printed "EST <len>" under a header
+        # that says NOT FOR FAB. Never in the Cut length column.
+        df["Estimate"] = [f"EST {e}" if x and str(e or "").strip() else ""
+                          for x, e in zip(restricted, df.get("EstimatedCutLength", pd.Series([""] * len(df))).fillna(""))]
         _PDF_COLS = [
             "BarMark", "Quantity", "BarSize", "BendType",
-            "DimA", "DimB", "CutLengthFinal", "Spacing",
+            "DimA", "DimB", "CutLengthFinal", "Estimate", "Spacing",
             "Location", "StructureLabel", "NeedsReview",
         ]
-        _PDF_HEAD = {"CutLengthFinal": "Cut length"}
+        _PDF_HEAD = {"CutLengthFinal": "Cut length", "Estimate": "Estimate-NOT FOR FAB"}
         pdf_cols = [c for c in _PDF_COLS if c in df.columns]
         display_df = df[pdf_cols].fillna("")
 
@@ -2979,13 +3006,20 @@ def create_app(
         pdf.cell(0, 5, _pdf_text(f"Job: {job_id}   File: {row.get('filename', '')}   "
                                  f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"),
                  ln=True, align="C")
+        if any(restricted):
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_text_color(180, 0, 0)
+            pdf.cell(0, 6, _pdf_text(f"{sum(restricted)} row(s) carry an {ESTIMATE_LABEL} length. "
+                                     f"Their cut length is withheld; do not cut from the estimate."),
+                     ln=True, align="C")
+            pdf.set_text_color(0, 0, 0)
         pdf.ln(3)
 
         # ── Column widths — distribute page width proportionally ──────────
         page_w = pdf.w - 2 * pdf.l_margin
         _MIN_COL_W = {"BarMark": 18, "Quantity": 16, "BarSize": 16,
                       "BendType": 20, "DimA": 14, "DimB": 14,
-                      "CutLengthFinal": 22, "Spacing": 18,
+                      "CutLengthFinal": 22, "Estimate": 26, "Spacing": 18,
                       "Location": 40, "StructureLabel": 40, "NeedsReview": 18}
         raw_widths = [_MIN_COL_W.get(c, 24) for c in pdf_cols]
         total_raw = sum(raw_widths)
@@ -3032,16 +3066,19 @@ def create_app(
         # ── Review items: WHY each flagged row is not cut-ready ─────────────
         # The table only says True/False; the reasons are the provenance (e.g.
         # markup_not_drawing_evidence: the row rests on handwriting).
-        if needs_rev_count and "NeedsReviewReason" in df.columns:
+        if (needs_rev_count or any(restricted)) and "NeedsReviewReason" in df.columns:
             pdf.ln(2)
             pdf.set_font("Helvetica", "B", 9)
             pdf.cell(0, 6, "Review items (not fabrication-ready until resolved)", ln=True)
             pdf.set_font("Helvetica", "", 7)
             flagged = df.fillna("")
             for n, (_, r) in enumerate(flagged.iterrows(), 1):      # n = the row number on screen
-                if str(r.get("NeedsReview", "")).lower() not in {"true", "1", "yes"}:
+                # A restricted row is listed even after Accept flagged cleared NeedsReview.
+                if not restricted[n - 1] and str(r.get("NeedsReview", "")).lower() not in {"true", "1", "yes"}:
                     continue
                 head = f"Row {n}  {r.get('BarMark', '')}  {r.get('Quantity', '')} {r.get('BarSize', '')}"
+                if restricted[n - 1]:
+                    head = f"NOT FOR FABRICATION  {head}"
                 where = str(r.get("Location", "") or "")
                 why = str(r.get("NeedsReviewReason", "") or "").strip() or "(no reason recorded)"
                 # fpdf2 leaves the cursor at the right edge after multi_cell by default.
