@@ -169,5 +169,38 @@ def test_pdf_export_prints_no_zero_and_no_float_counts(api):
     text = " ".join(str(p.get_text()) for p in fitz.open(stream=r.content, filetype="pdf"))
     assert "8.0" not in text and "2.0" not in text
     assert TRANSVERSE_UNRESOLVED_TOKEN in text                # the reason is printed with the row
-    ring_line = next(ln for ln in text.splitlines() if ln.startswith("Row 1"))
+    # restricted rows are itemised "NOT FOR FABRICATION  Row 1 ..." (main's PR #9 PDF)
+    ring_line = next(ln for ln in text.splitlines() if re.search(r"(^|\s)Row 1\b", ln))
     assert not re.search(r"\b0 #3\b", ring_line)              # no "0 #3" count
+
+
+# ── integration with main's fabrication restriction (PRs #9, #11, #18) ──────────
+# A transverse_unresolved ring row is withheld steel. On main the fabrication
+# state is decided by derived_recalc.WITHHELD_CUT_LENGTH_TOKENS, so the token must
+# be listed there, or the row reports itself "unrestricted" in /rows and XLSX.
+
+def test_withheld_ring_is_fabrication_restricted_in_rows_and_xlsx(api):
+    import io
+    import openpyxl
+    ring = _rows(api)["rows"][0]
+    assert (ring.get("_fabrication") or {}).get("status") == "restricted", ring.get("_fabrication")
+    wb = openpyxl.load_workbook(io.BytesIO(api.get("/api/v1/jobs/J/export/xlsx").content))
+    bl = list(wb["Barlist"].iter_rows(values_only=True))
+    h = list(bl[0])
+    if "Fabrication" in h:
+        assert "unrestricted" not in str(bl[1][h.index("Fabrication")]).lower()
+
+
+def test_revise_on_the_withheld_ring_never_creates_a_cut_length(api):
+    r = api.post("/api/v1/jobs/J/rows/0/review",
+                 json={"action": "revise", "fields": {"Length": "6-0"}, "note": "customer", "corrector": "dane"})
+    ring = _rows(api)["rows"][0]
+    for f in ("CutLength", "CutLengthRaw", "CutLengthFinal", "FabricatorCutLength"):
+        assert not ring.get(f), (r.status_code, f, ring.get(f))
+    assert (ring.get("_fabrication") or {}).get("status") == "restricted"
+
+
+def test_withheld_ring_estimate_is_not_called_a_shop_default():
+    from src.rebar_calculator import _withheld_estimate_basis
+    basis = _withheld_estimate_basis({"token": "transverse_unresolved", "field": "ring_schedule"}, "Rng")
+    assert "shop default" not in basis and "tie note" in basis
