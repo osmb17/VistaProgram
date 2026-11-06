@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import csv
 import io
+import re
 import json
 import tempfile
 from pathlib import Path
@@ -39,6 +40,14 @@ from src.rect_cage_engine import solve_rectangular_cage
 FIX = Path(__file__).parent / "fixtures"
 TOKEN = RL.RING_LAP_TOKEN
 CUTS = ("cut_length", "cut_length_final", "fabricator_cut_length", "estimated_cut_length", "cut_length_raw", "length")
+# An estimate may be shown only when it is labelled not for fabrication: PR #9's
+# policy stores the labelled estimate in the estimate field, main leaves it blank.
+# Either is safe; a value in any fabrication field never is.
+NOT_FOR_FAB = "NOT FOR FABRICATION"
+
+
+def _estimate_is_labelled_or_blank(value, *label_texts):
+    return value in (None, "") or any(NOT_FOR_FAB in str(t or "").upper() for t in label_texts)
 
 UCSB = dict(cage_depth_ft=5.0, hole_diameter_ft=2.0, vert_bar_size="#6", vert_count=4, ring_bar_size="#3",
             cover_in=3.0, ring_schedule="3@1.66667, bal@12", top_clear_in=3.0, bot_clear_in=3.0)
@@ -86,7 +95,10 @@ def test_ucsb_records_carry_no_cut_length_for_the_ring_and_keep_the_verticals():
     recs = {r["bar_size"]: r for r in _records_from_struct(UCSB)}
     ring, vert = recs["#3"], recs["#6"]
     for k in CUTS:
-        assert ring[k] in (None, ""), k
+        if k == "estimated_cut_length":
+            assert _estimate_is_labelled_or_blank(ring[k], ring.get("estimate_note"), ring["needs_review_reason"]), k
+        else:
+            assert ring[k] in (None, ""), k
     assert ring["needs_review"] and TOKEN in ring["needs_review_reason"]
     assert (ring["quantity"], ring["bar_shape"]) in (("7", "ring"), (7, "ring"))
     assert vert["cut_length"] == "4-6" and TOKEN not in (vert["needs_review_reason"] or "")
@@ -323,7 +335,11 @@ def _row(c, i):
 
 def _assert_not_cut_ready(row):
     for k in CSV_CUTS:
-        assert not row.get(k), (k, row.get(k))
+        if k == "EstimatedCutLength":
+            assert _estimate_is_labelled_or_blank(row.get(k), row.get("NeedsReviewReason"),
+                                                  (row.get("_fabrication") or {}).get("label")), (k, row.get(k))
+        else:
+            assert not row.get(k), (k, row.get(k))
 
 
 def test_barlist_csv_row_is_visible_flagged_and_uncut(job):
@@ -348,7 +364,11 @@ def test_revise_length_on_the_ring_keeps_every_cut_length_blank(job):
     assert r.status_code == 200, r.text
     row = _row(c, i)
     for k in CSV_CUTS[1:]:
-        assert not row.get(k), k
+        if k == "EstimatedCutLength":
+            assert _estimate_is_labelled_or_blank(row.get(k), row.get("NeedsReviewReason"),
+                                                  (row.get("_fabrication") or {}).get("label")), k
+        else:
+            assert not row.get(k), k
     assert row["NeedsReview"] in ("True", True)
 
 
@@ -379,11 +399,18 @@ def test_xlsx_and_pdf_exports_show_no_cut_length_for_the_ring(job):
     h = bl[0]
     ring = bl[1 + i]
     assert ring[h.index("BarSize")] == "#3"
+    labels = [ring[h.index(col)] for col in ("Fabrication", "NeedsReviewReason") if col in h]
     for k in CSV_CUTS:
         if k in h:
-            assert ring[h.index(k)] in (None, ""), k
+            if k == "EstimatedCutLength":
+                assert _estimate_is_labelled_or_blank(ring[h.index(k)], *labels), k
+            else:
+                assert ring[h.index(k)] in (None, ""), k
     r = c.get("/api/v1/jobs/J_LAP/export/pdf")
     assert r.status_code == 200, r.text[:300]
     text = " ".join(p.get_text() for p in fitz.open(stream=r.content, filetype="pdf"))
-    assert "7-8.5" not in text and "7'-8 1/2" not in text                # the provisional number is never a cut
+    # the provisional number is never printed as a cut; PR #9 may print it as a labelled "EST" estimate
+    assert "7'-8 1/2" not in text
+    assert all(text[max(0, m.start() - 4):m.start()].strip().endswith("EST")
+               for m in re.finditer(r"7-8\.5", text)), "provisional ring length printed outside the estimate column"
     assert "4-6" in text                                                 # the verticals still print
