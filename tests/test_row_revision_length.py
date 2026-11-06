@@ -65,6 +65,15 @@ MARKUP_WITHHELD = {
 }
 WITHHELD = {2: "printed_bend_not_modelled", 3: "shop_default_not_on_drawing", 4: "markup_not_drawing_evidence"}
 CUTS = ("CutLength", "CutLengthRaw", "CutLengthFinal", "EstimatedCutLength", "FabricatorCutLength")
+# What something could cut steel from. On a restricted row EstimatedCutLength is
+# the labelled ESTIMATE instead (owner decision, 2026-11-06), so it is not here.
+FAB = ("CutLength", "CutLengthRaw", "CutLengthFinal", "FabricatorCutLength")
+LABEL = "ESTIMATE / NOT FOR FABRICATION"
+
+
+def _unlabelled(pdf_text, value):
+    """True if `value` appears in the PDF anywhere other than as a marked estimate."""
+    return value in pdf_text.replace(f"EST {value}", "")
 NOTE = "Carlos 2026-10-30: customer wants 48in verticals"
 
 
@@ -159,13 +168,16 @@ def test_hooked_bar_revision_blanks_stale_cut_lengths_and_requires_review(env):
 
 def _assert_still_withheld(c, idx, rec, length="6-0"):
     token = WITHHELD[idx]
-    assert not any(rec.get(f) for f in CUTS) and not rec.get("DimB")
+    assert not any(rec.get(f) for f in FAB) and not rec.get("DimB")
+    assert rec.get("EstimatedCutLength") == length             # the revised length is the estimate
     assert rec["NeedsReview"] == "True"
     assert "customer_revision_cut_length_pending" in rec["NeedsReviewReason"]
     assert token in rec["NeedsReviewReason"]                  # the restriction is not cleared
     row = rows(c)[idx]
     assert row["Length"] == length                             # the customer's length is recorded
-    assert not any(row[f] for f in CUTS) and not row["DimB"]   # ...but is never a cut length
+    assert not any(row[f] for f in FAB) and not row["DimB"]    # ...but is never a cut length
+    assert row["EstimatedCutLength"] == length                 # ...only an estimate
+    assert row["_fabrication"] == {"status": "restricted", "label": LABEL, "estimate": length}
     assert str(row["NeedsReview"]).lower() == "true" and token in row["NeedsReviewReason"]
 
 
@@ -196,7 +208,7 @@ def test_markup_reason_combined_with_another_reason_keeps_both():
     out = derived_after_revision({**MARKUP_WITHHELD, "Length": "6-0"},
                                  {"Length": {"old_value": "", "new_value": "6-0"}})
     assert out["NeedsReviewReason"].startswith("placeholder_bar_mark markup_not_drawing_evidence")
-    assert not any(out.get(f) for f in CUTS)
+    assert not any(out.get(f) for f in FAB) and out["EstimatedCutLength"] == "6-0"
 
 
 def test_bar_size_correction_never_revives_a_withheld_cut_length():
@@ -275,19 +287,21 @@ def test_withheld_revisions_stay_blank_in_every_export(env):
     for idx, token in WITHHELD.items():
         r = bl[idx + 1]
         assert r[h.index("Length")] == "6-0"
-        assert all(r[h.index(f)] in (None, "") for f in CUTS) and r[h.index("DimB")] in (None, "")
+        assert all(r[h.index(f)] in (None, "") for f in FAB) and r[h.index("DimB")] in (None, "")
+        assert r[h.index("EstimatedCutLength")] == "6-0" and r[h.index("Fabrication")] == LABEL
         assert token in r[h.index("NeedsReviewReason")]
         assert str(r[h.index("NeedsReview")]).lower() == "true"
     # PDF: the Cut length column never prints the revised length, and each row is a review item.
     text = " ".join(p.get_text() for p in fitz.open(stream=c.get("/api/v1/jobs/J_LEN/export/pdf").content,
                                                      filetype="pdf"))
-    assert "6-0" not in text
+    assert not _unlabelled(text, "6-0")                        # only ever printed as "EST 6-0"
+    assert "EST 6-0" in text and "NOT FOR FAB" in text
     for token in WITHHELD.values():
         assert token in text
     # Raw barlist.csv artifact: unchanged by the revision, cut lengths still blank.
     raw = list(csv.DictReader(io.StringIO(c.get("/api/v1/jobs/J_LEN/download/barlist.csv").text)))
     for idx in WITHHELD:
-        assert not any(raw[idx][f] for f in CUTS)
+        assert not any(raw[idx][f] for f in CUTS)              # the raw artifact predates any revision
 
 
 # ── overrides v20 already stored for withheld rows ─────────────────────────────
@@ -323,10 +337,11 @@ def _served(c, idx):
 
 def _assert_nothing_fabricable(c, idx):
     row, xl, pdf = _served(c, idx)
-    for f in (*CUTS, "DimB"):
+    for f in (*FAB, "DimB"):
         assert not row.get(f), f"/rows serves {f}={row.get(f)!r}"
         assert xl.get(f) in (None, ""), f"XLSX serves {f}={xl.get(f)!r}"
-    assert "6-0" not in pdf, "the PDF prints the stale straight-bar length"
+    assert not _unlabelled(pdf, "6-0"), "the PDF prints the stale length as a cut length"
+    assert row["_fabrication"]["status"] == "restricted" and xl["Fabrication"] == LABEL
     assert str(row["NeedsReview"]).lower() == "true" and WITHHELD[idx] in row["NeedsReviewReason"]
 
 
@@ -382,6 +397,77 @@ def test_withheld_bent_row_keeps_its_dimb_leg():
     assert "DimB" not in withheld_override_fields(bent)
     assert "DimB" in withheld_override_fields(JHOOK_WITHHELD)
     assert withheld_override_fields(UCSB_66) == frozenset()
+
+
+# ── estimation vs fabrication: two separate states ────────────────────────────
+# A restricted row shows its best ESTIMATE in estimator views and is withheld
+# from everything that cuts steel. Accept flagged acknowledges the uncertainty
+# (NeedsReview) but never lifts the restriction; a Revise can only change
+# Length, never geometry or bend rules, so it never lifts it either.
+
+def _vista_sheet(c, idx):
+    import openpyxl
+    vs = list(openpyxl.load_workbook(io.BytesIO(c.get("/api/v1/jobs/J_LEN/export/xlsx").content))
+              ["Vista Steel"].iter_rows(values_only=True))
+    return dict(zip(vs[0], vs[idx + 1]))
+
+
+@pytest.mark.parametrize("idx", sorted(WITHHELD))
+def test_accept_flagged_acknowledges_but_never_releases_for_fabrication(env, idx):
+    c, _, _ = env
+    assert revise(c, idx, "6-0").status_code == 200
+    assert c.post("/api/v1/jobs/J_LEN/accept").status_code == 200
+    row, xl, pdf = _served(c, idx)
+    assert str(row["NeedsReview"]).lower() == "false"           # uncertainty acknowledged
+    assert row["_fabrication"]["status"] == "restricted"        # ...restriction unchanged
+    assert WITHHELD[idx] in row["NeedsReviewReason"]
+    assert not any(row[f] for f in FAB) and xl["Fabrication"] == LABEL
+    # the PDF still itemises it as not for fabrication, although NeedsReview is now False
+    assert "NOT FOR FABRICATION  Row" in pdf and not _unlabelled(pdf, "6-0")
+
+
+@pytest.mark.parametrize("idx", sorted(WITHHELD))
+def test_repeated_revisions_update_the_estimate_and_never_lift_the_restriction(env, idx):
+    c, _, _ = env
+    for length in ("6-0", "7-6", "5-0"):
+        assert revise(c, idx, length).status_code == 200
+        row = rows(c)[idx]
+        assert row["EstimatedCutLength"] == length and not any(row[f] for f in FAB)
+        assert row["_fabrication"]["status"] == "restricted"
+
+
+def test_estimator_views_label_the_estimate_and_fabrication_views_withhold_it(env):
+    c, _, _ = env
+    assert revise(c, 2, "6-0").status_code == 200
+    row, xl, pdf = _served(c, 2)
+    # estimator-oriented views: the estimate, prominently labelled
+    assert row["_fabrication"]["estimate"] == "6-0" and row["_fabrication"]["label"] == LABEL
+    assert xl["EstimatedCutLength"] == "6-0" and xl["Fabrication"] == LABEL
+    assert "EST 6-0" in pdf and "Estimate-NOT FOR FAB" in pdf
+    assert "row(s) carry an ESTIMATE / NOT FOR FABRICATION length" in pdf
+    # fabrication-oriented views: nothing to cut from
+    vs = _vista_sheet(c, 2)
+    assert vs["FabCutLength"] in (None, "") and vs["Fabrication"] == LABEL
+    assert row["CutLengthFinal"] == "" and row["CutLength"] == ""   # what Classic reads
+
+
+def test_normal_rows_are_unrestricted_and_carry_no_estimate_label(env):
+    c, _, _ = env
+    assert revise(c, 0, "4-0").status_code == 200
+    for idx in (0, 1):
+        row, xl, _ = _served(c, idx)
+        assert row["_fabrication"] == {"status": "unrestricted", "label": None, "estimate": None}
+        assert xl["Fabrication"] in (None, "") and _vista_sheet(c, idx)["Fabrication"] in (None, "")
+    assert rows(c)[0]["CutLengthFinal"] == "4-0"                    # still fabricable
+
+
+def test_a_populated_estimate_never_becomes_a_cut_length_through_a_correction():
+    """With the estimate now stored, recompute_derived must not turn it into a
+    FabricatorCutLength: that is what 100b353's guard is for."""
+    from src.derived_recalc import recalculate_after_correction
+
+    row = {**JHOOK_WITHHELD, "EstimatedCutLength": "5-6"}
+    assert recalculate_after_correction(row, {"BarSize": {"old_value": "#5", "new_value": "#6"}}) == {}
 
 
 # ── invalid lengths are rejected and nothing is stored ────────────────────────

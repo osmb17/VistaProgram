@@ -34,9 +34,14 @@ def test_oct27_braces_are_listed_but_not_cuttable():
     assert len(braces) == 1
     b = braces[0]
     assert b["quantity"] in (2, "2") and b["bar_shape"] == "u_bar"       # still visible
-    for key in ("cut_length", "cut_length_final", "fabricator_cut_length", "estimated_cut_length", "length"):
+    for key in ("cut_length", "cut_length_final", "fabricator_cut_length", "cut_length_raw", "length"):
         assert b[key] in (None, ""), key
     assert b["needs_review"] and SHOP_DEFAULT_TOKEN in b["needs_review_reason"]
+    # a provisional estimate, labelled, and honest that a bent default's shape is assumed too
+    assert b["estimated_cut_length"]
+    assert f"ESTIMATE / NOT FOR FABRICATION: {b['estimated_cut_length']}" in b["needs_review_reason"]
+    assert "developed (straight stock) length" in b["needs_review_reason"]
+    assert "drawing-verified" in b["needs_review_reason"]
 
 
 def test_drawing_bars_keep_their_cut_lengths():

@@ -200,6 +200,12 @@ CUT_LENGTH_FIELDS = ("CutLength", "CutLengthRaw", "CutLengthFinal",
                      "EstimatedCutLength", "FabricatorCutLength")
 
 
+# The fields something could cut steel from. EstimatedCutLength is deliberately
+# absent: on a restricted row it is the labelled estimate, never a cut length.
+FABRICATION_FIELDS = ("CutLength", "CutLengthRaw", "CutLengthFinal", "FabricatorCutLength")
+ESTIMATE_LABEL = "ESTIMATE / NOT FOR FABRICATION"
+
+
 def _is_straight(row: Dict[str, Any]) -> bool:
     """No bends to deduct or develop: a straight bar's cut length is its length."""
     shape = _cell(row, "BarShape").lower()
@@ -230,6 +236,17 @@ def _cut_length_withheld(row: Dict[str, Any]) -> bool:
     return any(token in reason for token in WITHHELD_CUT_LENGTH_TOKENS)
 
 
+def fabrication_restricted(row: Dict[str, Any]) -> bool:
+    """Fabrication approval state, separate from review state.
+
+    True while the row carries a withholding token. "Accept flagged" clears
+    NeedsReview (the uncertainty is acknowledged) but never the token, and a
+    Revise can only change Length, never geometry or bend rules, so neither
+    releases the row for cutting.
+    """
+    return _cut_length_withheld(row)
+
+
 def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
     """Derived fields whose STORED overrides must not be served for this row.
 
@@ -247,7 +264,7 @@ def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
     """
     if not _cut_length_withheld(row):
         return frozenset()
-    fields = set(CUT_LENGTH_FIELDS)
+    fields = set(FABRICATION_FIELDS)            # the estimate is still served
     if _is_straight(row):
         fields.add("DimB")
     return frozenset(fields)
@@ -276,15 +293,27 @@ def derived_after_revision(
     new_len_in = parse_revised_length(_cell(row, "Length"))    # the API validated it first
     present = [f for f in CUT_LENGTH_FIELDS if f in row]
 
-    if not _is_straight(row) or _cut_length_withheld(row):
+    if _cut_length_withheld(row):
+        # A restricted row: the customer's length becomes the best ESTIMATE, but a
+        # length alone does not detail a bend, accept a shop default or verify
+        # markup, so every fabrication field stays blank and the token stays.
+        out = {f: "" for f in present if f in FABRICATION_FIELDS and _cell(row, f)}
+        if _is_straight(row) and _cell(row, "DimB"):
+            out["DimB"] = ""                    # on a straight row DimB is the length restated
+        estimate = _format_inches_with_step(new_len_in, step_in=0.25)
+        if _length_text_to_inches(_cell(row, "EstimatedCutLength")) != new_len_in:
+            out["EstimatedCutLength"] = estimate
+        reason = _cell(row, "NeedsReviewReason")
+        if REVISION_PENDING_TOKEN not in reason:
+            out["NeedsReviewReason"] = f"{reason} {REVISION_PENDING_TOKEN}".strip()
+        out["NeedsReview"] = "True"
+        return out
+
+    if not _is_straight(row):
         # Hooks, bends and legs were detailed for the drawn bar; a new length
         # does not say how they change. Blank every stale cut length and send
         # the row to engineering rather than guess a development length.
         out = {f: "" for f in present if _cell(row, f)}
-        if _cut_length_withheld(row) and _is_straight(row) and _cell(row, "DimB"):
-            # On a straight row DimB IS the length restated. A withheld row keeps
-            # none (rebar_calculator blanks it), so any DimB here is stale.
-            out["DimB"] = ""
         reason = _cell(row, "NeedsReviewReason")
         if REVISION_PENDING_TOKEN not in reason:
             out["NeedsReviewReason"] = f"{reason} {REVISION_PENDING_TOKEN}".strip()

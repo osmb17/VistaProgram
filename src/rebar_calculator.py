@@ -1668,6 +1668,44 @@ def _markup_source(callout: Dict[str, Any]) -> Optional[str]:
     return "MARKUP" if _MARKUP_WORDS_RE.search(said) else None
 
 
+def _markup_estimate_basis(bar: Dict[str, Any], callout: Dict[str, Any], src: str) -> str:
+    """Why a markup row's estimate is only an estimate: its assumptions, then the
+    specific questions an estimator must answer before it can be cut."""
+    assumptions = [f"read from {'handwriting' if src == 'MARKUP' else 'handwriting mixed with print'}"]
+    questions = _markup_questions(bar, callout)
+    text = "the calculated length from the markup as read; assumes " + "; ".join(assumptions)
+    if questions:
+        text += ". Questions: " + " ".join(f"({n}) {q}" for n, q in enumerate(questions, 1))
+    return text
+
+
+def _markup_questions(bar: Dict[str, Any], callout: Dict[str, Any]) -> List[str]:
+    """Specific questions about what the markup leaves out, for the estimator.
+
+    `bar` is the calculated row (bar_size, qty, spacing, dim_a.., hook_left/right,
+    shape_type); `callout` is the extracted callout (evidence_text, location,
+    notes, spacing, quantity). Return [] when nothing is missing.
+    """
+    said = " ".join(str(callout.get(k) or "") for k in ("evidence_text", "notes", "description")).upper()
+    unused = ((bar.get("field_provenance") or {}).get("length") or {}).get("unused_calculation")
+    qty = bar.get("quantity") if bar.get("quantity") not in (None, "") else bar.get("qty")
+    q: List[str] = []
+    if not str(bar.get("bar_size") or "").strip():
+        q.append("What bar size does the markup call for?")
+    if qty in (None, "", 0, "0"):
+        q.append("How many bars, or what spacing over what run?")
+    if not unused:
+        q.append("What is the bar length, or which dimensions does it span?")
+    if re.search(r"HOOK|BEND|\bL-?BAR\b|\bU-?BAR\b|STANDEE|\d+\s*(?:DEG|°)", said) \
+            and not any(bar.get(k) for k in ("dim_a", "dim_c", "dim_g", "hook_left", "hook_right")):
+        q.append("The markup mentions a hook or bend: what are its type, leg lengths and direction?")
+    if not str(callout.get("location") or "").strip():
+        q.append("Where on the structure do these bars go?")
+    # Always: the length is only as good as the authority behind the handwriting.
+    q.append("Is this markup an approved change to the issued drawing (who approved it, under which revision)?")
+    return q
+
+
 def _withhold_markup_evidence(entry: Optional[Dict[str, Any]], callout: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """A row whose values rest on handwriting stays visible as estimator evidence
     but is never cut-ready: its length and cut lengths are withheld and it is
@@ -1681,9 +1719,11 @@ def _withhold_markup_evidence(entry: Optional[Dict[str, Any]], callout: Dict[str
     for bar in entry.get("bars") or []:
         if bar.get("classic_engine_row"):
             continue
+        estimate = bar.get("estimated_cut_length") or bar.get("cut_length_raw") or None
         _open_length(bar, MARKUP_TOKEN, why, evidence_source=src)
         bar.setdefault("field_provenance", {})["evidence_source"] = {
             "value": src, "evidence": callout.get("evidence_text")}
+        _keep_estimate(bar, estimate, _markup_estimate_basis(bar, callout, src))
     return entry
 
 
@@ -1709,6 +1749,42 @@ def _closed_tie_row(callout: Dict[str, Any], bar: Dict[str, Any]) -> bool:
     # "tie" alone also names straight tie bars; a vertically spaced tie is a closed one.
     return bool(re.search(r"\b(?:hoops?|rings?|stirrups?)\b", loc, re.I)) or \
         str(callout.get("spacing_direction") or "").lower() == "vertical"
+
+
+# Estimation and fabrication approval are separate states. A restricted row keeps
+# its best estimate in estimated_cut_length ONLY; every fabrication field
+# (cut_length, cut_length_final, fabricator_cut_length, cut_length_raw) stays
+# blank, so nothing that cuts steel can read it. Classic reads only
+# CutLengthFinal / CutLength, so the estimate cannot reach a shop export.
+ESTIMATE_LABEL = "ESTIMATE / NOT FOR FABRICATION"
+
+
+def _estimate_note(estimate: Optional[str], basis: str) -> str:
+    if estimate:
+        return f"{ESTIMATE_LABEL}: {estimate} is {basis}"
+    return f"{ESTIMATE_LABEL}: no estimate could be made ({basis})"
+
+
+def _keep_estimate(bar: Dict[str, Any], estimate: Optional[str], basis: str,
+                   after: Optional[str] = None) -> None:
+    """Record `estimate` as the row's estimate (never a cut length) and say why.
+
+    The note explains the withholding reason, so it is placed directly after
+    `after` (that reason's text) when present, keeping the row's own reasons
+    ahead of any the dispatcher appended; otherwise it is appended.
+    """
+    bar["estimated_cut_length"] = estimate or None
+    note = _estimate_note(estimate, basis)
+    # Calculated rows reach the record as tokens only (bar_takeoff), so the
+    # explanation travels on its own key as well as in the reason text.
+    bar["estimate_note"] = note
+    prior = str(bar.get("needs_review_reason") or "").strip()
+    if after and after in prior:
+        i = prior.index(after) + len(after)
+        bar["needs_review_reason"] = f"{prior[:i]} | {note}{prior[i:]}"
+    else:
+        bar["needs_review_reason"] = f"{prior} | {note}" if prior else note
+    bar["needs_review"] = True
 
 
 def _open_length(bar: Dict[str, Any], token: str, why: str, **extra: Any) -> None:
@@ -4050,10 +4126,28 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     if payload.get("fabrication_withheld"):
         # A shop-default row (no drawing evidence), or a row whose printed bend
         # the engine does not model: shape and legs stay visible for the
-        # estimator; no cut length is offered until someone resolves it.
+        # estimator, and the engine length is kept as a labelled ESTIMATE.
+        # No fabrication cut length is offered until someone resolves it.
+        withheld = payload["fabrication_withheld"]
+        estimate = bar.get("estimated_cut_length") or bar.get("cut_length_raw") or None
         for key in ("length", "estimated_cut_length", "fabricator_cut_length",
                     "cut_length_raw", "cut_length_final", "cut_length"):
             bar[key] = None
+        from .cage_engine import UNMODELLED_SHAPE_TOKEN as _UNMODELLED
+        if withheld.get("token") == _UNMODELLED:
+            basis = (f"the engine length; it excludes the unmodelled {withheld.get('field')} hook "
+                     f"length and any bend deduction, so it may be SHORTER than the fabricated bar")
+        elif shape == "Str":
+            basis = (f"a provisional straight-bar assumption for the shop default "
+                     f"{withheld.get('field')}; it is not drawing-verified geometry")
+        else:
+            # A bent shop default (e.g. a U brace): the developed length, i.e. the
+            # straight stock before bending, on the shape the engine assumed.
+            basis = (f"the developed (straight stock) length of a provisional {shape} shape for the "
+                     f"shop default {withheld.get('field')}; neither the shape nor the length is "
+                     f"drawing-verified")
+        _keep_estimate(bar, estimate, basis,
+                       after=f"{withheld.get('token')}: {withheld.get('why')}")
         if shape == "Str":
             # dim_b of a straight Classic row IS the length restated (above),
             # not a bend leg. Leaving it set hands the withheld number straight
