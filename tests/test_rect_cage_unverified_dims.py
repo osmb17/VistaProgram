@@ -50,10 +50,14 @@ def test_g07_verticals_and_ties_carry_no_cut_length():
     for mark in ("S600", "400"):
         b = by[mark]
         assert _withheld(b).get("token") == UNVERIFIED_DIMENSION_TOKEN, mark
-        for col in ("cut_length", "cut_length_final", "cut_length_raw", "fabricator_cut_length",
-                    "estimated_cut_length", "length"):
+        for col in ("cut_length", "cut_length_final", "cut_length_raw", "fabricator_cut_length", "length"):
             assert getattr(b, col) in (None, ""), (mark, col)
         assert b.needs_review and f"{UNVERIFIED_DIMENSION_TOKEN}:" in b.needs_review_reason
+        # PR #9 convention: the engine length may stay only as a labelled ESTIMATE,
+        # explained as resting on unverified dimensions (never as a shop default).
+        if b.estimated_cut_length:
+            note = b.needs_review_reason
+            assert "unverified" in note and "shop default " + "cage_length_ft" not in note, mark
 
 
 def test_g07_supported_facts_stay_visible():
@@ -147,9 +151,47 @@ def test_g07_exports_offer_no_cut_length_and_no_fabrication_ready_weight(tmp_pat
     E.export_bar_takeoff(bars, tmp_path)
     E.export_classic_barlist(bars, tmp_path)
     for row in csv.DictReader(open(tmp_path / "barlist.csv")):
-        for col in ("CutLength", "CutLengthFinal", "FabricatorCutLength", "EstimatedCutLength", "Length"):
-            assert row[col] == "", (row["BarMark"], col)
+        for col in ("CutLength", "CutLengthFinal", "CutLengthRaw", "FabricatorCutLength", "Length"):
+            assert row[col] == "", (row["BarMark"], col)            # EstimatedCutLength: labelled estimate (PR #9)
     s = json.loads((tmp_path / "classic_barlist.json").read_text())["structures"][0]
     assert s["fabrication_ready_weight_lb"] == 0.0
     assert s["withheld_weight_lb"] == s["total_weight_lb"] > 0
     assert s["dimension_authority"]["approval_ready"] is False
+
+
+# ── PR #9 (customer revisions, labelled estimates) on main since 2026-11-06 ─────
+
+def _g07_csv_rows(tmp_path):
+    import csv
+    from src import export as E
+    E.export_bar_takeoff(list(_g07(cage_length=MARKUP).values()), tmp_path)
+    return {r["BarMark"]: r for r in csv.DictReader(open(tmp_path / "barlist.csv"))}
+
+
+def test_unverified_dimension_is_a_fabrication_restriction(tmp_path):
+    from src.derived_recalc import fabrication_restricted, withheld_override_fields
+    rows = _g07_csv_rows(tmp_path)
+    for mark in ("S600", "400"):
+        assert fabrication_restricted(rows[mark]), mark
+    assert "DimB" in withheld_override_fields(rows["S600"])             # straight: DimB restates the length
+
+
+def test_a_customer_length_revision_never_releases_an_unverified_row(tmp_path):
+    from src.derived_recalc import FABRICATION_FIELDS, derived_after_revision
+    v = dict(_g07_csv_rows(tmp_path)["S600"], Length="4-6")
+    out = derived_after_revision(v, {"Length": {"old_value": "", "new_value": "4-6"}})
+    assert all(out.get(f, v.get(f, "")) == "" for f in FABRICATION_FIELDS), out
+    assert out.get("EstimatedCutLength") == "4-6"                       # the customer's length, as an estimate
+
+
+def test_estimate_is_explained_as_unverified_dimensions_not_a_shop_default():
+    from src.rebar_calculator import _withheld_estimate_basis
+    basis = _withheld_estimate_basis({"token": UNVERIFIED_DIMENSION_TOKEN, "field": "cage_length_ft",
+                                      "fields": ["cage_length_ft", "top_clear_in"]}, "Str")
+    assert "shop default" not in basis and "unverified" in basis
+    assert "cage_length_ft" in basis and "top_clear_in" in basis
+
+
+def test_the_revision_guard_names_the_engine_token():
+    from src.derived_recalc import UNVERIFIED_DIMENSION_TOKEN as GUARD, WITHHELD_CUT_LENGTH_TOKENS
+    assert GUARD == UNVERIFIED_DIMENSION_TOKEN and GUARD in WITHHELD_CUT_LENGTH_TOKENS
