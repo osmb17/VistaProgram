@@ -15,6 +15,8 @@ import math
 import re
 import logging
 
+from src.ring_lap import RING_LAP_TOKEN
+
 logger = logging.getLogger(__name__)
 
 # Lazy import to avoid circular dependency — barlist_validator imports nothing from rebar_calculator
@@ -1806,6 +1808,32 @@ def _keep_estimate(bar: Dict[str, Any], estimate: Optional[str], basis: str,
     bar["needs_review"] = True
 
 
+# Cage structures (round piers, caissons, pole bases, piles, pedestals, columns).
+# Pipe-encasement hoops are a different family and keep their own lap rule.
+_CAGE_CONTEXT_RE = re.compile(r"\b(?:cages?|piers?|caissons?|drilled|shafts?|piles?|pedestals?|columns?|"
+                              r"pole\s+(?:base|foundation|footing)s?|light\s+(?:pole|standard)s?)\b", re.I)
+
+
+def _is_unconfirmed_cage_ring_lap(callout: Dict[str, Any], bar: Dict[str, Any], structure_text: str) -> bool:
+    """A circular cage ring whose calculated length rests on the calculator's
+    silent 48 db lap (_compute_circular_hoop_length_inches priority 3): the
+    callout carries no lap_length_in, and neither its notes nor its printed
+    text state a lap (src/ring_lap.stated_laps)."""
+    from src.ring_lap import stated_laps
+    circular = "circular_hoop" in (str(bar.get("shape_type") or callout.get("shape_type") or ""),
+                                   str(bar.get("bend_chart_type") or callout.get("bend_chart_type") or ""))
+    if not circular:
+        return False
+    context = " ".join([structure_text or ""] + [str(callout.get(k) or "") for k in ("location", "description")])
+    if not _CAGE_CONTEXT_RE.search(context):
+        return False
+    if callout.get("lap_length_in") not in (None, "", 0) or _extract_lap_length_inches(callout.get("notes")):
+        return False
+    texts = [str(callout.get(k) or "") for k in ("evidence_text", "notes")]
+    values, _ = stated_laps(texts, str(callout.get("bar_size") or ""))
+    return not values
+
+
 def _open_length(bar: Dict[str, Any], token: str, why: str, **extra: Any) -> None:
     prov = bar.setdefault("field_provenance", {})
     prov["length"] = {"source": "withheld", "unused_calculation": bar.get("length"), "why": why, **extra}
@@ -1870,6 +1898,12 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
                              f"the tie ends are governed by {note_ref.group(0)!r}, which was not applied; the "
                              f"calculated length used the default 48 db lap, not the drawing's end treatment",
                              end_treatment_ref=note_ref.group(0))
+                continue
+            if _is_unconfirmed_cage_ring_lap(callout, bar, structure_text):
+                _open_length(bar, RING_LAP_TOKEN,
+                             "cage ring lap not on the drawing and no verified shop rule; the calculated "
+                             "length used the calculator's default 48 db lap — provisional estimate only, "
+                             "not for fabrication")
                 continue
             round_sec = _is_round_section(callout, structure_text)
             axes = _cage_section_axes(L, W, T, round_sec)
