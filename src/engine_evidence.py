@@ -27,6 +27,10 @@ Design rules
   candidates are its layers. No source -> UNAVAILABLE. AMBIGUOUS and
   UNAVAILABLE rows get no evidence text or bbox and are flagged for review.
 * A bbox is kept only when it is a valid [x, y, w, h] on the record's page.
+* Rectangular cage tie rows only: when Vision split the tie note over two
+  lines ('#4 CLOSED STIRRUPS @ 12" O.C.' / '& (2) WITHIN TOP 5" OF PIER'),
+  the one unambiguous continuation line is cited too, with the union bbox
+  (`_with_band_continuation`). Circular cage rows never take this path.
 """
 from __future__ import annotations
 
@@ -285,9 +289,98 @@ def attach(rows: List[Dict[str, Any]], sources: Sequence[Dict[str, Any]]) -> Lis
             out.append(row)
             continue
         r = dict(row)
-        r[DRAWING_EVIDENCE_KEY] = (_shop_item_evidence() if _is_shop_standard_item(r)
-                                   else match_row(r, sources))
+        if _is_shop_standard_item(r):
+            r[DRAWING_EVIDENCE_KEY] = _shop_item_evidence()
+        else:
+            ev = match_row(r, sources)
+            if _is_rect_tie_row(r):
+                ev = _with_band_continuation(ev, sources)
+            r[DRAWING_EVIDENCE_KEY] = ev
         out.append(r)
+    return out
+
+
+# ── rectangular cage ties: the band clause on the next drawn line ─────────
+
+RECT_TIE_RULE = "rule_rect_cage_ties"
+BAND_CONTINUATION = "band_continuation"
+_CONJUNCTION_RE = re.compile(r"^\s*(?:&|\+|and\b|plus\b)", re.I)
+_BAND_RE = re.compile(r"\bwithin\s+(?:the\s+)?(?:top|bot(?:tom|t)?)\b", re.I)
+
+
+def _is_rect_tie_row(row: Dict[str, Any]) -> bool:
+    """True only for the Classic Rectangular Cage closed-tie row. Circular cage
+    rows (rings, spirals, verticals) and every other engine row are excluded."""
+    payload = row.get("classic_engine_row")
+    return isinstance(payload, dict) and str((payload.get("row") or {}).get("source_rule") or "") == RECT_TIE_RULE
+
+
+def _is_continuation_line(base: Dict[str, Any], cand: Dict[str, Any]) -> bool:
+    """`cand` reads as the drawn line right under `base`'s tie note.
+
+    Text: it opens with a conjunction ('&', '+', AND, PLUS) and states a
+    top/bottom band ("WITHIN TOP 5\""), carries no spacing of its own and no
+    different bar size. Geometry: same page, left edges aligned within one line
+    height, and its top within half a line above / one line below `base`'s
+    bottom edge. A box is required on both: without one, adjacency is unknown."""
+    if cand is base or cand["kind"] != "vision_callout" or not cand["bbox"]:
+        return False
+    if cand["spacing_in"] is not None or cand["size"] not in (None, base["size"]):
+        return False
+    if cand["page"] != base["page"]:
+        return False
+    text = cand["text"]
+    if not (_CONJUNCTION_RE.match(text) and _BAND_RE.search(text)):
+        return False
+    bx, by, _bw, bh = base["bbox"]
+    cx, cy, _cw, ch = cand["bbox"]
+    line = max(bh, ch)
+    gap = cy - (by + bh)
+    return abs(cx - bx) <= line and -0.5 * line <= gap <= line
+
+
+def _with_band_continuation(ev: Dict[str, Any], sources: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Extend a MATCHED rectangular tie row's evidence with its band clause.
+
+    Vision often splits one drawn tie note over two callouts (G07: '#4 CLOSED
+    STIRRUPS @ 12" O.C.' / '& (2) WITHIN TOP 5" OF PIER'). The row matched the
+    first on size + spacing; the second is what the engine's extra top ties come
+    from, so the row should quote both. The join happens only when the row
+    matched exactly one Vision callout with a box, that callout does not already
+    state a band, and exactly ONE other callout is its continuation line
+    (`_is_continuation_line`). Otherwise `ev` is returned unchanged. Only
+    evidence fields change: text, union bbox, match_basis, source_evidence."""
+    if ev.get("status") != MATCHED:
+        return ev
+    chosen = [e for e in ev.get("source_evidence") or [] if e.get("chosen")]
+    idxs = {e.get("callout_index") for e in chosen}
+    if len(idxs) != 1 or any(e.get("evidence_source") != "vision_callout" for e in chosen):
+        return ev
+    (idx,) = idxs
+    bases = [s for s in sources if s["kind"] == "vision_callout" and s["callout_index"] == idx]
+    if len(bases) != 1:
+        return ev
+    base = bases[0]
+    if not base["bbox"] or ev.get("bbox") != base["bbox"] or _BAND_RE.search(base["text"]):
+        return ev
+    conts = _distinct([s for s in sources if _is_continuation_line(base, s)])
+    if len(conts) != 1:
+        return ev
+    cont = conts[0]
+    bx, by, bw, bh = base["bbox"]
+    cx, cy, cw, ch = cont["bbox"]
+    x0, y0 = min(bx, cx), min(by, cy)
+    union = [x0, y0, max(bx + bw, cx + cw) - x0, max(by + bh, cy + ch) - y0]
+    basis = f"{ev.get('match_basis') or ''}+{BAND_CONTINUATION}"
+    extra = {"engine_match": MATCHED, "match_basis": basis, "chosen": True, "evidence_source": cont["kind"],
+             "callout_index": cont["callout_index"], "page": cont["page"], "evidence_role": BAND_CONTINUATION}
+    if cont["source_evidence"]:
+        added = [{**e, **extra} for e in cont["source_evidence"]]
+    else:
+        added = [{"source_kind": cont["kind"], "text": cont["text"], "bbox_xywh": cont["bbox"], **extra}]
+    out = dict(ev)
+    out.update(text=f"{ev.get('text') or base['text']} {cont['text']}", bbox=union, match_basis=basis,
+               source_evidence=list(ev.get("source_evidence") or []) + added)
     return out
 
 
