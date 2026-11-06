@@ -53,9 +53,22 @@ def test_contract_metadata_is_accepted_not_refused_as_unknown():
 
 
 def test_metadata_never_changes_a_row():
+    """Metadata never changes a value the engine computes. Since the rectangular
+    unverified-dimension rule (PR #18) it may WITHHOLD a published length that
+    rests on a MARKUP or a missing detail: then the length (and a straight row's
+    leg B, which restates it) is blank, never a different number."""
     plain = TC._direct_preds(_spec(RECT))
     tagged = TC._direct_preds(_spec({**RECT, **META}))
-    assert _rows(plain) == _rows(tagged)
+    ident = lambda p: (p["mark"], p["size"], p["qty"], p["shape"])
+    assert sorted(map(ident, plain["preds"])) == sorted(map(ident, tagged["preds"]))
+    by_mark = {p["mark"]: p for p in tagged["preds"]}
+    for p in plain["preds"]:
+        t = by_mark[p["mark"]]
+        if t["length"] is None and p["length"] is not None:              # withheld, not changed
+            legs = {k: v for k, v in (p["legs"] or {}).items() if not (p["shape"] == "str" and k == "B")}
+            assert (t["legs"] or {}) == legs, p["mark"]
+        else:
+            assert (t["length"], t["legs"]) == (p["length"], p["legs"]), p["mark"]
 
 
 def test_markup_length_is_reported_provisional_and_blocks_approval():
