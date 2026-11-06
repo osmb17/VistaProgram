@@ -181,3 +181,13 @@ def test_ring_lap_withholding_is_a_fabrication_restriction():
     assert fabrication_restricted(ring)
     assert recompute_derived(ring) == {}
     assert recalculate_after_correction(ring, {"BarSize": "#4"}) == {}
+
+
+def test_ring_lap_estimate_is_explained_as_an_unconfirmed_lap_not_a_shop_default():
+    from src.rebar_calculator import _withheld_estimate_basis
+    basis = _withheld_estimate_basis({"token": "ring_lap_unconfirmed", "field": "ring_lap_in"}, "Rng")
+    assert "lap" in basis and "shop default" not in basis
+    # the other categories keep their wording
+    assert "shop default" in _withheld_estimate_basis({"token": "shop_default_not_on_drawing",
+                                                       "field": "brace_count"}, "U")
+    assert "SHORTER" in _withheld_estimate_basis({"token": "printed_bend_not_modelled", "field": "vert"}, "Str")

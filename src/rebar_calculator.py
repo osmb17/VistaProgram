@@ -4071,6 +4071,26 @@ def _is_classic_engine_callout(callout: Dict[str, Any]) -> bool:
     return isinstance(callout, dict) and isinstance(callout.get(CLASSIC_ROW_KEY), dict)
 
 
+def _withheld_estimate_basis(withheld: Dict[str, Any], shape: str) -> str:
+    """What a withheld Classic row's labelled estimate is, in words."""
+    from .cage_engine import UNMODELLED_SHAPE_TOKEN as _UNMODELLED
+    token, field = withheld.get("token"), withheld.get("field")
+    if token == _UNMODELLED:
+        return (f"the engine length; it excludes the unmodelled {field} hook "
+                f"length and any bend deduction, so it may be SHORTER than the fabricated bar")
+    if token == "ring_lap_unconfirmed":
+        # PR #11: no lap stated on the drawing and no verified shop rule.
+        return ("the engine's provisional ring length with its placeholder lap; the lap is not stated "
+                "on the drawing or by a verified shop rule, so the fabricated length may differ")
+    if shape == "Str":
+        return (f"a provisional straight-bar assumption for the shop default "
+                f"{field}; it is not drawing-verified geometry")
+    # A bent shop default (e.g. a U brace): the developed length, i.e. the
+    # straight stock before bending, on the shape the engine assumed.
+    return (f"the developed (straight stock) length of a provisional {shape} shape for the "
+            f"shop default {field}; neither the shape nor the length is drawing-verified")
+
+
 def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     """Legacy bar-row view of one Classic BarRow; the payload rides along unchanged."""
     payload = callout[CLASSIC_ROW_KEY]
@@ -4133,19 +4153,7 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
         for key in ("length", "estimated_cut_length", "fabricator_cut_length",
                     "cut_length_raw", "cut_length_final", "cut_length"):
             bar[key] = None
-        from .cage_engine import UNMODELLED_SHAPE_TOKEN as _UNMODELLED
-        if withheld.get("token") == _UNMODELLED:
-            basis = (f"the engine length; it excludes the unmodelled {withheld.get('field')} hook "
-                     f"length and any bend deduction, so it may be SHORTER than the fabricated bar")
-        elif shape == "Str":
-            basis = (f"a provisional straight-bar assumption for the shop default "
-                     f"{withheld.get('field')}; it is not drawing-verified geometry")
-        else:
-            # A bent shop default (e.g. a U brace): the developed length, i.e. the
-            # straight stock before bending, on the shape the engine assumed.
-            basis = (f"the developed (straight stock) length of a provisional {shape} shape for the "
-                     f"shop default {withheld.get('field')}; neither the shape nor the length is "
-                     f"drawing-verified")
+        basis = _withheld_estimate_basis(withheld, shape)
         _keep_estimate(bar, estimate, basis,
                        after=f"{withheld.get('token')}: {withheld.get('why')}")
         if shape == "Str":
