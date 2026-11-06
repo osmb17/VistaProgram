@@ -4,8 +4,8 @@
   "revendored": "2026-10-08",
   "purpose": "Cage Phase 1: PRO routes CAGE_DRILLED_PIER to the validated Classic Circular Cage engine",
   "byte_identical_files": {
-    "vistadetail/engine/templates/cage.py": "e020e1e1dd46e20facbcf4819e0b7d7e29fc91ebdac56c802fec32e1b25381dc",
-    "vistadetail/engine/rules/cage_rules.py": "441172dc141022399fc5efb7677179a883d52589404d073f69552eee8dcee278",
+    "vistadetail/engine/templates/cage.py": "e401f7aaa7a61ca07024b6aefb6ed38a7418af5d41dbec43ef9af095ff0956b4",
+    "vistadetail/engine/rules/cage_rules.py": "92936e14886a720f8bdb28d35c86669fb411462bcb0aec55312e58ada5a5bfc0",
     "vistadetail/engine/schema.py": "7ec3b33ea8b440fa77e73a44b1d20b7681750bfa8dace6766f8e555c599d8dad",
     "vistadetail/engine/bend_types.py": "866f1247e580d6df0b11664d6ce9347f711a52b3ed7e61576be5bd53e057525b",
     "vistadetail/engine/rules/cage_lingo.py": "ce92504e677812bf99fc08acaf2a1607da7277463f35cbd086b67390287e3179",
@@ -31,7 +31,7 @@
   },
   "rule": "Fix upstream first, then re-vendor and update the sha256 values here; tests/test_cage_engine.py enforces them.",
   "file_commits": {
-    "vistadetail/engine/templates/cage.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
+    "vistadetail/engine/templates/cage.py": "dc7c89f54208756e6f00a4eab31fc1df150d168f",
     "vistadetail/engine/rules/cage_rules.py": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
     "vistadetail/engine/schema.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
     "vistadetail/engine/bend_types.py": "2193179fcbcee9afe892fa625b8d0bd108405141",
@@ -83,6 +83,27 @@
         "mat_hooks.py (all newly vendored)",
         "estimator_policy.py (newly vendored; needed by mat_hooks for hooked longs)"
       ]
+    },
+    {
+      "date": "2026-11-04",
+      "fix": "Provisional circular-cage 180 J-hook verticals (opt-in vert_hook; cut length withheld)",
+      "upstream_commit": "dc7c89f54208756e6f00a4eab31fc1df150d168f",
+      "upstream_branch": "cage/vert-jhook (cnstruct_v1 PR #11; DRAFT, not merged)",
+      "files": [
+        "vistadetail/engine/templates/cage.py (byte-identical to dc7c89f)",
+        "vistadetail/engine/rules/cage_rules.py (pinned base + PR #11 hunks; see patched_files)"
+      ],
+      "pro_gate": "inert unless CNSTRUCT_CAGE_VERT_JHOOK=1 (src/param_solver_bridge.py)",
+      "not_ported": {
+        "vistadetail/engine/schema.py": "PR #11 adds LENGTH_WITHHELD_TEXT and makes BarRow.length_ft_in return it for every 0.0 row; only upstream web/api (not vendored) use it, the ported cage rules do not, and UPSTREAM_SLAB.json pins schema.py as a slab dependency. PRO withholds the J-hook row in src/cage_engine.py instead."
+      }
     }
-  ]
+  ],
+  "patched_files": {
+    "vistadetail/engine/rules/cage_rules.py": {
+      "base": "750793fda03cb0bc133e8f5c7a47f19641c192b1",
+      "patch": "cnstruct_v1 PR #11 @ dc7c89f: rule_cage_verticals vert_hook branch + _vert_jhook_row (2 hunks, applied at +43 lines)",
+      "why": "PR #11 branched from cnstruct_v1 62eca3d, which predates c5451ef/46c3158/750793f/d6d2c41 already vendored here; re-vendoring its whole cage_rules.py would drop those fixes. The result is NOT byte-identical to any single upstream commit until PR #11 is rebased onto cnstruct_v1 main and re-vendored."
+    }
+  }
 }

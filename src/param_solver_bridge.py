@@ -31,6 +31,7 @@ Conservative by design:
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -189,6 +190,46 @@ _TYP_OF_COUNT_RE = re.compile(r"\bTYP(?:ICAL|\.)?\s*,?\s*OF\s*\(?(\d{1,3})\)?(?!
 
 _SPIRAL_RE = re.compile(r"\bspiral", re.I)
 _HOOK_RE = re.compile(r"\bhook", re.I)
+# Any wording that says the verticals are not plain straight bars.
+_VERT_SHAPE_WORD_RE = re.compile(r"\bhook|\b(?:J|L)-?\s*BARS?\b|\bBEND\b", re.I)
+
+# Opt-in: let a printed bottom 180-degree J-hook drive the Classic engine's
+# provisional single-hook shape (vert_hook, upstream cnstruct_v1 PR #11). Off by
+# default, so production cage output is unchanged until the upstream engine
+# change is reviewed and the flag is turned on deliberately.
+VERT_JHOOK_FLAG = "CNSTRUCT_CAGE_VERT_JHOOK"
+VERT_JHOOK_VALUE = "180 J-hook bottom"
+_BOTTOM_180_JHOOK_RE = re.compile(
+    r"\b180[\s-]*(?:°|º|˚|DEG(?:REE)?S?\.?)?[\s-]*(?:J[\s-]?)?HOOKS?\b[^;.\n]*?\bBOTTOM\b", re.I)
+_NOT_SINGLE_BOTTOM_RE = re.compile(
+    r"\bBOTH\s+ENDS?\b|\bEA(?:CH|\.)?\s+END\b|\bTOP\s*(?:AND|&)\s*BOTTOM\b|\bBOTTOM\s*(?:AND|&)\s*TOP\b", re.I)
+
+
+def vert_jhook_enabled() -> bool:
+    return os.getenv(VERT_JHOOK_FLAG, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def bottom_180_jhook_clause(text: str) -> Optional[str]:
+    """The printed clause that establishes ONE 180-degree J-hook at the BOTTOM of
+    the verticals, or None.
+
+    Conservative by construction - every clause that mentions a hook, bend or
+    J/L-bar must be such a clause (a restated duplicate is fine), otherwise the
+    hooked shape is ambiguous and None is returned:
+      * the angle must be printed as 180 ("J-HOOK" alone is not enough);
+      * the hook must be tied to the BOTTOM in the same clause;
+      * a hook at both / each end, top and bottom, or any other hook or bend
+        clause on the same bars disqualifies it.
+    Never reads a hook leg, bend type or length: those stay unresolved.
+    """
+    clauses = [c.strip() for c in re.split(r"[;.\n]", text or "") if c.strip()]
+    shaped = [c for c in clauses if _VERT_SHAPE_WORD_RE.search(c)]
+    if not shaped:
+        return None
+    for c in shaped:
+        if not _BOTTOM_180_JHOOK_RE.search(c) or _NOT_SINGLE_BOTTOM_RE.search(c):
+            return None
+    return shaped[0]
 _TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
 
 
@@ -276,14 +317,25 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         vtext = " ".join(str(v.get("verbatim") or "") for v in (params.get("vertical_bars") or [])
                          if isinstance(v, dict))
         if _HOOK_RE.search(vtext) or re.search(r"\b(?:J|L)-?\s*BARS?\b|\bBEND\b", vtext, re.I):
-            # The Circular Cage engine builds straight verticals only. A hook the
-            # drawing prints on the verticals ("STANDARD 180° J-HOOK AT BOTTOM")
-            # must not disappear: the straight row is flagged, never presented
-            # as the fabricated shape.
+            # A hook the drawing prints on the verticals ("STANDARD 180° J-HOOK AT
+            # BOTTOM") must not disappear. Default: the engine builds straight
+            # verticals and the row is flagged, never presented as the fabricated
+            # shape. Opt-in (VERT_JHOOK_FLAG): an unambiguous single bottom 180°
+            # J-hook selects the engine's provisional "Hook" shape, which keeps the
+            # cut length withheld; no hook leg is passed (none is on the drawing).
+            jhook = bottom_180_jhook_clause(vtext) if vert_jhook_enabled() else None
+            if jhook:
+                out["vert_hook"] = VERT_JHOOK_VALUE
+                prov["vert_hook"] = "OBSERVED"
+                out.setdefault("_evidence", {})["vert_hook"] = jhook
+                why = (f"drawing specifies a 180° J-hook at the bottom of the verticals (\"{jhook}\"); the "
+                       f"engine row is the provisional single-hook shape — no bend type, hook leg not on "
+                       f"the drawing, cut length withheld — detail the hook")
+            else:
+                why = (f"drawing specifies a hooked vertical end (\"{vtext.strip()}\") but the cage engine "
+                       f"builds straight verticals; hook leg and length not modelled — detail the hook")
             out.setdefault("_ambiguities", []).append({
-                "field": "vertical_end_hook", "class": "UNRESOLVED", "affects": ["verts"],
-                "why": f"drawing specifies a hooked vertical end (\"{vtext.strip()}\") but the cage engine "
-                       f"builds straight verticals; hook leg and length not modelled — detail the hook"})
+                "field": "vertical_end_hook", "class": "UNRESOLVED", "affects": ["verts"], "why": why})
     rings = _first_mat(params.get("rings"))
     notes_txt = " ".join(str(n) for n in (params.get("notes") or []) if n)
     if rings:

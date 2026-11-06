@@ -36,10 +36,20 @@ def fmt_len(v) -> str:
     return f"{int(ft)}'-{i}\""
 
 
+def classic_shape(shape, source_rule) -> str:
+    """Classic shape token for scoring. Classic "Hook" is overloaded upstream
+    (Caltrans e-bars with bend 1, junction standees); only on the circular cage
+    verticals is it the provisional single 180-degree J-hook (cnstruct_v1 PR #11),
+    which is renamed "j_hook" so it is never conflated with the others."""
+    s = str(shape or "")
+    return "j_hook" if (s == "Hook" and source_rule == "rule_cage_verticals") else s
+
+
 def norm_row(r: dict, origin: str) -> dict:
+    rule = r.get("source_rule") or (r.get("provenance") or {}).get("source_rule")
     return {"origin": origin, "mark": str(r.get("mark") or ""), "size": str(r.get("size")),
             "qty": int(r["qty"]), "length_in": parse_len(r.get("length_in", r.get("length"))),
-            "shape": str(r.get("shape") or ""), "legs": r.get("legs") or {},
+            "shape": classic_shape(r.get("shape"), rule), "legs": r.get("legs") or {},
             "notes": r.get("notes", ""), "provenance": r.get("provenance", {})}
 
 
@@ -48,5 +58,6 @@ def from_barrow(b) -> dict:
             if getattr(b, k, None) is not None}
     return {"mark": b.mark, "size": b.size, "qty": b.qty, "length_in": b.length_in,
             "bend_type": getattr(b, "bend_type", ""),
-            "shape": b.shape, "legs": legs, "notes": b.notes, "review_flag": b.review_flag or "",
+            "shape": classic_shape(b.shape, b.source_rule), "legs": legs, "notes": b.notes,
+            "review_flag": b.review_flag or "",
             "provenance": {"source_rule": b.source_rule, "rule_mark": getattr(b, "rule_mark", "")}}
