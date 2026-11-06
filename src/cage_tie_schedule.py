@@ -120,6 +120,14 @@ def _canon(text: str) -> str:
 
 BLOCK, FLAG, NOTE = "block", "flag", "note"
 
+# Spacing rule for "N rings within the top L" (count + zone length, no spacing).
+# The reader spaces them at L/N; no published standard (ACI 315 / ACI 318 /
+# CRSI MSP) fixes it, and L/(N-1) is equally plausible. While this is None the
+# rule still runs (counts unchanged) but the schedule is passed UNRESOLVED
+# whenever another zone follows. Set to "L/N" only with a recorded engineering
+# confirmation (who / when / source).
+RING_COUNT_WITHIN_LENGTH_RULE: Optional[str] = None
+
 _NUMBER_WORDS = {w: i for i, w in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty".split(), start=1)}
@@ -254,8 +262,10 @@ def _span_zones(parts: List[str], flags: List[Tuple[str, str]]) -> Optional[List
         flags.append(("tie zone positions are measured from the top of concrete, but the engine's first ring sits "
                       "at the top clearance; counts assume positions from the top ring", FLAG))
     else:
+        # No published standard fixes this datum (ACI 318 / CRSI place ties by
+        # spacing, not by the drawing's zone origin), so it is flagged, not noted.
         flags.append(("tie zone positions read from the top ring, as \"within top L\" is read (datum not "
-                      "stated on the drawing)", NOTE))
+                      "stated on the drawing); from the top of concrete the counts could differ", FLAG))
     return out + tail + passthrough
 
 
@@ -271,6 +281,9 @@ def _rewrite_zones(text: str) -> Tuple[str, List[Tuple[str, str]]]:
     parts: List[str] = []
     for chunk in _canon(text).split(","):
         if not _RINGISH.search(chunk) and not _AT.search(chunk):
+            if _LEAD_COUNT.match(chunk) and _ZONE_LEN.search(chunk):
+                flags.append((f"zone clause \"{chunk.strip()}\" gives a ring count and a zone length but no ring "
+                              "word or spacing; the reader drops it, so its rings are not in the schedule", FLAG))
             other.append(chunk)
             continue
         for part in _RUNON_RE.split(chunk):
@@ -278,6 +291,12 @@ def _rewrite_zones(text: str) -> Tuple[str, List[Tuple[str, str]]]:
                 parts.append(_keep_drawn_count(_word_counts(part, flags), flags))
     if any(k == BLOCK for _, k in flags):
         return text, flags
+    if RING_COUNT_WITHIN_LENGTH_RULE != "L/N" and len([p for p in parts if p.strip()]) > 1:
+        for p in parts:
+            if _LEAD_COUNT.match(p) and _ZONE_LEN.search(p) and not _AT.search(p):
+                flags.append((f"\"{p.strip()}\" gives a count but no spacing: the reader spaces N rings within "
+                              "the top L at L/N (an unverified convention; L/(N-1) puts the last ring at L), so "
+                              "where the next zone starts, and its ring count, depend on that convention", FLAG))
     spanned = _span_zones(parts, flags)
     if spanned is not None:
         if any(k == BLOCK for _, k in flags):

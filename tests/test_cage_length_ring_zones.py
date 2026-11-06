@@ -38,6 +38,11 @@ ROUTED = json.loads((Path(__file__).parent / "fixtures" / "cage_xerox_1027"
                      / "routed_bar_takeoff_response.json").read_text())
 
 
+def _only_convention(ambiguities):
+    """True when every ambiguity is the unverified L/N spacing flag (or there are none)."""
+    return all("L/N" in a for a in ambiguities)
+
+
 def _schedule(*verbatims):
     return normalize_tie_callouts({"rings": [{"verbatim": v} for v in verbatims]})
 
@@ -61,7 +66,7 @@ def test_remaining_reads_as_the_balance_zone():
     assert supported["ring_schedule"] == "4@3, bal@12"          # today's reading of the same facts
     r = _schedule('(4) #3 TIES WITHIN TOP 12"', 'REMAINING #3 TIES @ 12" O.C.')
     assert r["ring_schedule"] == supported["ring_schedule"], r["ambiguities"]
-    assert r["ambiguities"] == []
+    assert r["ambiguities"] and _only_convention(r["ambiguities"])   # only the L/N convention is flagged
 
 
 def test_remaining_wording_keeps_the_cage_on_the_barlist():
@@ -74,7 +79,8 @@ def test_remaining_wording_keeps_the_cage_on_the_barlist():
     assert str(by["#5"]["quantity"]) == "4"                     # the drawn verticals survive
     ring = by["#3"]["classic_engine_row"]
     assert ring["inputs"]["ring_schedule"] == "4@3, bal@12"
-    assert ring["provenance"]["ring_schedule"]["class"] == "OBSERVED"
+    # read, but the 4 rings' L/N spacing is an unverified convention: UNRESOLVED, not OBSERVED
+    assert ring["provenance"]["ring_schedule"]["class"] == "UNRESOLVED"
 
 
 # ── failure 2: zone wordings the reader refuses (whole cage lost) ─────────────
@@ -99,10 +105,10 @@ def test_remaining_wording_keeps_the_cage_on_the_barlist():
 ])
 def test_length_zone_wordings_read_like_their_supported_form(drawn, supported):
     want = _schedule(*supported)
-    assert want["ring_schedule"] and want["ambiguities"] == [], want
+    assert want["ring_schedule"] and _only_convention(want["ambiguities"]), want
     got = _schedule(*drawn)
     assert got["ring_schedule"] == want["ring_schedule"], got["ambiguities"]
-    assert got["ambiguities"] == []
+    assert got["ambiguities"] == want["ambiguities"] or _only_convention(got["ambiguities"])
 
 
 # ── failure 3: silent miscounts (a schedule passed with no flag) ──────────────
@@ -159,8 +165,9 @@ def test_contiguous_from_to_zones_become_counted_zones():
     # twice); then the balance @12.
     got = _schedule(*FROM_TO)
     assert got["ring_schedule"] == "9@3, 8@6, bal@12", got["ambiguities"]
-    assert got["ambiguities"] == []
-    assert any("datum" in n for n in got["notes"]), got["notes"]   # measured from the top ring
+    # The datum is not stated, and no published standard fixes it, so the read
+    # from the top ring is passed but flagged UNRESOLVED (2026-11-06 sprint).
+    assert len(got["ambiguities"]) == 1 and "datum not stated" in got["ambiguities"][0], got["ambiguities"]
 
 
 def test_from_to_counts_place_rings_at_the_stated_positions():
@@ -245,3 +252,34 @@ def test_recorded_routed_read_is_unchanged():
     ring = next(r for r in recs if r["bar_size"] == "#3")
     assert ring["classic_engine_row"]["inputs"]["ring_schedule"] == "3@1.66667, bal@12"
     assert str(ring["quantity"]) == "8"
+
+
+# ── Unverified conventions stay flagged (standards-based unblock, 2026-11-06) ──
+# No published detailing standard (ACI 315 / ACI 318 / CRSI MSP) fixes where
+# "N rings within the top L" sit, or the datum of FROM/TO positions. The reader's
+# conventions still run (counts unchanged), but every case where the convention
+# moves a later zone is passed UNRESOLVED instead of silently.
+
+def test_count_within_length_followed_by_a_zone_is_flagged():
+    got = _schedule('FOUR #4 TIES WITHIN TOP 12", REMAINING @ 12"')
+    assert got["ring_schedule"] == "4@3, bal@12"                  # count and reading unchanged
+    assert any("L/N" in a for a in got["ambiguities"]), got["ambiguities"]
+
+
+def test_stated_spacing_within_length_is_not_flagged():
+    got = _schedule('#4 TIES @ 3" WITHIN TOP 9", BAL @ 12"')
+    assert got["ring_schedule"] == "4@3, bal@12" and got["ambiguities"] == []
+
+
+def test_dropped_count_and_length_clause_is_named():
+    got = _schedule('#4 TIES, (4) WITHIN TOP 12", BAL @ 12" O.C.')
+    assert got["ring_schedule"] == "bal@12"                       # unchanged (pre-existing reader behaviour)
+    assert any("(4) WITHIN TOP 12" in a and "not in the schedule" in a for a in got["ambiguities"]), \
+        got["ambiguities"]
+
+
+def test_confirmed_spacing_rule_clears_the_convention_flag(monkeypatch):
+    import src.cage_tie_schedule as CTS
+    monkeypatch.setattr(CTS, "RING_COUNT_WITHIN_LENGTH_RULE", "L/N")
+    got = _schedule('FOUR #4 TIES WITHIN TOP 12", REMAINING @ 12"')
+    assert got["ring_schedule"] == "4@3, bal@12" and got["ambiguities"] == []
