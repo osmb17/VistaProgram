@@ -4025,7 +4025,8 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
     shape = row.get("shape")
     length_text = _f(row["length_in"])
     bar: Dict[str, Any] = {
-        "quantity": int(row["qty"]),
+        # None = count withheld (cage_engine.withheld_transverse_callout): kept open, never 0.
+        "quantity": int(row["qty"]) if row.get("qty") is not None else None,
         "bar_size": row["size"],
         "length": length_text,
         "hook_left": "none",

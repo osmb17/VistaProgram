@@ -62,6 +62,15 @@ TEMPLATE_FIELDS = (
 )
 
 _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "rule_cage_rack_braces"
+
+# Partial refusal (2026-11-06). The drawing addresses the ring/tie steel but the
+# note is unreadable or contradictory, so no ring placement (schedule or
+# spacing) reaches the contract. Only the ring rule needs that fact: the
+# verticals and braces still run, and the ring row is emitted UNRESOLVED and
+# withheld -- no count, no spacing, no cut length -- quoting the note and the
+# refusal. A cage whose drawing never states transverse steel still refuses.
+TRANSVERSE_UNRESOLVED_TOKEN = "transverse_unresolved"
+_TRANSVERSE_PLACEMENT = "ring_spacing_in|ring_schedule"
 # Validator warnings about the transverse spacing (vistadetail cage_rules.rule_validate_cage).
 _SPACING_WARNINGS = ("Ring spacing", "Spiral pitch")
 
@@ -175,12 +184,33 @@ def gate_approval(summary: Dict[str, Any], missing: List[Dict[str, Any]]) -> Dic
 # Contract
 # ---------------------------------------------------------------------------
 
+def _unresolved_tie_notes(dims: Dict[str, Any]) -> List[str]:
+    """Why the drawing's own ring/tie note gave no placement, or [] when it gave
+    none to read.
+
+    These are the bridge's UNRESOLVED ``ring_schedule`` ambiguities
+    (src/cage_tie_schedule.py), each of which quotes the printed note. An empty
+    list means the drawing is silent about transverse steel, and that is still a
+    full refusal: a ring row is only ever emitted for a note that exists.
+    """
+    if str(dims.get("transverse_type") or "").lower() == "spiral":
+        return []          # a spiral with no pitch is a different refusal
+    return [str(a["why"]) for a in dims.get("_ambiguities") or []
+            if isinstance(a, dict) and a.get("field") == "ring_schedule" and a.get("why")
+            and str(a.get("class") or UNRESOLVED).upper() == UNRESOLVED]
+
+
 def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     """
     Turn solver dims (+ optional ``_provenance`` / ``_evidence``) into the
     cage contract: engine inputs, per-field provenance, assumptions and the
     rows each assumption touches. Raises ValueError when a required fact is
     missing (the caller refuses rather than inventing it).
+
+    One exception: when the ONLY missing fact is the ring placement and the
+    drawing's ring/tie note is present but unreadable or contradictory, the
+    contract carries ``transverse_withheld`` instead of raising, so the vertical
+    rows are not lost with the ring row (see ``solve_circular_cage``).
     """
     dims = dict(dims or {})
     prov_in = dict(dims.pop("_provenance", None) or {})
@@ -195,13 +225,25 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     if dims.get("ring_spacing_in") in (None, "") and not str(dims.get("ring_schedule") or "").strip():
-        missing.append("ring_spacing_in|ring_schedule")
+        missing.append(_TRANSVERSE_PLACEMENT)
+    transverse_withheld: Optional[Dict[str, Any]] = None
+    tie_notes = _unresolved_tie_notes(dims) if missing == [_TRANSVERSE_PLACEMENT] else []
+    if tie_notes:
+        transverse_withheld = {"status": UNRESOLVED, "missing": list(missing),
+                               "refusal": f"cage contract: required facts missing: {missing}",
+                               "evidence": tie_notes}
+        missing = []
     if missing:
         raise ValueError(f"cage contract: required facts missing: {missing}")
 
     inputs: Dict[str, Any] = {}
     provenance: Dict[str, Dict[str, Any]] = {}
     assumptions: List[Dict[str, Any]] = []
+    if transverse_withheld:
+        # Labelled before the ambiguity loop below, which attaches each quoted
+        # note to the ring row as an UNRESOLVED assumption.
+        provenance["ring_schedule"] = {"class": UNRESOLVED, "value": None,
+                                       "evidence": " | ".join(tie_notes), "resolution": UNRESOLVED}
 
     for f in TEMPLATE_FIELDS:
         if dims.get(f) not in (None, ""):
@@ -247,7 +289,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     if is_spiral and "spiral_end_turns" not in inputs:
         _assume(*_SPIRAL_TURNS)
 
-    if "top_zone_len_in" not in inputs and not str(inputs.get("ring_schedule") or "").strip():
+    # (With the rings withheld nothing is placed, so "no tighter top zone" is not inferred.)
+    if (not transverse_withheld and "top_zone_len_in" not in inputs
+            and not str(inputs.get("ring_schedule") or "").strip()):
         if has_conf:
             # A tighter zone is stated but not dimensioned: do not invent it.
             inputs["top_zone_len_in"] = 0.0
@@ -275,7 +319,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + (f", {r['source_ref']}" if r["source_ref"] else "")
                                        + f"): {r['why']}"})
 
-    return {
+    contract = {
         "contract_version": CONTRACT_VERSION,
         "dimension_authority": gate_approval(summarize(authority), missing_details),
         "plan_code": PLAN_CODE,
@@ -283,6 +327,11 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         "provenance": provenance,
         "assumptions": assumptions,
     }
+    if transverse_withheld:
+        # Withheld steel blocks approval of the cage, whatever the dimensions say.
+        contract["dimension_authority"]["approval_ready"] = False
+        contract["transverse_withheld"] = transverse_withheld
+    return contract
 
 
 # ---------------------------------------------------------------------------
@@ -414,10 +463,91 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
     }
 
 
+def _template_without(rule: str) -> Any:
+    """The vendored Circular Cage template with one rule left out (the vendored
+    file itself is never edited; the template name, and so the parity gate, is
+    unchanged)."""
+    from vistadetail.engine.templates.cage import CageTemplate
+    template = CageTemplate()
+    template.rules = [r for r in template.rules if r != rule]
+    return template
+
+
+def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, Any]:
+    """The ring/tie row of a cage whose tie note could not be read safely.
+
+    It exists because the drawing calls for ring/tie steel of the stated size,
+    and says nothing else: no count, no spacing, no shape geometry, no cut
+    length, no weight and no mark are generated. The refusal the engine would
+    have raised and the drawing note (quoted in each reason) ride along so an
+    estimator can see why the row is open.
+    """
+    from vistadetail.engine.calculator import _apply_refs
+    from vistadetail.engine.classic_parity import UPSTREAM_COMMIT
+    from vistadetail.engine.schema import BarRow
+
+    withheld = contract["transverse_withheld"]
+    size = contract["inputs"]["ring_bar_size"]
+    probe = BarRow(mark="", size=size, qty=0, length_in=0.0, shape="Rng", source_rule=_RINGS)
+    _apply_refs([probe])                                     # Classic's own ref text for ring rows
+    raw = dataclasses.asdict(probe)
+    raw.update(qty=None, length_in=None, rule_mark="H1",
+               notes="Rings / ties — UNRESOLVED: tie note not read; count, spacing and cut length withheld")
+    why = ("ring/tie steel UNRESOLVED — the drawing's tie note is unreadable or contradictory, so no ring "
+           "count, spacing or cut length was generated; the vertical bars are unaffected. Engine refusal: "
+           f"{withheld['refusal']}")
+    # Only the tie-note reasons: clearance / ring-type defaults shape no number
+    # on a row that carries none, and would bury the reason it is open.
+    affected = [a for a in contract["assumptions"]
+                if _RINGS in a["affects"] and a.get("field") == "ring_schedule"]
+    reasons = [f"{TRANSVERSE_UNRESOLVED_TOKEN}: {why}"]
+    reasons += [f"{a['class'].lower()}: {a['field']} — {a['why']}" for a in affected]
+    payload = {
+        "row": raw,
+        "fmt": {"length": "", "legs": {L: {"in": None, "fmt": ""} for L in _LEGS}},
+        "weight_lb": None,
+        "bend_dims_required": [],
+        "engine": {"template": contract.get("template", "Circular Cage"),
+                   "template_version": contract.get("template_version", "3.0"),
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT,
+                   "rule_not_run": _RINGS},
+        "contract_version": contract["contract_version"],
+        "dimension_authority": contract.get("dimension_authority"),
+        "inputs": dict(contract["inputs"]),
+        "provenance": contract["provenance"],
+        "assumptions": affected,
+        "engine_warnings": warnings,
+        "needs_review": True,
+        "review_reasons": reasons,
+        "fabrication_withheld": {"token": TRANSVERSE_UNRESOLVED_TOKEN, "field": "ring_schedule", "why": why,
+                                 "refusal": withheld["refusal"], "evidence": list(withheld["evidence"])},
+    }
+    return {
+        "quantity": None,                     # open: never a count the drawing did not give
+        "bar_size": size,
+        "bar_type": "fixed_qty",
+        "bar_marks": [],
+        "location": raw["ref"],
+        "description": raw["notes"],
+        "shape_type": _SHAPE_MAP["Rng"]["shape_type"],
+        "source": SOURCE_TAG,
+        "confidence": 0.0,                    # the engine asserts nothing about this row
+        "needs_review": True,
+        "needs_review_reason": " | ".join(reasons),
+        CLASSIC_ROW_KEY: payload,
+    }
+
+
 def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Contract → Classic engine → one PRO callout per Classic BarRow."""
+    """Contract → Classic engine → one PRO callout per Classic BarRow.
+
+    With ``transverse_withheld`` the ring rule is not run; its row is replaced
+    by ``withheld_transverse_callout`` in the ring rule's place (after the
+    verticals)."""
     contract = build_contract(dims)
-    rows, warnings = run_classic_engine(contract["inputs"])
+    partial = bool(contract.get("transverse_withheld"))
+    rows, warnings = run_classic_engine(contract["inputs"], _template_without(_RINGS) if partial else None)
     out: List[Dict[str, Any]] = []
     for row in rows:
         payload = classic_payload(row, contract, warnings)
@@ -438,6 +568,9 @@ def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
             callout["needs_review"] = True
             callout["needs_review_reason"] = " | ".join(payload["review_reasons"])
         out.append(callout)
+    if partial:
+        at = sum(1 for c in out if c[CLASSIC_ROW_KEY]["row"]["source_rule"] == _VERTS)
+        out.insert(at, withheld_transverse_callout(contract, warnings))
     return out
 
 
