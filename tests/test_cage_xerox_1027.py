@@ -168,7 +168,9 @@ def test_grid_circular_hoop_uses_pi_od_not_structure_perimeter():
     # No hook text and no note governing the ends: the length stands, so the formula
     # is visible. (A tie that cites "SEE NOTE 3" with no stated lap is withheld --
     # tests/test_markup_evidence.py::test_printed_ring_whose_ends_a_note_governs_...)
-    grid = dict(s["rebar_callouts"][2], notes="Ties at 12in o.c.",
+    # A stated lap too: with no lap the calculator's 48 db default is a placeholder
+    # and the cage ring is withheld (tests/test_ring_lap_safety.py).
+    grid = dict(s["rebar_callouts"][2], notes="Ties at 12in o.c.", lap_length_in=12,
                 evidence_text='#3 REBAR TIES AT 12" ON CENTER VERTICALLY-TYP')
     entry = RC.generate_bar_list_entry(s["structure_ref"], s["structure_label"], s["dimensions"], grid)
     bar = entry["bars"][0]

@@ -96,6 +96,7 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `zero_length` — length computed as 0
 - `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
 - `spacing_was_bar_length` — the model put a stated bar length (`66" LONG`) in the spacing field; spacing cleared, not guessed
+- `ring_lap_unconfirmed` — a lapped cage ring/tie whose lap is neither on the drawing nor covered by a verified shop rule (`src/ring_lap.py`); cut length withheld, the calculated value kept only as a provisional estimate
 
 ---
 
@@ -118,14 +119,17 @@ Cnstruct/RebarGenerator barlist losslessly; `barlist.csv` keeps its v1.0 columns
                          notes,ref,source_rule,review_flag,rule_mark>,
                 "legs": {a..r: {"in","fmt"}}, "length", "weight_lb", "bend_dims_required",
                 "assumptions", "needs_review", "review_reasons",
-                "fabrication_withheld": null | {"token","field","why"}}],
+                "fabrication_withheld": null | {"token","field","why"[,"provisional_length_in","placeholder_lap_in"]}}],
     "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb"}]}
 ```
 
 `fabrication_withheld` (added 2026-11-03, additive) names why a row carries no cut
 length in `barlist.csv`: `shop_default_not_on_drawing` (the row exists only because of
 a shop default) or `printed_bend_not_modelled` (the drawing prints a bend the engine's
-shape does not build, so the engine length is short of the real bar). Such a row keeps
+shape does not build, so the engine length is short of the real bar) or, since
+2026-11-06, `ring_lap_unconfirmed` (a lapped ring whose lap is not on the drawing and
+no verified shop rule covers it; the engine ran on its placeholder lap, reported as
+`placeholder_lap_in`, and `provisional_length_in` is an estimate only). Such a row keeps
 its mark, size, qty, shape, legs and evidence; only its cut-length columns are blank —
 and for a straight row `DimB` too, since that column restates the length.
 `total_weight_lb` keeps its v1.1 meaning (every engine row) and now equals

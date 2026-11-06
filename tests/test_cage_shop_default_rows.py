@@ -45,13 +45,17 @@ def test_drawing_bars_keep_their_cut_lengths():
     # engine models end to end. (The #5 verticals are a drawing bar too, but
     # the sheet prints a 180 deg J-hook the Circular Cage engine does not
     # model, so their cut length is withheld under its own token — see
-    # test_cage_unmodelled_bend_rows.py.)
-    recs = _records(ROUTED)
+    # test_cage_unmodelled_bend_rows.py.) The sheet prints no ring lap, so as
+    # printed the rings are withheld under their own token (ring lap unconfirmed,
+    # tests/test_ring_lap_safety.py); with a lap stated they keep a cut length.
+    lapped = copy.deepcopy(ROUTED)
+    lapped["structures"][0]["cage_params"]["lap"] = '1\'-0"'      # synthetic: as if printed
+    recs = _records(lapped)
     rings = [r for r in recs if r["bar_size"] == "#3"]
     assert rings
     for r in rings:
         assert r["cut_length"], r["bar_size"]
-    for r in recs:
+    for r in recs + _records(ROUTED):
         if r["bar_size"] != "#4":
             assert SHOP_DEFAULT_TOKEN not in (r["needs_review_reason"] or "")
 

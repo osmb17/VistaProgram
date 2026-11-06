@@ -33,7 +33,7 @@ from vistadetail.engine.rules import RULE_REGISTRY
 from vistadetail.engine.schema import BarRow
 from vistadetail.engine.templates.base import BaseTemplate
 
-UPSTREAM_COMMIT = "d6d2c41"  # latest cage-file commit; per-file commits in vistadetail/UPSTREAM_CAGE.json
+UPSTREAM_COMMIT = "d6d2c41+63ea636"  # cage pin d6d2c41 + cherry-picked ring-lap input 63ea636; per-file commits in vistadetail/UPSTREAM_CAGE.json
 # "Slab on Grade" (v2.5) is pinned separately in vistadetail/UPSTREAM_SLAB.json;
 # upstream calculator.py is unchanged between UPSTREAM_COMMIT and that pin, so
 # the post-processing below is the same for both.

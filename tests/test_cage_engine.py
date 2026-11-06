@@ -109,6 +109,17 @@ def test_pro_engine_rows_identical_to_upstream_classic():
         assert _vendored_rows(c) == u, c
 
 
+@pytest.mark.skipif(not (UPSTREAM / "vistadetail" / "engine" / "templates" / "cage.py").exists()
+                    or "ring_lap_in" not in (UPSTREAM / "vistadetail" / "engine" / "templates" / "cage.py").read_text(),
+                    reason="sibling RebarGenerator checkout predates the ring lap input (63ea636)")
+def test_explicit_ring_lap_rows_identical_to_upstream_classic():
+    cases = [dict(c, ring_lap_in=lap) for c in _random_cases(12, seed=11)
+             if c["transverse_type"] != "Spiral" for lap in (12.0, 18.0, 30.0)]
+    up = _upstream_rows(cases)
+    for c, u in zip(cases, up):
+        assert _vendored_rows(c) == u, c
+
+
 # ── G06 lossless survival through PRO's final rows ──────────────────────────
 
 def test_g06_final_rows_keep_classic_geometry():

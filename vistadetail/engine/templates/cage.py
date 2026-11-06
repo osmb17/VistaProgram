@@ -134,6 +134,15 @@ class CageTemplate(BaseTemplate):
                 hint="Ring center-to-center spacing, or the spiral pitch",
             ),
             InputField(
+                "ring_lap_in", float,
+                label="Ring Lap (in, optional)",
+                min=3.0, max=48.0, default=None, optional=True,
+                hint="Lap added to the ring circumference at the splice. Blank "
+                     "uses the 3'-0\" drilled-shaft default, which is flagged "
+                     "for review once it passes half the ring (small pole-base "
+                     "cages lap far shorter by hand)",
+            ),
+            InputField(
                 "spiral_end_turns", float,
                 label="Spiral Finishing Turns (each end)",
                 min=1.0, max=2.0, default=2.0,
