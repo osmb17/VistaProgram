@@ -230,6 +230,29 @@ def _cut_length_withheld(row: Dict[str, Any]) -> bool:
     return any(token in reason for token in WITHHELD_CUT_LENGTH_TOKENS)
 
 
+def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
+    """Derived fields whose STORED overrides must not be served for this row.
+
+    `row` is the pipeline's own row (barlist.csv). Before PR #9 a Revise of a
+    withheld row stored the revised length in every cut-length column; those
+    override rows outlive any code change. Every output that merges overrides
+    drops these fields so a stale value is never fabricated from. Nothing in
+    the database is changed.
+
+    Safe because every field here is in the API's DERIVED_FIELDS: a person can
+    never set one, so no human resolution is hidden by this.
+
+    DimB only on a straight row, where it is the bar length restated. On a bent
+    row DimB is a drawn leg and is served as usual.
+    """
+    if not _cut_length_withheld(row):
+        return frozenset()
+    fields = set(CUT_LENGTH_FIELDS)
+    if _is_straight(row):
+        fields.add("DimB")
+    return frozenset(fields)
+
+
 def derived_after_revision(
     row: Dict[str, Any], revised_fields: Dict[str, Any],
 ) -> Dict[str, str]:
@@ -258,6 +281,10 @@ def derived_after_revision(
         # does not say how they change. Blank every stale cut length and send
         # the row to engineering rather than guess a development length.
         out = {f: "" for f in present if _cell(row, f)}
+        if _cut_length_withheld(row) and _is_straight(row) and _cell(row, "DimB"):
+            # On a straight row DimB IS the length restated. A withheld row keeps
+            # none (rebar_calculator blanks it), so any DimB here is stale.
+            out["DimB"] = ""
         reason = _cell(row, "NeedsReviewReason")
         if REVISION_PENDING_TOKEN not in reason:
             out["NeedsReviewReason"] = f"{reason} {REVISION_PENDING_TOKEN}".strip()

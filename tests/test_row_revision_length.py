@@ -290,6 +290,100 @@ def test_withheld_revisions_stay_blank_in_every_export(env):
         assert not any(raw[idx][f] for f in CUTS)
 
 
+# ── overrides v20 already stored for withheld rows ─────────────────────────────
+# Before PR #9, a Revise of a withheld row took the straight-bar branch and
+# stored the revised length in every cut-length column (and DimB) as
+# system-owned overrides. Deploying code does not touch those rows, so every
+# output that merges overrides must refuse to serve them.
+
+V20_STORED = {"Length": "6-0", **{f: "6-0" for f in CUTS}, "DimB": "6-0"}
+
+
+def _plant_v20_revision(jobs, idx):
+    src = {2: JHOOK_WITHHELD, 3: SHOP_DEFAULT_WITHHELD, 4: MARKUP_WITHHELD}[idx]
+    for field, value in V20_STORED.items():
+        jobs.upsert_override(job_id="J_LEN", row_idx=idx, field=field, old_value=str(src.get(field, "")),
+                             new_value=value, feed_to_gold=False, note="as v20 stored it",
+                             override_by="revision")
+
+
+def _served(c, idx):
+    """What each fabrication output shows for row idx: /rows, XLSX, PDF text."""
+    import fitz
+    import openpyxl
+
+    row = rows(c)[idx]
+    bl = list(openpyxl.load_workbook(io.BytesIO(c.get("/api/v1/jobs/J_LEN/export/xlsx").content))
+              ["Barlist"].iter_rows(values_only=True))
+    xl = dict(zip(bl[0], bl[idx + 1]))
+    pdf = " ".join(p.get_text() for p in fitz.open(stream=c.get("/api/v1/jobs/J_LEN/export/pdf").content,
+                                                   filetype="pdf"))
+    return row, xl, pdf
+
+
+def _assert_nothing_fabricable(c, idx):
+    row, xl, pdf = _served(c, idx)
+    for f in (*CUTS, "DimB"):
+        assert not row.get(f), f"/rows serves {f}={row.get(f)!r}"
+        assert xl.get(f) in (None, ""), f"XLSX serves {f}={xl.get(f)!r}"
+    assert "6-0" not in pdf, "the PDF prints the stale straight-bar length"
+    assert str(row["NeedsReview"]).lower() == "true" and WITHHELD[idx] in row["NeedsReviewReason"]
+
+
+@pytest.mark.parametrize("idx", sorted(WITHHELD))
+def test_v20_cut_length_overrides_are_not_served_for_a_withheld_row(env, idx):
+    c, jobs, _ = env
+    _plant_v20_revision(jobs, idx)
+    _assert_nothing_fabricable(c, idx)
+    assert rows(c)[idx]["Length"] == "6-0"     # the customer's length is still recorded
+
+
+def test_new_revise_on_withheld_jhook_clears_a_stale_dimb(env):
+    """A fresh Revise blanks the cut lengths; it must blank the stale DimB too —
+    on a Str row DimB is the bar length restated, not a bend leg."""
+    c, jobs, _ = env
+    _plant_v20_revision(jobs, 2)
+    assert revise(c, 2, "7-0").status_code == 200
+    _assert_nothing_fabricable(c, 2)
+    assert rows(c)[2]["Length"] == "7-0"
+
+
+def test_bar_size_correction_after_withholding_serves_no_stale_cut_length(env):
+    c, jobs, _ = env
+    _plant_v20_revision(jobs, 2)
+    r = c.post("/api/v1/jobs/J_LEN/rows/2/review",
+               json={"action": "correct", "fields": {"BarSize": "#6"}, "corrector": "dane"})
+    assert r.status_code == 200, r.text
+    _assert_nothing_fabricable(c, 2)
+    assert rows(c)[2]["BarSize"] == "#6"       # the correction itself still lands
+
+
+def test_ordinary_straight_and_bent_bars_still_serve_their_overrides(env):
+    """Normal rows are untouched: a straight revision is served everywhere, and a
+    bent bar's DimB is a real leg that a revision does not clear."""
+    c, _, _ = env
+    assert revise(c, 0, "4-0").status_code == 200
+    row, xl, pdf = _served(c, 0)
+    assert all(row[f] == "4-0" for f in CUTS) and row["DimB"] == "4-0"
+    assert all(xl[f] == "4-0" for f in CUTS) and xl["DimB"] == "4-0"
+    assert "4-0" in pdf
+    assert revise(c, 1, "6-0").status_code == 200
+    assert rows(c)[1]["DimB"] == "5-8"          # the hooked bar's leg survives
+
+
+def test_withheld_bent_row_keeps_its_dimb_leg():
+    """Only a STRAIGHT row's DimB restates the length. A withheld bent row's DimB
+    is a drawn leg: neither the revision nor the output mask may clear it."""
+    from src.derived_recalc import derived_after_revision, withheld_override_fields
+
+    bent = {**JHOOK_WITHHELD, "BarShape": "right_angle", "BendChartType": "1", "DimB": "5-8"}
+    out = derived_after_revision({**bent, "Length": "6-0"}, {"Length": {"old_value": "", "new_value": "6-0"}})
+    assert "DimB" not in out
+    assert "DimB" not in withheld_override_fields(bent)
+    assert "DimB" in withheld_override_fields(JHOOK_WITHHELD)
+    assert withheld_override_fields(UCSB_66) == frozenset()
+
+
 # ── invalid lengths are rejected and nothing is stored ────────────────────────
 
 @pytest.mark.parametrize("bad", ["", "abc", "0", "-5", "4-15", "4ft 15in", "12ft garbage", "61-0"])

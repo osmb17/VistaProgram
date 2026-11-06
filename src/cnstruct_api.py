@@ -2331,6 +2331,7 @@ def create_app(
         for ov in overrides:
             ov_map.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
         from .row_evidence import evidence_summary, row_evidence
+        from .derived_recalc import withheld_override_fields
         orig_map: Dict[int, Dict[str, Any]] = {}
         for ov in overrides:
             orig_map.setdefault(ov["row_idx"], {})[ov["field"]] = {
@@ -2343,7 +2344,8 @@ def create_app(
             r["_evidence"] = row_evidence(dict(r))
             r["_original"] = orig_map.get(i, {})
             if i in ov_map:
-                r.update(ov_map[i])
+                masked = withheld_override_fields(r)
+                r.update({f: v for f, v in ov_map[i].items() if f not in masked})
                 r["_overridden"] = True
             else:
                 r["_overridden"] = False
@@ -2827,11 +2829,14 @@ def create_app(
         except FileNotFoundError:
             raise _barlist_missing(row)
 
-        # Apply overrides
+        # Apply overrides, except stale derived values of a withheld row (judged
+        # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
+        from .derived_recalc import withheld_override_fields
+        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
-            if field in df.columns and ridx < len(df):
+            if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
 
         wb = openpyxl.Workbook()
@@ -2948,11 +2953,14 @@ def create_app(
                 detail="fpdf2 not installed. Run: pip install fpdf2"
             )
 
-        # Apply overrides
+        # Apply overrides, except stale derived values of a withheld row (judged
+        # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
+        from .derived_recalc import withheld_override_fields
+        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
-            if field in df.columns and ridx < len(df):
+            if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
 
         # Columns to include (subset — wide tables would overflow landscape)
