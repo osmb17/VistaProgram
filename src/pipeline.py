@@ -707,6 +707,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     split_mode,
                 )
 
+            # Cage reads from every extraction invocation of this page are solved together
+            # after the region / whole-page choice (src/page_cage_pass.py).
+            page_cage_reads: list = []
             if len(drawing_regions) <= 1:
                 # Single drawing (or whole page) — run bar takeoff on full page image as before.
                 page_bars, _pm = extract_bar_takeoff(
@@ -722,6 +725,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     schedule_review=schedule_review,
                     engine_review=engine_review,
                     pdf_path=pdf,
+                    cage_collector=page_cage_reads,
+                    cage_invocation="page",
                 )
                 if _pm:
                     all_page_maps[p.page_number] = _pm
@@ -737,6 +742,7 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     crop_path = crop_region_to_file(
                         p.image_path, drawing_region, out_dir, p.page_number, r_idx
                     )
+                    _n_cage_before = len(page_cage_reads)
                     region_bars, _pm_r = extract_bar_takeoff(
                         structures=structure_context_in_frame(merged, frame, drawing_region.frame),
                         page_number=p.page_number,
@@ -749,7 +755,12 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         use_llm_fallback=False,
                         schedule_review=schedule_review,
                         engine_review=engine_review,
+                        cage_collector=page_cage_reads,
+                        cage_invocation=f"region_{r_idx}",
                     )
+                    # Deferred cage reads are in this region's crop frame: bring them to the page.
+                    for _e in page_cage_reads[_n_cage_before:]:
+                        _e["struct"] = transform_payload(_e["struct"], drawing_region.frame, frame)
                     if _pm_r and p.page_number not in all_page_maps:
                         all_page_maps[p.page_number] = transform_payload(
                             _pm_r, drawing_region.frame, frame, strict=True)
@@ -800,6 +811,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                         schedule_review=schedule_review,
                         engine_review=engine_review,
                         pdf_path=pdf,
+                        cage_collector=page_cage_reads,
+                        cage_invocation="whole_page",
                     )
                     if _pm_w and p.page_number not in all_page_maps:
                         all_page_maps[p.page_number] = _pm_w
@@ -834,6 +847,12 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                     before_family_dedup,
                     len(page_bars),
                 )
+
+            if page_cage_reads:
+                from .page_cage_pass import run_page_cage_pass
+                page_bars, _cage_summary = run_page_cage_pass(
+                    page_cage_reads, page_bars, job_id=job_id, page_number=p.page_number,
+                    page_map=all_page_maps.get(p.page_number), engine_review=engine_review)
 
             all_bars.extend(page_bars)
             processed_pages.add(p.page_number)
