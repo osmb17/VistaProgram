@@ -2739,6 +2739,8 @@ def extract_bar_takeoff(
     pdf_path: Optional[Path] = None,
     schedule_review: Optional[List[Dict[str, Any]]] = None,
     engine_review: Optional[List[Dict[str, Any]]] = None,
+    cage_collector: Optional[List[Dict[str, Any]]] = None,
+    cage_invocation: str = "",
 ) -> tuple[List[BarRecord], Optional[Dict[str, Any]]]:
     """
      AI Rebar Estimator - Generate bar list from structural drawings.
@@ -2951,6 +2953,14 @@ def extract_bar_takeoff(
                 page_number, archetype, _px,
             )
             return None
+
+    # Page-level cage pass (src/page_cage_pass.py): when the pipeline collects cage reads
+    # across every extraction invocation of the page, this invocation's cage_params reads
+    # are solved there, together with the page's other reads of the same cage, not here.
+    if cage_collector is not None:
+        from .page_cage_pass import defer_cage_reads
+        extracted_data = defer_cage_reads(extracted_data, cage_collector,
+                                          cage_invocation or f"page_{page_number}")
 
     try:
         extracted_data = apply_parametric_solvers(

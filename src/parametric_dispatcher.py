@@ -1384,6 +1384,47 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
             target.append(i)
             groups.remove(g)
             association[i] = "single_identified_detail"
+    # Rule 1c (page-level pass only, src/page_cage_pass.py): the same cage read again by
+    # another extraction pass of the page (a region pass and the whole-page recovery pass).
+    # Two groups merge only when they come from different passes, their detail
+    # identifiers do not conflict (one has none, or they overlap), they are the same
+    # kind of cage, and every fact both state agrees with a bar size among them.
+    def _passes(g):
+        return {out[m].get("_page_cage_invocation") for m in g if out[m].get("_page_cage_invocation")}
+
+    def _keys(g):
+        return {k for m in g for k in _detail_keys(out[m])}
+
+    def _gstated(g):
+        merged: Dict[str, Any] = {}
+        for m in g:
+            if m in stated:
+                merged.update({k: v for k, v in stated[m].items() if k not in merged})
+        return merged
+
+    merged_any = True
+    while merged_any:
+        merged_any = False
+        for a in groups:
+            for b in groups:
+                if a is b or not _passes(a) or not _passes(b) or _passes(a) & _passes(b):
+                    continue
+                arch_a = {_arch(m) for m in a if _arch(m)}
+                if arch_a != {_arch(m) for m in b if _arch(m)}:
+                    continue
+                ka, kb = _keys(a), _keys(b)
+                if ka and kb and not (ka & kb):
+                    continue
+                if not _same_facts(_gstated(a), _gstated(b)):
+                    continue
+                for m in b:
+                    association[m] = "same_cage_other_pass"
+                a.extend(b)
+                groups.remove(b)
+                merged_any = True
+                break
+            if merged_any:
+                break
     for g in groups:
         if len(g) > 1:
             for i in g:
