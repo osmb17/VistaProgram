@@ -452,6 +452,21 @@ _UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook"}
 UNMODELLED_SHAPE_TOKEN = "printed_bend_not_modelled"
 
 
+def _cut_geometry(row: Any) -> Dict[str, Tuple[str, ...]]:
+    """Dimensions this circular row's cut length is built from (Classic Circular
+    Cage rules): verticals = depth less the end clears; a ring = pi x OD
+    (OD = hole - 2 x cover) plus the lap (its own rule, src/ring_lap.py); a
+    spiral = J x pi x OD with J from the run (depth less clears), the pitch and
+    the finishing turns. Counts and ring spacing are not here: they never
+    withhold a row. Braces are shop-default rows, withheld by their own rule."""
+    if getattr(row, "shape", "") == "SPI":
+        ring = ("hole_diameter_ft", "cover_in", "cage_depth_ft", "top_clear_in", "bot_clear_in",
+                "ring_spacing_in", "spiral_end_turns")
+    else:
+        ring = ("hole_diameter_ft", "cover_in")
+    return {_VERTS: ("cage_depth_ft", "top_clear_in", "bot_clear_in"), _RINGS: ring}
+
+
 def _lap_why(pv: Dict[str, Any]) -> str:
     if pv.get("value") is not None:
         return f"{float(pv['value']):g}\" given without drawing evidence or a verified rule"
@@ -462,7 +477,7 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                          assumptions: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Why this engine row must not be fabricated from as generated, or None.
 
-    Three cases, all of which keep the row and its shape visible so an estimator
+    Four cases, all of which keep the row and its shape visible so an estimator
     can act on it, and all of which withhold the cut length:
 
     * the drawing prints a bend/hook on this bar that the engine's shape does
@@ -471,6 +486,9 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     * a lapped ring whose lap is UNRESOLVED (not on the drawing, no verified
       shop rule; src/ring_lap.py) — the engine's placeholder lap is a
       convention, not a fact, so its length is a provisional estimate only;
+    * a dimension the cut length is built from (``_cut_geometry``) is
+      UNRESOLVED, deferred to a missing detail, or an unaccepted markup —
+      the same ``unverified_dimension`` rule as rectangular cages;
     * the row's existence rests on a COMPANY_STANDARD default (no drawing
       evidence, no approved rule) — it is a review item, not a drawing bar.
 
@@ -495,6 +513,14 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                 "why": f"ring lap not confirmed ({_lap_why(lap)}); cut length withheld until the lap is "
                        f"stated or a verified shop rule applies — "
                        f"{provisional_note(getattr(row, 'length_in', None), getattr(row, 'leg_k_in', None), od)}"}
+    # Same rule as rectangular cages (PR #18): a cut length built on a dimension
+    # that is UNRESOLVED, deferred to a referenced detail not in hand, or an
+    # unaccepted markup / conflict is not fabrication-ready. A dimension the
+    # drawing simply does not state (COMPANY_STANDARD) only flags.
+    from src.rect_cage_engine import unverified_geometry
+    unverified = unverified_geometry(rule, provenance, _cut_geometry(row))
+    if unverified:
+        return unverified
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
