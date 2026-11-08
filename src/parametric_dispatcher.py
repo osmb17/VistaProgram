@@ -396,7 +396,7 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
 # Text that says a dimension was not read off the drawing as printed: an AutoCAD
 # text-edit artefact left in the sheet ("ddedit ROUND"), or the reader saying the
 # text was edited / overwritten.
-_EDITED_TEXT_RE = re.compile(r"\bddedit\b|\bedited\b|\boverwritten\b|\bover-?typed\b", re.I)
+_EDITED_TEXT_RE = re.compile(r"\bddedit\b|\bedited\b|\boverwritten\b|\bover-?typed\b|\boverride\b", re.I)
 
 
 def _cage_unverified_dimensions(params: Dict[str, Any], plan_code: str) -> List[Tuple[str, str]]:
@@ -430,7 +430,10 @@ def _cage_unverified_dimensions(params: Dict[str, Any], plan_code: str) -> List[
             out.append((solver_key, f"{param_name} '{v}' was derived by arithmetic ({src or v}), not printed as "
                                     f"one dimension; the derived value runs as UNRESOLVED and withholds the cuts "
                                     f"built on it"))
-        elif _EDITED_TEXT_RE.search(v) or _EDITED_TEXT_RE.search(src):
+        elif _EDITED_TEXT_RE.search(v) or _EDITED_TEXT_RE.search(src) or any(
+                isinstance(c, dict) and _EDITED_TEXT_RE.search(str(c.get("verbatim") or "")) for c in raw.get("candidates") or []):
+            # (a competing candidate that is CAD placeholder text, e.g. "ddedit" under "24\" BASE",
+            #  means the printed value was typed over: not a verified dimension either)
             out.append((solver_key, f"{param_name} '{v}' comes from edited drawing text ({src or v}); "
                                     f"not a verified dimension"))
     return out
@@ -470,6 +473,11 @@ def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: 
     """
     import copy as _copy
     withheld = _copy.deepcopy(struct.get("rebar_callouts") or [])
+    # Other reads of this detail (associate_cage_views): their callouts are
+    # withheld evidence too, never dropped and never a second structure.
+    for _v in ((struct.get("cage_views") or {}).get("views") or []):
+        for _c in _v.get("model_callouts") or []:
+            withheld.append({**_copy.deepcopy(_c), "from_view": _v.get("view") or _v.get("structure_ref")})
     struct["rebar_callouts"] = []
     struct["needs_review"] = True
     struct["engine_refusal"] = {
@@ -821,6 +829,14 @@ def apply_parametric_solvers(
                 # The bridge scopes cover notes by the structure's components; a
                 # cage read without its own label uses the structure's label.
                 cage_params = {**cage_params, "structure_label": structure_label}
+            if isinstance(struct.get("cage_views"), dict):
+                # Numbered drawing notes ("Note 1: TIES SHALL HAVE ... 135 DEGREE HOOK")
+                # printed on another view of this detail reach the tie readers.
+                # Parsing copy only; no verbatim is rewritten.
+                extra = _numbered_notes_from_views(struct["cage_views"], cage_params.get("notes") or [])
+                if extra:
+                    cage_params = {**cage_params, "notes": list(cage_params.get("notes") or []) + extra}
+                    struct["cage_views"]["notes_from_views"] = extra
             solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(cage_params)
             if isinstance(struct.get("cage_views"), dict):
                 _apply_view_facts(struct, solver_dims, cage_info)
@@ -1241,10 +1257,68 @@ def _same_facts(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     return not any(_differs(a[k], b[k]) for k in shared)
 
 
-def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Group same-page structures that carry cage_params for the SAME detail.
+# A structure that reads as a cage / pier / pole foundation by its own type or
+# label (never by page text). Used only to let a callout-only read of an
+# IDENTIFIED cage detail be recognised as a view of it.
+_CAGE_KIND_RE = re.compile(r"\b(pier|caisson|drilled|cage|pole\s+(?:base|foundation)|light\s+standard|"
+                           r"pedestal|column|shaft)\b", re.I)
 
-    Two association rules, in order:
+
+def _is_callout_only_cage_view(struct: Dict[str, Any]) -> bool:
+    """No cage_params, but bar callouts and a cage-like type or label."""
+    if not isinstance(struct, dict) or isinstance(struct.get("cage_params"), dict) or struct.get("view_of"):
+        return False
+    if not any(isinstance(c, dict) and c.get("bar_size") for c in struct.get("rebar_callouts") or []):
+        return False
+    kind = f"{struct.get('element_type') or ''} {struct.get('structure_label') or ''}".replace("_", " ")
+    return bool(_CAGE_KIND_RE.search(kind))
+
+
+def _callout_families(struct: Dict[str, Any], include_callouts: bool = True) -> set:
+    """(bar_size, count) pairs a read states: its cage_params vertical entries with
+    a printed count, and (``include_callouts``) its model callouts with a quantity.
+    Corroboration only; never the basis for identity. A cage_params read is
+    judged by its structured facts alone (its free callouts may disagree)."""
+    from .param_solver_bridge import _stated_count
+    out = set()
+    cp = struct.get("cage_params") or {}
+    for key in ("vertical_bars", "longitudinal_bars"):
+        for e in cp.get(key) or []:
+            if isinstance(e, dict) and e.get("bar_size"):
+                out.add((str(e["bar_size"]).replace(" ", ""), _stated_count(e)))
+    for c in (struct.get("rebar_callouts") or []) if include_callouts else []:
+        if isinstance(c, dict) and c.get("bar_size") and c.get("quantity") not in (None, ""):
+            try:
+                out.add((str(c["bar_size"]).replace(" ", ""), int(c["quantity"])))
+            except (TypeError, ValueError):
+                continue
+    return {f for f in out if f[1]}
+
+
+def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group same-page structures that are reads of the SAME cage detail.
+
+    Association rules, in order (2026-11-08 production read: the model put
+    cage_params on different passes than before, and a callout-only crop of
+    "Detail B" shipped as a second structure beside three refused candidates):
+      0. a callout-only read (no cage_params, cage-like type/label) that names
+         the same detail identifier as a cage_params read is a VIEW of it: its
+         model callouts become evidence, never a second structure's rows;
+      1. an identical explicit detail identifier ("Detail B", "DET. B", "B",
+         "Detail B - Plan View" -> DETAILB), e.g. a plan view and a section;
+      1b. a cage_params read with NO identifier of its own joins the page's
+         single identified cage detail of the same kind when (i) no other
+         identified cage detail is on the page, (ii) none of its stated facts
+         contradicts the detail's, and (iii) a bar family it states (size and
+         count) is stated by the detail too. Identity comes from (i); (iii) is
+         corroboration. Two identified details, or any contradiction, and it
+         stays separate;
+      2. a read that cannot be solved on its own (a cropped pass, a page pass
+         that saw one view) with no detail reference of its own, whose every
+         stated fact agrees with a solvable cage on the page: a *fragment* of
+         that cage. One differing value, or two possible owners, and it stays
+         separate. Such a read produced no bars anyway, so nothing is lost;
+         what is gained is one review item fewer and its facts as evidence.
       1. an identical explicit detail reference (structure_ref / section_ref /
          governing_detail_ref), e.g. a plan view and a section both labelled
          "Detail B";
@@ -1275,11 +1349,52 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
         if not placed:
             groups.append([i])
     scores = {i: _fact_score(out[i]) for i in cage_idx}
-    primaries = {g[0] if len(g) == 1 else max(g, key=lambda i: (scores[i], -g.index(i))): g for g in groups}
-    association = {i: "same_detail_reference" for g in groups if len(g) > 1 for i in g}
+    stated = {i: _parsed_facts(out[i])[1] for i in cage_idx}
+    association: Dict[int, str] = {}
+    # Rule 0: callout-only reads of an identified cage detail are views of it.
+    callout_idx = [i for i, s in enumerate(out) if _is_callout_only_cage_view(s)]
+    for i in callout_idx:
+        keys = set(_detail_keys(out[i]))
+        owner = [g for g in groups if keys and keys & {k for m in g for k in _detail_keys(out[m])}]
+        if len(owner) == 1:
+            owner[0].append(i)
+            association[i] = "same_detail_reference_callouts_only"
+    # Rule 1b: an unidentified read joins the page's single identified cage detail.
+    def _arch(i):
+        return (out[i].get("cage_params") or {}).get("archetype")
+    identified = [g for g in groups if any(_detail_keys(out[m]) for m in g)]
+    other_ids = {tuple(_detail_keys(out[i])) for i in range(len(out))
+                 if _is_callout_only_cage_view(out[i]) and _detail_keys(out[i])
+                 and not any(i in g for g in identified)}
+    if len(identified) == 1 and not other_ids:
+        target = identified[0]
+        arch = next((_arch(m) for m in target if _arch(m)), None)
+        tgt_stated: Dict[str, Any] = {}
+        for m in target:
+            if m in stated:
+                tgt_stated.update({k: v for k, v in stated[m].items() if k not in tgt_stated})
+        tgt_fams = set().union(*[_callout_families(out[m]) for m in target])
+        for g in [g for g in groups if g is not target and len(g) == 1]:
+            i = g[0]
+            if _detail_keys(out[i]) or _arch(i) != arch:
+                continue
+            clash = [k for k in stated[i] if k in tgt_stated and _differs(stated[i][k], tgt_stated[k])]
+            if clash or not (_callout_families(out[i], include_callouts=False) & tgt_fams):
+                continue
+            target.append(i)
+            groups.remove(g)
+            association[i] = "single_identified_detail"
+    for g in groups:
+        if len(g) > 1:
+            for i in g:
+                association.setdefault(i, "same_detail_reference")
+    # The primary is always a cage_params read: solvable alone first, then most stated facts.
+    def _pick(g):
+        cands = [i for i in g if i in scores]
+        return max(cands, key=lambda i: (scores[i], -g.index(i)))
+    primaries = {(g[0] if len(g) == 1 else _pick(g)): g for g in groups}
     # Rule 2: fragments. Only solvable primaries can own one; the fragment must
     # refuse alone and agree on every shared fact with exactly one owner.
-    stated = {i: _parsed_facts(out[i])[1] for i in cage_idx}
     solvable = [p for p, s in scores.items() if p in primaries and s[0] == 1]
     for p, g in list(primaries.items()):
         if len(g) > 1 or p not in cage_idx or scores[p][0] == 1:
@@ -1296,6 +1411,17 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
     for primary, g in primaries.items():
         if len(g) < 2:
             continue
+        # The cage is named by the drawing's own detail identifier when the read
+        # chosen as primary carries none ("Pole foundation detail (detail number
+        # not visible in crop)" -> "Detail B"); the read's own ref is kept.
+        as_read = out[primary].get("structure_ref")
+        if not _detail_keys(out[primary]):
+            refs = [str(out[i].get("structure_ref") or "") for i in g if _detail_keys(out[i])]
+            named = [r for r in refs if r and _DETAIL_ID_RE.search(r)]
+            short = [r for r in refs if r]
+            name = (sorted(named, key=len) or sorted(short, key=len) or [""])[0]
+            if name:
+                out[primary]["structure_ref"] = name
         views = []
         for i in g:
             if i == primary:
@@ -1304,11 +1430,12 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
             out[i]["view_association"] = association.get(i, "same_detail_reference")
             views.append({"index": i, "view": _view_name(out[i]), "structure_label": out[i].get("structure_label"),
                           "structure_ref": out[i].get("structure_ref"), "association": out[i]["view_association"],
-                          "cage_params": copy.deepcopy(out[i]["cage_params"]),
+                          "cage_params": copy.deepcopy(out[i].get("cage_params")) if isinstance(out[i].get("cage_params"), dict) else None,
                           # the view's own model callouts: evidence, never barlist input
                           "model_callouts": copy.deepcopy(out[i].get("rebar_callouts") or [])})
             out[i]["rebar_callouts"] = []
         out[primary]["cage_views"] = {"primary_view": _view_name(out[primary]), "views": views,
+                                      "primary_ref_as_read": as_read,
                                       "facts_from_views": {}, "conflicts": []}
         logger.info("parametric_dispatcher: %d view(s) of cage %r combined (%s)", len(views),
                     out[primary].get("structure_ref"), ", ".join(sorted({v["association"] for v in views})))
@@ -1321,6 +1448,8 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
     candidate (the resolver decides; a required conflict refuses, as always)."""
     cv = struct["cage_views"]
     for view in cv.get("views") or []:
+        if not isinstance(view.get("cage_params"), dict):
+            continue                      # a callout-only view: evidence, no structured facts
         vdims, _plan, vinfo = _cage_params_to_dims(view["cage_params"])
         vprov = vdims.get("_provenance") or {}
         vev = vdims.get("_evidence") or {}
@@ -1377,6 +1506,26 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
         info["needs_review"] = True
         info["problems"].append("views of this detail disagree: " + "; ".join(
             f"{c['field']} ({c['view']})" for c in cv["conflicts"]))
+
+
+# A numbered drawing note as printed: "Note 1: ...", "1. TIES SHALL ...", "GEN. NOTE 3 - ...".
+_NUMBERED_NOTE_RE = re.compile(r"^\s*(?:(?:gen(?:eral|\.)?\s+)?note\s*#?\s*\d{1,2}\s*[:.)-]|\d{1,2}\s*[.)]\s+[A-Z])", re.I)
+
+
+def _numbered_notes_from_views(cage_views: Dict[str, Any], own: List[Any]) -> List[str]:
+    """Numbered drawing notes quoted by other views of the same detail, not
+    already in the primary's notes. Only notes that read as printed numbered
+    notes; a view's free-text observations never travel."""
+    seen = {re.sub(r"\s+", " ", str(n)).strip().upper() for n in own}
+    out: List[str] = []
+    for v in cage_views.get("views") or []:
+        for n in ((v.get("cage_params") or {}).get("notes") or []):
+            t = str(n or "")
+            key = re.sub(r"\s+", " ", t).strip().upper()
+            if _NUMBERED_NOTE_RE.match(t) and key not in seen:
+                seen.add(key)
+                out.append(t)
+    return out
 
 
 def _differs(a: Any, b: Any) -> bool:
