@@ -74,7 +74,8 @@ _CUT_GEOMETRY = {
 UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
 
 
-def unverified_geometry(source_rule: str, provenance: Dict[str, Dict[str, Any]]) -> Any:
+def unverified_geometry(source_rule: str, provenance: Dict[str, Dict[str, Any]],
+                        geometry: Any = None) -> Any:
     """
     Why this row's cut length must not be offered for fabrication, or None.
 
@@ -92,9 +93,12 @@ def unverified_geometry(source_rule: str, provenance: Dict[str, Dict[str, Any]])
     and legacy inputs without authority metadata are NOT unverified here: they
     stay flagged with their cut length, as before. Nothing is recomputed; only
     the reason is returned.
+
+    ``geometry`` maps source_rule -> the fields its cut length is built from;
+    the circular cage contract passes its own (cage_engine._cut_geometry).
     """
     hits: List[Tuple[str, str]] = []
-    for f in _CUT_GEOMETRY.get(source_rule, ()):
+    for f in (_CUT_GEOMETRY if geometry is None else geometry).get(source_rule, ()):
         pv = provenance.get(f) or {}
         if pv.get("governing_status") == "MISSING":
             hits.append((f, f"{f} deferred to detail {pv.get('governing_ref') or '(unnamed)'}, not in hand"))
