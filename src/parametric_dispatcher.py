@@ -1295,6 +1295,48 @@ def _callout_families(struct: Dict[str, Any], include_callouts: bool = True) -> 
     return {f for f in out if f[1]}
 
 
+def _anchor_unowned_callout_views(out: List[Any], groups: List[List[int]], association: Dict[int, str]) -> None:
+    """Rule 0b: callout-only reads that name a detail no cage_params read names join
+    the page's single UNIDENTIFIED cage, so the detail identifier can come from either side.
+
+    Production, PRO v23 (2026-11-08, upload 222435): the model put cage_params only on
+    reads with no detail letter (the plan view, the section crop) and the letter "B" only
+    on callout-only reads. Rule 0 needs a cage group that already names the detail, so the
+    section refused alone and both "Detail B" callout reads shipped generic rows (4 #6 twice).
+
+    All of these must hold, or nothing is joined:
+      * every unowned callout-only read on the page shares one detail identifier;
+      * no cage group on the page names any detail identifier;
+      * exactly one cage group (one cage kind) is on the page;
+      * every such read corroborates the cage: a (size, count) family the cage states in
+        its structured facts, and no size the cage states with a different count.
+    The callouts become view evidence (never rows), as with rule 0.
+    """
+    unowned = [i for i, s in enumerate(out) if i not in association and _is_callout_only_cage_view(s)
+               and _detail_keys(s)]
+    if not unowned or len(groups) != 1:
+        return
+    group = groups[0]
+    if any(_detail_keys(out[m]) for m in group):
+        return
+    common = set.intersection(*[set(_detail_keys(out[i])) for i in unowned])
+    if not common:
+        return
+    cage_fams = set().union(*[_callout_families(out[m], include_callouts=False) for m in group])
+    cage_counts: Dict[str, set] = {}
+    for size, count in cage_fams:
+        cage_counts.setdefault(size, set()).add(count)
+    for i in unowned:
+        fams = _callout_families(out[i])
+        if not (fams & cage_fams):
+            return
+        if any(size in cage_counts and count not in cage_counts[size] for size, count in fams):
+            return
+    for i in unowned:
+        group.append(i)
+        association[i] = "single_cage_unidentified_detail"
+
+
 def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Group same-page structures that are reads of the SAME cage detail.
 
@@ -1425,6 +1467,7 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
                 break
             if merged_any:
                 break
+    _anchor_unowned_callout_views(out, groups, association)
     for g in groups:
         if len(g) > 1:
             for i in g:
