@@ -71,7 +71,11 @@ def test_conflicting_turns_are_left_unset_and_flagged():
 def test_spiral_row_uses_the_drawn_turns():
     spiral = _records()["400"]
     assert "spiral finishing turns: 1.5 each end (OBSERVED)" in spiral.needs_review_reason
-    assert spiral.cut_length_final.startswith("263-10")    # was 270-2 with the default 2 turns
+    # Engine length with the drawn 1 1/2 turns (was 270-2 with the default 2).
+    # The drawing also prints 135° end hooks the engine does not model, so the
+    # length is provisional and the cut is withheld (test_cage_spiral_end_hook).
+    assert spiral.classic_engine_row["fmt"]["length"].startswith("263'-10")
+    assert spiral.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_hook"
 
 
 # ── drawing evidence on cage rows ─────────────────────────────────────────

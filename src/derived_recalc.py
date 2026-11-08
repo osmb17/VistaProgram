@@ -34,7 +34,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Optional
 
-from .cage_engine import SHOP_DEFAULT_TOKEN, TRANSVERSE_UNRESOLVED_TOKEN, UNMODELLED_SHAPE_TOKEN
+from .cage_engine import (FAMILY_NOT_MODELLED_TOKEN, SHOP_DEFAULT_TOKEN, TRANSVERSE_UNRESOLVED_TOKEN,
+                          UNMODELLED_SHAPE_TOKEN)
 from .rebar_calculator import (
     MARKUP_TOKEN,
     _bend_reduction_inches,
@@ -227,9 +228,12 @@ UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
 # NeedsReviewReason tokens meaning the pipeline withheld the cut length on purpose.
 # TRANSVERSE_UNRESOLVED_TOKEN (PR #17): a circular cage ring row emitted with no
 # count or length because its tie note is unreadable; it is withheld steel too.
+# FAMILY_NOT_MODELLED_TOKEN (cage family completeness): a second bar family the
+# engine cannot build, or an engine row read from a mix of families. A revised
+# length does not split the families, so it stays withheld.
 WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
                               RING_LAP_UNCONFIRMED_TOKEN, UNVERIFIED_DIMENSION_TOKEN,
-                              TRANSVERSE_UNRESOLVED_TOKEN)
+                              TRANSVERSE_UNRESOLVED_TOKEN, FAMILY_NOT_MODELLED_TOKEN)
 
 
 def _cut_length_withheld(row: Dict[str, Any]) -> bool:
