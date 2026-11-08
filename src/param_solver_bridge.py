@@ -152,9 +152,15 @@ def _rect_vault_extras(params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # A stated bar count immediately preceding a size token: "8 #5 VERT",
-# "(8) #5", "8-#5", "12 - #8 EQ SP". The count must come BEFORE the size, so
-# a spacing ("#5 @ 12") can never be misread as a count.
-_COUNT_BEFORE_SIZE_RE = re.compile(r"\(?\b(\d{1,3})\)?\s*[-–]?\s*#\s*\d")
+# "(8) #5", "8-#5", "12 - #8 EQ SP", and the "NO." size form some engineers
+# print, "4-NO.6 BARS" / "4 - NO. 6". The count must come BEFORE the size, so
+# a spacing ("#5 @ 12") or a printed length ("66\" LONG") can never be misread
+# as a count. "NO" needs a digit right after it, so "NOT" never matches.
+_SIZE_TOKEN = r"(?:#|\bNO\.?\s*)\s*\d"
+_COUNT_BEFORE_SIZE_RE = re.compile(r"\(?\b(\d{1,3})\)?\s*[-–]?\s*" + _SIZE_TOKEN, re.I)
+# A count written after the size as a place count: "NO.6 BARS 4 PLACES",
+# "#6 BARS 4 PLCS", "#5 x 6 EA". Only these words count; never a bare number.
+_PLACES_AFTER_SIZE_RE = re.compile(_SIZE_TOKEN + r"\d?\b[^,;\n@]*?\b(\d{1,3})\s*(?:PLACES|PLCS|PLS|EA\.?|EACH)\b", re.I)
 
 
 def _stated_count(entry: Dict[str, Any]) -> Optional[int]:
@@ -166,7 +172,8 @@ def _stated_count(entry: Dict[str, Any]) -> Optional[int]:
     then refuses rather than running on an invented count.
     """
     for key in ("verbatim", "distribution"):
-        m = _COUNT_BEFORE_SIZE_RE.search(str(entry.get(key) or ""))
+        text = str(entry.get(key) or "")
+        m = _COUNT_BEFORE_SIZE_RE.search(text) or _PLACES_AFTER_SIZE_RE.search(text)
         if m:
             n = int(m.group(1))
             if 1 <= n <= 200:
@@ -189,6 +196,25 @@ _TYP_OF_COUNT_RE = re.compile(r"\bTYP(?:ICAL|\.)?\s*,?\s*OF\s*\(?(\d{1,3})\)?(?!
 
 _SPIRAL_RE = re.compile(r"\bspiral", re.I)
 _HOOK_RE = re.compile(r"\bhook", re.I)
+# A bar length printed on the vertical callout: "66\" LONG", "5'-6\" LG". It is
+# drawing evidence for the vertical length the engine computes from depth less
+# clearances; the contract compares the two (src/cage_engine.build_contract).
+_PRINTED_LONG_RE = re.compile(
+    r"((?:\d+\s*'\s*-?\s*)?\d+(?:\s+\d/\d)?\s*(?:\"|''|in\b\.?))\s*(?:LONG|LG\.?)\b", re.I)
+
+
+def _printed_vert_length_in(entries: List[Dict[str, Any]]) -> Optional[Tuple[float, str]]:
+    """(inches, verbatim callout) when a vertical callout prints the bar length."""
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        text = str(e.get("verbatim") or "")
+        m = _PRINTED_LONG_RE.search(text)
+        if m:
+            val = _dim_in(m.group(1))
+            if val and val > 0:
+                return val, text.strip()
+    return None
 _TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
 
 
@@ -273,6 +299,9 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 "omitted (solver will refuse rather than infer)",
                 verts.get("verbatim"),
             )
+        printed = _printed_vert_length_in(params.get("vertical_bars") or [])
+        if printed:
+            out["_printed_vert_length_in"] = {"value": round(printed[0], 2), "verbatim": printed[1]}
         vtext = " ".join(str(v.get("verbatim") or "") for v in (params.get("vertical_bars") or [])
                          if isinstance(v, dict))
         if _HOOK_RE.search(vtext) or re.search(r"\b(?:J|L)-?\s*BARS?\b|\bBEND\b", vtext, re.I):

@@ -29,6 +29,7 @@ Usage (called from bar_takeoff.py, after legend-row recovery and pdfplumber):
 from __future__ import annotations
 
 import logging
+import copy
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -380,10 +381,6 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
                 problems.append(f"{name} '{v}' is a malformed dimension (inches >= 12)")
             if _UNMARKED_DIM_RE.match(v):
                 problems.append(f"{name} '{v}' is ambiguous (no foot/inch marks)")
-            if str(authority or "").upper() == "DESIGN" and (
-                    _ARITHMETIC_RE.search(v) or _ARITHMETIC_RE.search(str(source_ref or ""))):
-                problems.append(f"{name} '{v}' is labelled DESIGN but was derived by arithmetic "
-                                f"({source_ref or v}); not a direct drawing observation")
     pitch = solver_dims.get("ring_spacing_in")
     if pitch:
         od = params.get("ring_od")
@@ -394,6 +391,49 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
         if hole_ft and abs(float(pitch) - float(hole_ft) * 12.0) < 0.01:
             problems.append(f"spiral pitch {pitch}\" equals the hole diameter {float(hole_ft) * 12.0}\"")
     return problems
+
+
+# Text that says a dimension was not read off the drawing as printed: an AutoCAD
+# text-edit artefact left in the sheet ("ddedit ROUND"), or the reader saying the
+# text was edited / overwritten.
+_EDITED_TEXT_RE = re.compile(r"\bddedit\b|\bedited\b|\boverwritten\b|\bover-?typed\b", re.I)
+
+
+def _cage_unverified_dimensions(params: Dict[str, Any], plan_code: str) -> List[Tuple[str, str]]:
+    """
+    (solver_key, why) for each cage dimension the drawing does not state as a
+    single printed value: a DESIGN value the reader derived by arithmetic
+    ("12\" above grade + 4'-0\" below"), or text flagged as edited CAD text
+    ("ddedit ROUND 24\" BASE"). Until 2026-11-08 the arithmetic case was a
+    BLOCKING input problem that withheld the whole cage -- every bar family
+    with it. It is not an untrustworthy *reading*; it is an unverified
+    *dimension*. The value runs, labelled UNRESOLVED, and the contract withholds
+    only the cut lengths built on it (src/cage_engine.fabrication_withheld).
+    The observed parts are kept in the evidence text; nothing is recomputed.
+    """
+    from .param_solver_bridge import _PLAN_PARAM_MAP
+    entry = _PLAN_PARAM_MAP.get(plan_code)
+    if not entry:
+        return []
+    out: List[Tuple[str, str]] = []
+    for solver_key, (param_name, _unit) in entry[1].items():
+        raw = params.get(param_name)
+        if not isinstance(raw, dict):
+            continue
+        v = str(raw.get("verbatim") or "").strip()
+        src = str(raw.get("source_ref") or "")
+        if not v:
+            continue
+        summed_here = src.startswith("sum of printed dimension segments")      # _resolve_dimension_chains
+        if summed_here or (str(raw.get("authority") or "").upper() == "DESIGN" and (
+                _ARITHMETIC_RE.search(v) or _ARITHMETIC_RE.search(src))):
+            out.append((solver_key, f"{param_name} '{v}' was derived by arithmetic ({src or v}), not printed as "
+                                    f"one dimension; the derived value runs as UNRESOLVED and withholds the cuts "
+                                    f"built on it"))
+        elif _EDITED_TEXT_RE.search(v) or _EDITED_TEXT_RE.search(src):
+            out.append((solver_key, f"{param_name} '{v}' comes from edited drawing text ({src or v}); "
+                                    f"not a verified dimension"))
+    return out
 
 
 def _cage_refusal_reason(plan_code: str, solver_dims: Dict[str, Any]) -> Optional[str]:
@@ -545,6 +585,12 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
     dims = params_to_solver_dims(plan, params)
     info["blocking"] = _cage_input_problems(params, dims)
     info["problems"] += info["blocking"]
+    info["unverified"] = _cage_unverified_dimensions(params, plan)
+    for key, why in info["unverified"]:
+        if key in dims:
+            dims.setdefault("_provenance", {})[key] = "UNRESOLVED"
+            dims.setdefault("_evidence", {})[key] = why
+        info["problems"].append(why)
     info["needs_review"] = bool(info["problems"] or info["conflicts"])
     return dims, (plan if dims else None), info
 
@@ -617,6 +663,10 @@ def apply_parametric_solvers(
     structures: List[Dict[str, Any]] = extracted_data.get("structures") or []
     if not structures:
         return extracted_data
+    # Several views of ONE cage detail on this page (plan view + section) are
+    # combined before solving, so complementary facts are not solved -- or
+    # refused -- separately. Distinct details are never merged.
+    structures = associate_cage_views(structures)
 
     # Build extra label hints from page_map (cross-refs, page type)
     page_label_hints: List[str] = []
@@ -639,6 +689,12 @@ def apply_parametric_solvers(
         structure_label = " ".join(label_parts).strip()
 
         if not structure_label:
+            out_structures.append(struct)
+            continue
+
+        if struct.get("view_of"):
+            # Another view of a cage solved on this page (associate_cage_views):
+            # its facts were combined into that cage; nothing is solved twice.
             out_structures.append(struct)
             continue
 
@@ -667,6 +723,7 @@ def apply_parametric_solvers(
         slab_withhold: Optional[str] = None   # slab/pad bridge: inputs cannot give a definitive barlist
         slab_withhold_plan: Optional[str] = None
         cage_blocking: List[str] = []
+        cage_unverified: List[str] = []   # derived / edited dimensions: review notes, never blocking
         if isinstance(caltrans_params, dict) and caltrans_params.get("plan_code"):
             direct_plan_code = _normalize_plan_code(str(caltrans_params["plan_code"]))
             # Most params are numeric dimensions, but some templates take
@@ -735,9 +792,12 @@ def apply_parametric_solvers(
             # dims were reduced to headwall keys (D_in/H_in/L_ft) and their
             # verbatim text and authority were dropped here.
             solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(struct["cage_params"])
+            if isinstance(struct.get("cage_views"), dict):
+                _apply_view_facts(struct, solver_dims, cage_info)
             struct["cage_params_extraction"] = cage_info
             cage_plan = direct_plan_code
             cage_blocking = list(cage_info.get("blocking") or [])
+            cage_unverified = [why for _k, why in (cage_info.get("unverified") or [])]
             if cage_info["needs_review"]:
                 struct["needs_review"] = True
                 schema_review_reason = (
@@ -853,7 +913,7 @@ def apply_parametric_solvers(
 
         if cage_plan and cage_blocking:
             _withhold_cage(struct, cage_plan, INPUT_BLOCKED,
-                           "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking)
+                           "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking + cage_unverified)
             out_structures.append(struct)
             continue
 
@@ -1051,6 +1111,169 @@ def apply_parametric_solvers(
 
 
 # ---------------------------------------------------------------------------
+# Cross-view association of one cage detail (2026-11-08)
+# ---------------------------------------------------------------------------
+# A pole-base sheet draws the same foundation twice: a PLAN VIEW ("NO.6 BARS
+# 4 PLACES", "3\" (TYP)") and a section ("4-NO.6 BARS 66\" LONG", depth, ties).
+# The vision pass may return them as separate structures, each with its own
+# cage_params. Solved apart, the plan view refuses (no depth) and the section
+# may refuse too (count only on the plan). They are the SAME structure only
+# when the drawing says so: an identical detail reference (structure_ref /
+# section_ref / governing_detail_ref) on the same page. Shared bar notes alone
+# never associate two structures (two details can share "#3 TIES @ 12").
+#
+# The primary view is the one with the most required cage facts. The others
+# are marked ``view_of`` = primary and are not solved. Their facts are combined
+# at the solver-dims level in ``_apply_view_facts``: a missing primary fact is
+# filled from a view (evidence records the view), a differing value becomes a
+# competing candidate for the dimension-authority resolver (never overwritten),
+# and nothing in any view's cage_params verbatim is changed.
+
+_VIEW_FACT_KEYS = ("cage_depth_ft", "hole_diameter_ft", "vert_bar_size", "vert_count", "ring_bar_size",
+                   "ring_spacing_in", "ring_schedule", "transverse_type", "top_clear_in", "bot_clear_in",
+                   "cover_in", "spiral_end_turns", "section_width_in", "section_depth_in", "cage_length_ft",
+                   "long_bar_size", "long_count", "tie_bar_size", "tie_spacing_in", "tie_ear_in")
+_CAGE_REQUIRED_PARAMS = {"drilled_shaft_cage": ("cage_depth", "hole_diameter", "vertical_bars", "rings"),
+                         "rectangular_cage": ("section_width", "section_depth", "cage_length", "longitudinal_bars", "ties")}
+
+
+def _detail_keys(struct: Dict[str, Any]) -> List[str]:
+    """Normalised explicit detail identifiers of a structure (never its bar notes)."""
+    from .engine_review import _norm
+    keys = []
+    for f in ("structure_ref", "section_ref", "governing_detail_ref"):
+        v = _norm(struct.get(f))
+        if v and v not in ("null", "none", "") and not re.fullmatch(r"(plan|top|section|elevation)\s*(view)?", v):
+            keys.append(v)
+    return keys
+
+
+def _view_name(struct: Dict[str, Any]) -> str:
+    cp = struct.get("cage_params") or {}
+    for e in (cp.get("vertical_bars") or []) + (cp.get("rings") or []) + (cp.get("longitudinal_bars") or []) \
+            + (cp.get("ties") or []):
+        if isinstance(e, dict) and e.get("evidence_view"):
+            return str(e["evidence_view"])
+    return str(cp.get("structure_label") or struct.get("plan_view_ref") or struct.get("structure_label") or "view")
+
+
+def _fact_score(struct: Dict[str, Any]) -> int:
+    cp = struct.get("cage_params") or {}
+    req = _CAGE_REQUIRED_PARAMS.get(str(cp.get("archetype") or ""), ())
+    return sum(1 for k in req if cp.get(k) not in (None, "", [], {}))
+
+
+def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group same-page structures that carry cage_params for the SAME detail.
+
+    Returns the list with secondary views marked ``view_of`` (the primary's
+    structure_ref) and the primary carrying ``cage_views`` = {"views": [...]}
+    naming each associated view. Pure: inputs are copied, verbatims untouched.
+    """
+    out = [dict(s) if isinstance(s, dict) else s for s in structures]
+    cage_idx = [i for i, s in enumerate(out) if isinstance(s, dict) and isinstance(s.get("cage_params"), dict)
+                and not s.get("view_of")]
+    groups: List[List[int]] = []
+    for i in cage_idx:
+        placed = False
+        for g in groups:
+            a = out[g[0]]
+            same_arch = (a["cage_params"].get("archetype") == out[i]["cage_params"].get("archetype"))
+            if same_arch and set(_detail_keys(a)) & set(_detail_keys(out[i])):
+                g.append(i)
+                placed = True
+                break
+        if not placed:
+            groups.append([i])
+    for g in groups:
+        if len(g) < 2:
+            continue
+        primary = max(g, key=lambda i: (_fact_score(out[i]), -g.index(i)))
+        views = []
+        for i in g:
+            if i == primary:
+                continue
+            out[i]["view_of"] = out[primary].get("structure_ref") or out[primary].get("structure_label")
+            views.append({"index": i, "view": _view_name(out[i]), "structure_label": out[i].get("structure_label"),
+                          "cage_params": copy.deepcopy(out[i]["cage_params"])})
+        out[primary]["cage_views"] = {"primary_view": _view_name(out[primary]), "views": views,
+                                      "facts_from_views": {}, "conflicts": []}
+        logger.info("parametric_dispatcher: %d view(s) of cage %r combined (same detail reference)",
+                    len(views), out[primary].get("structure_ref"))
+    return out
+
+
+def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[str, Any]) -> None:
+    """Fill the primary's missing solver facts from its other views; record every
+    borrowed fact's view, and every disagreement as a dimension-authority
+    candidate (the resolver decides; a required conflict refuses, as always)."""
+    cv = struct["cage_views"]
+    for view in cv.get("views") or []:
+        vdims, _plan, vinfo = _cage_params_to_dims(view["cage_params"])
+        vprov = vdims.get("_provenance") or {}
+        vev = vdims.get("_evidence") or {}
+        vname = view["view"]
+        for key in _VIEW_FACT_KEYS:
+            if key not in vdims or vdims[key] in (None, ""):
+                continue
+            if key not in dims or dims[key] in (None, ""):
+                # Bar-size facts cross views only when the sizes agree where both state one.
+                if key in ("vert_count", "long_count"):
+                    size_key = "vert_bar_size" if key == "vert_count" else "long_bar_size"
+                    if dims.get(size_key) and vdims.get(size_key) and dims[size_key] != vdims[size_key]:
+                        cv["conflicts"].append({"field": key, "view": vname,
+                                                "why": f"{vname} names {vdims[size_key]}, the primary view {dims[size_key]}"})
+                        continue
+                dims[key] = vdims[key]
+                dims.setdefault("_provenance", {})[key] = vprov.get(key, "OBSERVED")
+                dims.setdefault("_evidence", {})[key] = f"{vname}: {vev.get(key) or _view_verbatim(view['cage_params'], key)}"
+                cv["facts_from_views"][key] = {"view": vname, "value": vdims[key]}
+            elif _differs(dims[key], vdims[key]):
+                cand = {"value": vdims[key], "verbatim": _view_verbatim(view["cage_params"], key),
+                        "authority": ((vdims.get("_authority") or {}).get(key) or {}).get("authority"),
+                        "source_ref": f"{vname}: " + str(((vdims.get("_authority") or {}).get(key) or {}).get("source_ref") or "")}
+                dims.setdefault("_candidates", {}).setdefault(key, []).append(cand)
+                cv["conflicts"].append({"field": key, "view": vname, "primary": dims[key], "other": vdims[key]})
+                # Two views of one detail disagree: whichever value the authority
+                # resolver runs with, the dimension is not verified until a person
+                # says which view governs, so the cuts built on it are withheld.
+                dims.setdefault("_provenance", {})[key] = "UNRESOLVED"
+                dims.setdefault("_evidence", {})[key] = (
+                    f"views of this detail disagree: {cv.get('primary_view')} {dims[key]} vs {vname} {vdims[key]} "
+                    f"(\"{cand['verbatim']}\")")
+        for p in vinfo.get("problems") or []:
+            info["problems"].append(f"{vname}: {p}")
+    if cv["conflicts"]:
+        info["needs_review"] = True
+        info["problems"].append("views of this detail disagree: " + "; ".join(
+            f"{c['field']} ({c['view']})" for c in cv["conflicts"]))
+
+
+def _differs(a: Any, b: Any) -> bool:
+    try:
+        return abs(float(a) - float(b)) > 1e-6
+    except (TypeError, ValueError):
+        return str(a).strip().upper() != str(b).strip().upper()
+
+
+_PARAM_OF_DIM = {"cage_depth_ft": "cage_depth", "hole_diameter_ft": "hole_diameter", "top_clear_in": "top_clear",
+                 "bot_clear_in": "bottom_clear", "cover_in": "side_cover", "section_width_in": "section_width",
+                 "section_depth_in": "section_depth", "cage_length_ft": "cage_length", "tie_ear_in": "tie_ear",
+                 "vert_count": "vertical_bars", "vert_bar_size": "vertical_bars", "long_count": "longitudinal_bars",
+                 "long_bar_size": "longitudinal_bars", "ring_bar_size": "rings", "ring_spacing_in": "rings",
+                 "ring_schedule": "rings", "transverse_type": "rings", "tie_bar_size": "ties", "tie_spacing_in": "ties"}
+
+
+def _view_verbatim(cage_params: Dict[str, Any], key: str) -> str:
+    raw = cage_params.get(_PARAM_OF_DIM.get(key, key))
+    if isinstance(raw, dict):
+        return str(raw.get("verbatim") or "")
+    if isinstance(raw, list):
+        return " ; ".join(str(e.get("verbatim") or "") for e in raw if isinstance(e, dict))
+    return str(raw or "")
+
+
+# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
@@ -1080,7 +1303,7 @@ def review_reinforcement_not_shown(struct: Dict[str, Any]) -> Optional[Dict[str,
     structure, that is evidence it IS shown, and those rows stay.
     """
     if struct.get("rebar_callouts") or struct.get("engine_refusal") or struct.get("parametric_plan") \
-            or struct.get("parametric_plan_augment"):
+            or struct.get("parametric_plan_augment") or struct.get("view_of"):
         return None
     if struct.get("governing_detail_ref") or struct.get("section_ref"):
         return None

@@ -1,0 +1,235 @@
+"""Pole-base cage read from a real drawing must not collapse to zero rows.
+
+Real failure (PRO job on the UCSB "14 Foot Pole Base Detail" sheet, Opus 5.5,
+2026-11-08): five cage candidates withheld, 12 rows withheld, ZERO bars. The
+drawing's own text (LIGHT STANDARD FDN. DET. B and its PLAN VIEW):
+
+    PLAN VIEW:   NO.6 BARS 4 PLACES
+    SECTION:     4-NO.6 BARS 66" LONG AT QUARTER POINTS
+                 (3) #3 REBAR TIES WITHIN TOP 5" OF CONCRETE, SEE NOTE 1.
+                 #3 REBAR TIES AT 12" O.C. TYPICAL, SEE NOTE 1.
+                 12" (above grade)   4'-0" (below grade)   2" top   4" bottom   3" (TYP)
+                 ddedit ROUND / 24" BASE        (edited CAD text)
+    NOTE 1:      TIES SHALL HAVE AT EACH END A 135 DEGREE HOOK BEND ...
+
+Where the facts were lost on main 90d7253 (reproduced offline, no model call):
+  * "4-NO.6 BARS" -> no count read (the count reader needs a "#") -> the whole
+    cage refused: required facts missing ['vert_count'].
+  * cage depth 5'-0" = 12" + 4'-0" labelled DESIGN -> a BLOCKING input problem
+    -> the whole cage withheld before the engine ran.
+  * "ddedit ROUND 24\" BASE" -> 24" taken as a verified hole diameter.
+  * the printed 66" vertical length was never read; the engine's 54" would have
+    shipped without a word.
+
+The rules checked here: every bar family the drawing names stays in the
+barlist with its size and printed count; a derived or edited dimension runs
+UNRESOLVED and withholds only the cuts built on it; a printed length that
+disagrees with the computed one is kept, both values shown, cut withheld;
+complementary facts from the plan view and the section of the SAME detail are
+combined, with each fact's view recorded; distinct foundations are not merged.
+Nothing is invented: no count, no diameter, no cut length.
+"""
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from src.cage_engine import solve_circular_cage
+from src.param_solver_bridge import _stated_count
+from src.parametric_dispatcher import _cage_params_to_dims, apply_parametric_solvers
+
+UNVERIFIED = "unverified_dimension"
+NOTE1 = ("1. TIES SHALL HAVE AT EACH END A 135 DEGREE HOOK BEND WITH A SIX-BAR DIAMETER BUT NOT LESS "
+         "THAN 3 INCH EXTENSION THAT ENGAGES THE LONGITUDAL REINFORCEMENT AND PROJECTS INTO THE INTERIOR "
+         "OF THE STIRRUP OR HOOP.")
+VERTS = {"bar_size": "#6", "verbatim": "4-NO.6 BARS 66\" LONG AT QUARTER POINTS", "evidence_view": "SECTION"}
+RINGS = [{"bar_size": "#3", "verbatim": "(3) #3 REBAR TIES WITHIN TOP 5\" OF CONCRETE, SEE NOTE 1.",
+          "evidence_view": "SECTION"},
+         {"bar_size": "#3", "spacing": "12\"", "verbatim": "#3 REBAR TIES AT 12\" O.C. TYPICAL, SEE NOTE 1.",
+          "evidence_view": "SECTION"}]
+SECTION = {
+    "archetype": "drilled_shaft_cage", "structure_label": "LIGHT STANDARD FDN. DET. B",
+    "cage_depth": {"verbatim": "12\" + 4'-0\"", "authority": "DESIGN",
+                   "source_ref": "section: 12\" above finished grade plus 4'-0\" below (summed)"},
+    "hole_diameter": {"verbatim": "24\" BASE", "authority": "DESIGN",
+                      "source_ref": "section bottom: 'ddedit ROUND 24\" BASE' (edited text)"},
+    "vertical_bars": [VERTS], "rings": copy.deepcopy(RINGS),
+    "top_clear": {"verbatim": "2\"", "authority": "DESIGN"},
+    "bottom_clear": {"verbatim": "4\"", "authority": "DESIGN"},
+    "side_cover": {"verbatim": "3\" (TYP)", "authority": "DESIGN", "source_ref": "PLAN VIEW"},
+    "notes": [NOTE1], "cover_notes": [],
+}
+
+
+def _tok(c):
+    return (c["classic_engine_row"].get("fabrication_withheld") or {}).get("token")
+
+
+def _by_rule(out, rule):
+    return next(c for c in out if c["classic_engine_row"]["row"]["source_rule"] == rule)
+
+
+# ── stage: structured extraction (bridge) ────────────────────────────────────
+@pytest.mark.parametrize("text, n", [
+    ("4-NO.6 BARS 66\" LONG AT QUARTER POINTS", 4),
+    ("NO.6 BARS 4 PLACES", 4),
+    ("4 - NO. 6 BARS", 4),
+    ("(4) NO.6 VERT", 4),
+    ("#6 BARS 4 PLACES", 4),
+    ("NO.6 BARE SOLID COPPER GROUND WIRE", None),      # no count, and not rebar anyway
+    ("#3 REBAR TIES AT 12\" O.C. TYPICAL", None),      # a spacing is never a count
+])
+def test_count_reads_no_dot_size_forms(text, n):
+    assert _stated_count({"verbatim": text}) == n
+
+
+def test_derived_and_edited_dimensions_are_unresolved_not_blocking():
+    dims, plan, info = _cage_params_to_dims(copy.deepcopy(SECTION))
+    assert plan == "CAGE_DRILLED_PIER"
+    assert info["blocking"] == [], "a derived or edited dimension must not block the whole cage"
+    assert dims["_provenance"]["cage_depth_ft"] == "UNRESOLVED"
+    assert dims["_provenance"]["hole_diameter_ft"] == "UNRESOLVED"
+    assert "arithmetic" in dims["_evidence"]["cage_depth_ft"] or "derived" in dims["_evidence"]["cage_depth_ft"]
+    assert "ddedit" in dims["_evidence"]["hole_diameter_ft"]
+    assert dims["vert_count"] == 4 and dims["vert_bar_size"] == "#6"
+    assert dims["_printed_vert_length_in"]["value"] == 66.0
+    assert any("derived" in p or "arithmetic" in p for p in info["problems"])   # still a review item
+
+
+# ── stage: contract + engine ─────────────────────────────────────────────────
+def test_cage_runs_with_families_kept_and_cuts_withheld():
+    dims, _, _ = _cage_params_to_dims(copy.deepcopy(SECTION))
+    out = solve_circular_cage(dims)
+    verts = _by_rule(out, "rule_cage_verticals")
+    rings = _by_rule(out, "rule_cage_hoops_standard")
+    assert (verts["quantity"], verts["bar_size"]) == (4, "#6")
+    assert rings["bar_size"] == "#3" and rings["quantity"] and rings["classic_engine_row"]["row"]["bend_type"] == "T13"
+    assert _tok(verts) == UNVERIFIED
+    # the ring row is also withheld; the unstated lap is reported first (same order as the rect contract)
+    assert _tok(rings) in (UNVERIFIED, "ring_lap_unconfirmed")
+    why = verts["needs_review_reason"]
+    assert "cage_depth_ft" in why and ("66" in why), why       # the derivation and the printed length are named
+    assert "hole_diameter_ft" in rings["needs_review_reason"]
+    assert not verts["classic_engine_row"]["dimension_authority"]["approval_ready"]
+
+
+def test_printed_vertical_length_is_kept_beside_the_computed_one():
+    """66\" printed vs 60 - 2 - 4 = 54\" computed: neither wins, both shown, cut withheld."""
+    p = copy.deepcopy(SECTION)
+    p["cage_depth"] = {"verbatim": "5'-0\"", "authority": "DESIGN", "source_ref": "section overall"}
+    p["hole_diameter"] = {"verbatim": "2'-0\"", "authority": "DESIGN"}
+    out = solve_circular_cage(_cage_params_to_dims(p)[0])
+    verts = _by_rule(out, "rule_cage_verticals")
+    row = verts["classic_engine_row"]["row"]
+    assert row["length_in"] == 54.0                           # the engine value is not overwritten
+    assert _tok(verts) == UNVERIFIED
+    assert "66" in verts["needs_review_reason"] and "54" in verts["needs_review_reason"]
+    rings = _by_rule(out, "rule_cage_hoops_standard")
+    assert _tok(rings) in (None, "ring_lap_unconfirmed")      # the ring row is not touched by a vertical conflict
+
+
+def test_printed_vertical_length_that_agrees_is_evidence_not_a_flag():
+    p = copy.deepcopy(SECTION)
+    p["cage_depth"] = {"verbatim": "6'-0\"", "authority": "DESIGN"}
+    p["hole_diameter"] = {"verbatim": "2'-0\"", "authority": "DESIGN"}
+    p["top_clear"], p["bottom_clear"] = {"verbatim": "3\""}, {"verbatim": "3\""}
+    out = solve_circular_cage(_cage_params_to_dims(p)[0])
+    verts = _by_rule(out, "rule_cage_verticals")
+    assert verts["classic_engine_row"]["row"]["length_in"] == 66.0
+    assert _tok(verts) is None
+    assert "66" in (verts["classic_engine_row"]["provenance"].get("vert_length_in") or {}).get("evidence", "")
+
+
+# ── stage: cross-view association (dispatcher) ───────────────────────────────
+def _page():
+    """The page as a read would split it: the section (full facts), the plan view
+    (count and cover only), the two precast ground-box details, and a second,
+    distinct foundation that happens to share the bar notes."""
+    section = {"structure_ref": "LIGHT STANDARD FDN. DET. B", "structure_label": "Light standard foundation, detail B",
+               "element_type": "pier", "page_number": 1, "plan_view_ref": "PLAN VIEW", "section_ref": "DET. B",
+               "dimensions": {"length": "2-0", "width": "2-0", "thickness": "5-0"}, "rebar_callouts": [],
+               "cage_params": copy.deepcopy(SECTION)}
+    section["cage_params"]["vertical_bars"] = [{"bar_size": "#6", "verbatim": "NO.6 BARS, 66\" LONG AT QUARTER POINTS",
+                                                "evidence_view": "SECTION"}]   # count NOT in this view's text
+    plan = {"structure_ref": "LIGHT STANDARD FDN. DET. B", "structure_label": "Plan view, light standard foundation",
+            "element_type": "pier", "page_number": 1, "plan_view_ref": "PLAN VIEW", "section_ref": "DET. B",
+            "dimensions": {}, "rebar_callouts": [],
+            "cage_params": {"archetype": "drilled_shaft_cage", "structure_label": "PLAN VIEW",
+                            "vertical_bars": [{"bar_size": "#6", "verbatim": "NO.6 BARS 4 PLACES", "evidence_view": "PLAN VIEW"}],
+                            "rings": [], "side_cover": {"verbatim": "3\" (TYP)", "authority": "DESIGN"},
+                            "notes": [], "cover_notes": []}}
+    boxes = [{"structure_ref": f"N16 Oldcastle Ground Box Detail ({k})", "structure_label": f"{k} ground box",
+              "element_type": "ground_box", "page_number": 1, "dimensions": {"length": "1-6", "width": "1-0"},
+              "rebar_callouts": []} for k in ("Electrical Power", "Data/Camera")]
+    other = {"structure_ref": "LIGHT STANDARD FDN. DET. C", "structure_label": "Light standard foundation, detail C",
+             "element_type": "pier", "page_number": 1, "plan_view_ref": "PLAN VIEW", "section_ref": "DET. C",
+             "dimensions": {}, "rebar_callouts": [],
+             "cage_params": {**copy.deepcopy(SECTION), "structure_label": "LIGHT STANDARD FDN. DET. C",
+                             "cage_depth": {"verbatim": "8'-0\"", "authority": "DESIGN"},
+                             "hole_diameter": {"verbatim": "3'-0\"", "authority": "DESIGN"}}}
+    return {"job_id": "t", "structures": [plan, section, *boxes, other]}
+
+
+def test_plan_and_section_of_one_detail_are_combined_once():
+    out = apply_parametric_solvers(_page(), None)
+    s = out["structures"]
+    solved = [x for x in s if x.get("parametric_plan") == "CAGE_DRILLED_PIER"]
+    assert [x["structure_ref"] for x in solved] == ["LIGHT STANDARD FDN. DET. B", "LIGHT STANDARD FDN. DET. C"]
+    det_b = solved[0]
+    verts = _by_rule(det_b["rebar_callouts"], "rule_cage_verticals")
+    assert verts["quantity"] == 4, "the count printed on the PLAN VIEW completes the section's family"
+    assert "PLAN VIEW" in json.dumps(det_b["cage_params"].get("_views") or det_b.get("cage_views")), \
+        "each borrowed fact records the view it came from"
+    plan = next(x for x in s if x["structure_label"].startswith("Plan view"))
+    assert not plan.get("rebar_callouts") and not plan.get("engine_refusal")
+    assert plan.get("view_of") == "LIGHT STANDARD FDN. DET. B"
+    # distinct foundation (DET. C) keeps its own depth: not merged
+    det_c = solved[1]
+    assert det_c["rebar_callouts"] and det_c["cage_params"]["cage_depth"]["verbatim"] == "8'-0\""
+    # precast ground boxes: untouched, no cage item
+    for b in s:
+        if b["element_type"] == "ground_box":
+            assert not b.get("rebar_callouts") and (b.get("engine_refusal") or {}).get("plan_code") is None
+
+
+def test_conflicting_view_values_are_not_merged():
+    page = _page()
+    page["structures"][0]["cage_params"]["cage_depth"] = {"verbatim": "6'-0\"", "authority": "DESIGN"}
+    out = apply_parametric_solvers(page, None)
+    det_b = next(x for x in out["structures"] if x["structure_ref"] == "LIGHT STANDARD FDN. DET. B"
+                 and isinstance(x.get("cage_views"), dict))
+    conflicts = det_b["cage_views"]["conflicts"]
+    assert any(c["field"] == "cage_depth_ft" and c["view"] == "PLAN VIEW" for c in conflicts), conflicts
+    assert det_b["cage_params"]["cage_depth"]["verbatim"] == "12\" + 4'-0\"", "no verbatim is rewritten"
+    # the cage still runs (families kept) but nothing built on the depth is cut-ready,
+    # and the reason names both views and both values
+    verts = _by_rule(det_b["rebar_callouts"], "rule_cage_verticals")
+    assert _tok(verts) == UNVERIFIED
+    why = verts["needs_review_reason"]
+    assert "PLAN VIEW" in why and "6.0" in why and "5.0" in why, why
+    pv = verts["classic_engine_row"]["provenance"]["cage_depth_ft"]
+    assert len(pv["candidates"]) == 2, "both observations are kept on the contract"
+
+
+# ── full chain: records exist, nothing fabricated ────────────────────────────
+def test_full_chain_yields_rows_not_an_empty_job():
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.rebar_calculator import generate_full_barlist
+    out = apply_parametric_solvers(_page(), None)
+    refusals = [s["engine_refusal"] for s in out["structures"] if isinstance(s.get("engine_refusal"), dict)
+                and str(s["engine_refusal"].get("plan_code") or "").startswith("CAGE")]
+    assert refusals == [], "no cage on this page is refused outright"
+    recs = [r.model_dump() for r in convert_barlist_to_records(generate_full_barlist(out), "t", 1)]
+    det_b = [r for r in recs if "DET. B" in str(r.get("structure_ref"))]
+    assert {(r["bar_size"], str(r["quantity"])) for r in det_b} >= {("#6", "4")}
+    assert any(r["bar_size"] == "#3" for r in det_b)
+    assert sum(1 for r in det_b if r["bar_size"] == "#6") == 1, "the plan view adds no duplicate vertical family"
+    for r in det_b:
+        if r["bar_size"] in ("#6", "#3"):
+            assert r["cut_length_final"] in (None, ""), (r["bar_size"], r["cut_length_final"])
+            reason = r["needs_review_reason"] or ""
+            assert "cage_depth_ft" in reason, reason               # the derived depth is named on every dependent row
+            if r["bar_size"] == "#6":
+                assert UNVERIFIED in reason and "66" in reason

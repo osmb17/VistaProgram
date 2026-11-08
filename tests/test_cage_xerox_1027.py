@@ -229,7 +229,13 @@ def test_dimension_chain_is_summed_in_code_and_never_governs():
     problems = _resolve_dimension_chains(params)
     assert params["cage_depth"]["verbatim"] == "6'-0\"" and params["cage_depth"]["authority"] == "UNKNOWN"
     assert problems and _cage_input_problems(params, {}) == []
-    # a value the model already added up stays blocked
+    # a value the model already added up is not a chain; it is a derived dimension
+    # (2026-11-08: no longer a blocking problem that withholds the whole cage — it
+    # runs UNRESOLVED and withholds the cuts built on it; test_pole_base_partial_facts)
+    from src.parametric_dispatcher import _cage_unverified_dimensions
     added = {"cage_depth": {"verbatim": "12'-0\"", "authority": "DESIGN", "source_ref": "1'-0\" + 10'-0\" + 1'-0\""}}
     assert _resolve_dimension_chains(added) == []
-    assert any("derived by arithmetic" in p for p in _cage_input_problems(added, {}))
+    assert _cage_input_problems(added, {}) == []
+    assert [k for k, _ in _cage_unverified_dimensions(added, "CAGE_DRILLED_PIER")] == ["cage_depth_ft"]
+    # and so is the chain the resolver summed: UNKNOWN authority never meant cut-ready
+    assert [k for k, _ in _cage_unverified_dimensions(params, "CAGE_DRILLED_PIER")] == ["cage_depth_ft"]
