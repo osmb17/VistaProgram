@@ -345,8 +345,12 @@ def test_five_passes_of_one_foundation_become_one_cage():
     assert len(cages) == 1 and cages[0]["structure_label"].startswith("Light Standard Foundation")
     assert cages[0]["cage_params"]["structure_label"] == "Detail B elevation", "the view with parsed facts is primary"
     views = {v["structure_ref"]: v["association"] for v in cages[0]["cage_views"]["views"]}
+    # (2026-11-08, pro/cage-view-identity: the clipped section names no identifier and
+    #  the page has exactly one identified detail, so it now joins by that rule first;
+    #  same cage, same rows. PLAN VIEW states a cover that differs from Detail B's
+    #  printed 2", so only the fragment rule against the solved cage takes it.)
     assert views == {"PLAN VIEW": "same_facts_fragment",
-                     "Pole Foundation Section (detail title clipped)": "same_facts_fragment",
+                     "Pole Foundation Section (detail title clipped)": "single_identified_detail",
                      "Detail B": "same_detail_reference",
                      "Detail B - LIGHT STANDARD FDN. DET. (Plan View)": "same_detail_reference"}
     assert [it for it in review if str(it.get("plan_code") or "").startswith("CAGE")] == [], "no cage refusal remains"
