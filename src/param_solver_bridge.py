@@ -192,6 +192,35 @@ _HOOK_RE = re.compile(r"\bhook", re.I)
 _TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
 
 
+# "1 1/2 EXTRA TURNS IN LIEU OF HOOKS", "NO HOOKS REQUIRED AT ENDS OF SPIRAL":
+# the clause names a hook only to say there is none.
+_NO_HOOK_RE = re.compile(r"\b(?:no|without|in\s+lieu\s+of|instead\s+of|not\s+required)\b", re.I)
+
+
+def spiral_end_hook_ambiguity(texts: List[str]) -> Optional[Dict[str, Any]]:
+    """UNRESOLVED ``spiral_end_hook`` ambiguity when drawing text prints a hook on
+    the spiral's ends, else None.
+
+    A clause qualifies when it names both a hook and the spiral ("135° SEISMIC
+    HOOKS AT END OF SPIRAL"), and does not say the hook is absent. A hook on
+    another bar ("J-HOOK AT BOTTOM OF VERTICAL REBAR") is not the spiral's.
+
+    The Classic Circular Cage engine builds a spiral from pitch turns plus
+    finishing turns only, so a printed end hook makes its length short of the
+    fabricated bar; ``cage_engine.fabrication_withheld`` withholds the cut length
+    (``printed_bend_not_modelled``). No hook length is derived here. Callers
+    pass drawing text only, never the model's ``distribution`` paraphrase.
+    """
+    for txt in texts:
+        for clause in re.split(r"[;\n]|,(?=\s*\d)", str(txt or "")):
+            c = clause.strip()
+            if c and _HOOK_RE.search(c) and _SPIRAL_RE.search(c) and not _NO_HOOK_RE.search(c):
+                return {"field": "spiral_end_hook", "class": "UNRESOLVED", "affects": ["rings"],
+                        "why": f"drawing prints an end hook on the spiral (\"{c}\") but the cage engine "
+                               f"builds the spiral from turns only; hook tail not modelled — detail the hook"}
+    return None
+
+
 _SEE_NOTE_RE = re.compile(r"\bSEE\s+(?:GEN(?:ERAL|\.)?\s+)?NOTES?\s*#?\s*(\d{1,2})\b", re.I)
 _TIE_WORD_RE = re.compile(r"\b(?:ties?|rings?|hoops?|stirrups?)\b", re.I)
 
@@ -379,6 +408,11 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                 "field": "spiral_end_turns", "class": "UNRESOLVED",
                 "why": "the drawing states different spiral finishing turns: "
                        + ", ".join(f"{t:g}" for t in found)})
+        # A printed end hook on the spiral (same sources as the turns, each note
+        # on its own so one note's "NO ..." never negates another's hook).
+        hook = spiral_end_hook_ambiguity([str(n) for n in (params.get("notes") or []) if n] + texts[1:])
+        if hook:
+            out.setdefault("_ambiguities", []).append(hook)
     # Explicit clearance fields (drawing dimensions) → OBSERVED. Engine field
     # names: top_clear_in, bot_clear_in, cover_in. Values outside what the
     # engine accepts are omitted (logged) so the contract flags the default.
