@@ -233,3 +233,146 @@ def test_full_chain_yields_rows_not_an_empty_job():
             assert "cage_depth_ft" in reason, reason               # the derived depth is named on every dependent row
             if r["bar_size"] == "#6":
                 assert UNVERIFIED in reason and "66" in reason
+
+
+# ── the real five-pass shape (synthetic text; no model prose) ────────────────
+# The production job read this one-page sheet in five passes, each returning a
+# cage structure for the SAME foundation: a page pass that saw only the PLAN
+# VIEW, a cropped pass of the section with its title clipped, a page pass of
+# "Detail B" cropped at the top with no bars, a crop of the plan view labelled
+# "Detail B … (Plan View)" quoting the ties "from page context", and a crop of
+# the "Detail B" elevation with every fact. Two ground-box details had no bars.
+def _vision(size, qty, loc, **kw):
+    return {"bar_size": size, "quantity": qty, "bar_type": "fixed_qty", "location": loc, **kw}
+
+
+def _real_shape_page(clipped_depth="12\" + 4'-0\""):
+    base = {"archetype": "drilled_shaft_cage", "notes": [], "cover_notes": []}
+    plan_page = {"structure_ref": "PLAN VIEW", "structure_label": "Circular pole foundation with anchor bolts",
+                 "element_type": "drilled_pier_cage", "page_number": 1, "plan_view_ref": "PLAN VIEW", "dimensions": {},
+                 "rebar_callouts": [_vision("#6", 4, "vertical cage bars")],
+                 "cage_params": {**base, "structure_label": "PLAN VIEW",
+                                 "cage_depth": {"verbatim": "not shown", "authority": "UNKNOWN"},
+                                 "hole_diameter": {"verbatim": "not shown", "authority": "UNKNOWN"},
+                                 "vertical_bars": [{"bar_size": "#6", "verbatim": "NO.6 BARS 4 PLACES", "evidence_view": "PLAN VIEW"}],
+                                 "rings": [], "side_cover": {"verbatim": "3\" (TYP)", "authority": "DESIGN"},
+                                 "notes": ["No hoops or spirals are shown on the plan view"]}}
+    clipped = {"structure_ref": "Pole Foundation Section (detail title clipped)", "structure_label": "Pole foundation section",
+               "element_type": "drilled_pier_cage", "page_number": 1, "dimensions": {},
+               "rebar_callouts": [_vision("#6", 4, "vertical cage bars", length="5-6"), _vision("#3", 3, "top ties"),
+                                  _vision("#3", None, "typical ties", spacing="12in")],
+               "cage_params": {**base, "structure_label": "Pole Foundation Section",
+                               "cage_depth": {"verbatim": clipped_depth, "authority": "DESIGN", "source_ref": "section, 12\" and 4'-0\" summed"},
+                               "hole_diameter": {"verbatim": "ddedit", "authority": "UNKNOWN", "source_ref": "garbled CAD field"},
+                               "vertical_bars": [VERTS], "rings": copy.deepcopy(RINGS),
+                               "top_clear": {"verbatim": "2\"", "authority": "DESIGN"},
+                               "bottom_clear": {"verbatim": "4\"", "authority": "DESIGN"},
+                               "cover_notes": ["2\" sand cover on ground wire below foundation"]}}
+    detail_b_empty = {"structure_ref": "Detail B", "structure_label": "Light Standard Foundation (round pier)",
+                      "element_type": "pier", "page_number": 1, "governing_detail_ref": "B", "dimensions": {}, "rebar_callouts": [],
+                      "cage_params": {**base, "structure_label": "Detail B",
+                                      "cage_depth": {"verbatim": "", "authority": "UNKNOWN", "source_ref": "cropped at top"},
+                                      "hole_diameter": {"verbatim": "24\" BASE", "authority": "UNKNOWN", "source_ref": "different font, possible later edit"},
+                                      "vertical_bars": [], "rings": [], "side_cover": {"verbatim": "2\"", "authority": "DESIGN"},
+                                      "notes": [NOTE1]}}
+    plan_crop = {"structure_ref": "Detail B - LIGHT STANDARD FDN. DET. (Plan View)", "structure_label": "Light Standard Foundation (round pier)",
+                 "element_type": "pier", "page_number": 1, "plan_view_ref": "PLAN VIEW", "governing_detail_ref": "Detail B", "dimensions": {},
+                 "rebar_callouts": [_vision("#6", 4, "vertical cage bars"), _vision("#3", 3, "ties - top zone"),
+                                    _vision("#3", None, "ties - typical", spacing="12in")],
+                 "cage_params": {**base, "structure_label": "Detail B plan view",
+                                 "cage_depth": {"verbatim": "not shown in plan view crop", "authority": "UNKNOWN"},
+                                 "hole_diameter": {"verbatim": "ROUND 24in BASE", "authority": "UNKNOWN", "source_ref": "garbled text above suggests the diameter was edited"},
+                                 "vertical_bars": [{"bar_size": "#6", "verbatim": "NO.6 BARS 4 PLACES", "evidence_view": "PLAN VIEW"}],
+                                 "rings": [{"bar_size": "#3", "verbatim": "(3) #3 ties within top 5in", "evidence_view": "Detail B elevation (page context, not in crop)"},
+                                           {"bar_size": "#3", "spacing": "12in", "verbatim": "#3 ties at 12in O.C. TYPICAL", "evidence_view": "Detail B elevation (page context, not in crop)"}],
+                                 "side_cover": {"verbatim": "3\" (TYP)", "authority": "DESIGN"}}}
+    elevation = {"structure_ref": "Detail B", "structure_label": "Light Standard Foundation (round pier)",
+                 "element_type": "pier", "page_number": 1, "governing_detail_ref": "Detail B", "dimensions": {},
+                 "rebar_callouts": [_vision("#6", 4, "vertical bars at quarter points", length="5-6"),
+                                    _vision("#3", 3, "ties within top 5in"), _vision("#3", None, "ties at 12in O.C.", spacing="12in")],
+                 "cage_params": {**base, "structure_label": "Detail B elevation",
+                                 "cage_depth": {"verbatim": "12\" + 4'-0\"", "authority": "DESIGN", "source_ref": "elevation, 12\" above grade, 4'-0\" below"},
+                                 "hole_diameter": {"verbatim": "24\" ROUND BASE", "authority": "UNKNOWN", "source_ref": "'24\" BASE' beneath garbled overlay text, appears edited"},
+                                 "vertical_bars": [dict(VERTS, evidence_view="Detail B elevation leader")],
+                                 "rings": [dict(r, evidence_view="Detail B elevation leader") for r in RINGS],
+                                 "top_clear": "2\"", "bottom_clear": "4\"",
+                                 "notes": [NOTE1], "cover_notes": ["2\" from the top of concrete to the first tie",
+                                                                   "2\" sand cover on the ground wire at the base"]}}
+    boxes = [{"structure_ref": "N16", "structure_label": "N16 Oldcastle Ground Box Detail (Side View)", "element_type": "vault",
+              "page_number": 1, "governing_detail_ref": "N16", "dimensions": {}, "rebar_callouts": []},
+             {"structure_ref": "Data/Camera Ground Box", "structure_label": "Data/Camera Ground Box (Top View)", "element_type": "unknown",
+              "page_number": 1, "dimensions": {}, "rebar_callouts": []}]
+    return {"job_id": "t", "structures": [plan_page, boxes[0], clipped, detail_b_empty, boxes[1], plan_crop, elevation]}
+
+
+def _solve_page(page):
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.engine_review import reconcile_withheld_cages
+    from src.rebar_calculator import generate_full_barlist
+    out = apply_parametric_solvers(page, None)
+    review = [{"job_id": "t", "page_number": 1, **s["engine_refusal"]} for s in out["structures"]
+              if isinstance(s.get("engine_refusal"), dict)]
+    recs = convert_barlist_to_records(generate_full_barlist(copy.deepcopy(out)), "t", 1)
+    bars, review = reconcile_withheld_cages(recs, review)
+    return out, [r.model_dump() for r in bars], review
+
+
+def test_five_passes_of_one_foundation_become_one_cage():
+    out, bars, review = _solve_page(_real_shape_page())
+    cages = [s for s in out["structures"] if s.get("parametric_plan") == "CAGE_DRILLED_PIER"]
+    assert len(cages) == 1 and cages[0]["structure_label"].startswith("Light Standard Foundation")
+    assert cages[0]["cage_params"]["structure_label"] == "Detail B elevation", "the view with parsed facts is primary"
+    views = {v["structure_ref"]: v["association"] for v in cages[0]["cage_views"]["views"]}
+    assert views == {"PLAN VIEW": "same_facts_fragment",
+                     "Pole Foundation Section (detail title clipped)": "same_facts_fragment",
+                     "Detail B": "same_detail_reference",
+                     "Detail B - LIGHT STANDARD FDN. DET. (Plan View)": "same_detail_reference"}
+    assert [it for it in review if str(it.get("plan_code") or "").startswith("CAGE")] == [], "no cage refusal remains"
+    # the printed 3" (TYP) cover replaces the 2" sand-cover inference
+    assert cages[0]["cage_views"]["facts_from_views"]["cover_in"] == {"view": "PLAN VIEW", "value": 3.0, "replaced_inferred": 2.0}
+    assert sorted((b["quantity"], b["bar_size"]) for b in bars) == sorted([("4", "#6"), ("7", "#3"), ("2", "#4")]) or \
+        sorted((str(b["quantity"]), b["bar_size"]) for b in bars) == sorted([("4", "#6"), ("7", "#3"), ("2", "#4")])
+    for b in bars:
+        assert b["cut_length_final"] in (None, ""), (b["bar_size"], b["cut_length_final"])
+
+
+def test_demoted_views_vision_callouts_never_reach_the_barlist():
+    """Before the fix a demoted view kept its model callouts and the calculator
+    shipped them: 4 #6 with cut 5-6 from a callout, beside the engine rows."""
+    out, bars, _ = _solve_page(_real_shape_page())
+    assert not any("5-6" in str(b.get("cut_length_final") or "") for b in bars)
+    assert sum(1 for b in bars if b["bar_size"] == "#6") == 1
+    for s in out["structures"]:
+        if s.get("view_of"):
+            assert s["rebar_callouts"] == []
+    kept = [v["model_callouts"] for v in next(s for s in out["structures"] if s.get("cage_views"))["cage_views"]["views"]]
+    assert any(c.get("length") == "5-6" for cs in kept for c in cs), "the view's callouts are kept as evidence"
+
+
+def test_fragment_with_a_differing_value_stays_separate():
+    out, _, review = _solve_page(_real_shape_page(clipped_depth="6'-0\""))
+    clipped = next(s for s in out["structures"] if s["structure_ref"].startswith("Pole Foundation Section"))
+    assert not clipped.get("view_of")
+    assert (clipped.get("engine_refusal") or {}).get("status") == "ENGINE_REFUSED"     # hole diameter unreadable
+    assert sum(1 for s in out["structures"] if s.get("parametric_plan") == "CAGE_DRILLED_PIER") == 1
+
+
+def test_negated_spiral_note_does_not_make_a_spiral():
+    from src.param_solver_bridge import _cage_extras
+    ex = _cage_extras({"vertical_bars": [{"bar_size": "#6", "verbatim": "NO.6 BARS 4 PLACES"}], "rings": [],
+                       "notes": ["No hoops or spirals are shown on the plan view; check the elevation"]})
+    assert ex.get("transverse_type") != "Spiral"
+    ex2 = _cage_extras({"vertical_bars": [], "rings": [], "notes": ["Spiral requires 1 1/2 turns at top and bottom"]})
+    assert ex2.get("transverse_type") == "Spiral"
+
+
+def test_a_plan_view_item_does_not_own_detail_b_rows():
+    from src.engine_review import reconcile_withheld_cages, same_structure
+    item = {"page_number": 1, "structure_ref": "PLAN VIEW", "structure_label": "Circular pole foundation",
+            "status": "ENGINE_REFUSED", "plan_code": "CAGE_DRILLED_PIER", "withheld_callouts": [{"bar_size": "#6"}]}
+    assert not same_structure(item, 1, "Detail B - LIGHT STANDARD FDN. DET. (Plan View)", "Light Standard Foundation (round pier)")
+    assert same_structure(item, 1, "PLAN VIEW", "Circular pole foundation")           # identity still matches
+    bar = {"page_number": 1, "structure_ref": "Detail B - LIGHT STANDARD FDN. DET. (Plan View)",
+           "structure_label": "Light Standard Foundation (round pier)", "bar_size": "#6", "quantity": 4}
+    kept, items = reconcile_withheld_cages([bar], [item])
+    assert kept == [bar] and not items[0].get("cross_pass_rows")

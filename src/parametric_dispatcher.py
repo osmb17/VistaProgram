@@ -1137,15 +1137,34 @@ _CAGE_REQUIRED_PARAMS = {"drilled_shaft_cage": ("cage_depth", "hole_diameter", "
                          "rectangular_cage": ("section_width", "section_depth", "cage_length", "longitudinal_bars", "ties")}
 
 
+# A detail IDENTIFIER inside a reference string: "Detail B", "DET. B", "B",
+# "1/S3.1", "5/S101", "Section A-A", "N16". A descriptive phrase ("Pole
+# Foundation Section (detail title clipped)") names no identifier and so
+# contributes no key: it can only be associated as a fragment by its facts.
+_DETAIL_ID_RE = re.compile(
+    r"\b(?:DET(?:AIL)?\.?|SECT(?:ION)?\.?)\s*([A-Z]{1,2}(?:-[A-Z]{1,2})?|\d{1,3}[A-Z]?)\b"
+    r"|\b(\d{1,3}[A-Z]?\s*/\s*[A-Z]{1,3}-?\d+(?:\.\d+)*)\b", re.I)
+_GENERIC_VIEW_RE = re.compile(r"^(PLAN|TOP|SIDE|SECTION|ELEVATION|TYPICAL|DETAIL)?(VIEW)?$")
+
+
 def _detail_keys(struct: Dict[str, Any]) -> List[str]:
-    """Normalised explicit detail identifiers of a structure (never its bar notes)."""
+    """Normalised explicit detail identifiers of a structure (never its bar notes,
+    never a descriptive phrase)."""
     from .engine_review import _norm
-    keys = []
+    keys: List[str] = []
     for f in ("structure_ref", "section_ref", "governing_detail_ref"):
-        v = _norm(struct.get(f))
-        if v and v not in ("null", "none", "") and not re.fullmatch(r"(plan|top|section|elevation)\s*(view)?", v):
-            keys.append(v)
-    return keys
+        raw = str(struct.get(f) or "").strip()
+        if not raw or raw.lower() in ("null", "none"):
+            continue
+        n = _norm(raw)
+        if _GENERIC_VIEW_RE.match(n):
+            continue
+        ids = [_norm(m.group(1) or m.group(2)) for m in _DETAIL_ID_RE.finditer(raw)]
+        if ids:
+            keys += [f"DETAIL{i}" if len(i) <= 3 else i for i in ids]
+        elif len(n) <= 12:                       # a short reference IS the identifier ("N16", "P1", "B")
+            keys.append(f"DETAIL{n}" if len(n) <= 3 else n)
+    return sorted(set(keys))
 
 
 def _view_name(struct: Dict[str, Any]) -> str:
@@ -1157,18 +1176,55 @@ def _view_name(struct: Dict[str, Any]) -> str:
     return str(cp.get("structure_label") or struct.get("plan_view_ref") or struct.get("structure_label") or "view")
 
 
-def _fact_score(struct: Dict[str, Any]) -> int:
-    cp = struct.get("cage_params") or {}
-    req = _CAGE_REQUIRED_PARAMS.get(str(cp.get("archetype") or ""), ())
-    return sum(1 for k in req if cp.get(k) not in (None, "", [], {}))
+_NOT_STATED = ("INFERRED", "COMPANY_STANDARD")
+
+
+def _parsed_facts(struct: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[str], Optional[str]]:
+    """(parsed solver dims, the STATED subset, plan, refusal-or-None) for a cage
+    structure. "not shown" placeholders and page-context quotes parse to
+    nothing, so this scores what a view states, not which fields the reader
+    filled. The stated subset drops what the bridge only inferred (a cover
+    taken from a note, an engine default): inferences never decide whether two
+    reads describe the same cage."""
+    dims, plan, _info = _cage_params_to_dims(struct["cage_params"])
+    prov = dims.get("_provenance") or {}
+    facts = {k: v for k, v in dims.items() if not k.startswith("_") and v not in (None, "")}
+    stated = {k: v for k, v in facts.items() if str(prov.get(k) or "OBSERVED") not in _NOT_STATED}
+    refusal = _cage_refusal_reason(plan, dims) if plan else "no plan"
+    return facts, stated, plan, refusal
+
+
+def _fact_score(struct: Dict[str, Any]) -> Tuple[int, int]:
+    _facts, stated, _plan, refusal = _parsed_facts(struct)
+    return (1 if refusal is None else 0, len(stated))
+
+
+def _same_facts(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Every fact STATED in both agrees, and at least a bar size and one other fact
+    are shared. Nothing is inferred from facts stated on one side only."""
+    shared = [k for k in a if k in b]
+    if not any(k.endswith("bar_size") for k in shared) or len(shared) < 2:
+        return False
+    return not any(_differs(a[k], b[k]) for k in shared)
 
 
 def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Group same-page structures that carry cage_params for the SAME detail.
 
-    Returns the list with secondary views marked ``view_of`` (the primary's
-    structure_ref) and the primary carrying ``cage_views`` = {"views": [...]}
-    naming each associated view. Pure: inputs are copied, verbatims untouched.
+    Two association rules, in order:
+      1. an identical explicit detail reference (structure_ref / section_ref /
+         governing_detail_ref), e.g. a plan view and a section both labelled
+         "Detail B";
+      2. a read that cannot be solved on its own (a cropped pass, a page pass
+         that saw one view) with no detail reference of its own, whose every
+         stated fact agrees with a solvable cage on the page: a *fragment* of
+         that cage. One differing value, or two possible owners, and it stays
+         separate. Such a read produced no bars anyway, so nothing is lost;
+         what is gained is one review item fewer and its facts as evidence.
+    Secondary views are marked ``view_of`` (the primary's structure_ref), their
+    model callouts move to the primary's ``cage_views`` as evidence (so nothing
+    unvetted reaches the calculator), and the primary carries ``cage_views``.
+    Pure: inputs are copied, verbatims untouched, distinct details never merged.
     """
     out = [dict(s) if isinstance(s, dict) else s for s in structures]
     cage_idx = [i for i, s in enumerate(out) if isinstance(s, dict) and isinstance(s.get("cage_params"), dict)
@@ -1185,21 +1241,44 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
                 break
         if not placed:
             groups.append([i])
-    for g in groups:
+    scores = {i: _fact_score(out[i]) for i in cage_idx}
+    primaries = {g[0] if len(g) == 1 else max(g, key=lambda i: (scores[i], -g.index(i))): g for g in groups}
+    association = {i: "same_detail_reference" for g in groups if len(g) > 1 for i in g}
+    # Rule 2: fragments. Only solvable primaries can own one; the fragment must
+    # refuse alone and agree on every shared fact with exactly one owner.
+    stated = {i: _parsed_facts(out[i])[1] for i in cage_idx}
+    solvable = [p for p, s in scores.items() if p in primaries and s[0] == 1]
+    for p, g in list(primaries.items()):
+        if len(g) > 1 or p not in cage_idx or scores[p][0] == 1:
+            continue
+        # A fragment names no detail identifier of its own (or only the owner's).
+        owners = [o for o in solvable if o != p
+                  and out[o]["cage_params"].get("archetype") == out[p]["cage_params"].get("archetype")
+                  and set(_detail_keys(out[p])) <= set(_detail_keys(out[o]))
+                  and _same_facts(stated[p], stated[o])]
+        if len(owners) == 1:
+            primaries[owners[0]].append(p)
+            del primaries[p]
+            association[p] = "same_facts_fragment"
+    for primary, g in primaries.items():
         if len(g) < 2:
             continue
-        primary = max(g, key=lambda i: (_fact_score(out[i]), -g.index(i)))
         views = []
         for i in g:
             if i == primary:
                 continue
             out[i]["view_of"] = out[primary].get("structure_ref") or out[primary].get("structure_label")
+            out[i]["view_association"] = association.get(i, "same_detail_reference")
             views.append({"index": i, "view": _view_name(out[i]), "structure_label": out[i].get("structure_label"),
-                          "cage_params": copy.deepcopy(out[i]["cage_params"])})
+                          "structure_ref": out[i].get("structure_ref"), "association": out[i]["view_association"],
+                          "cage_params": copy.deepcopy(out[i]["cage_params"]),
+                          # the view's own model callouts: evidence, never barlist input
+                          "model_callouts": copy.deepcopy(out[i].get("rebar_callouts") or [])})
+            out[i]["rebar_callouts"] = []
         out[primary]["cage_views"] = {"primary_view": _view_name(out[primary]), "views": views,
                                       "facts_from_views": {}, "conflicts": []}
-        logger.info("parametric_dispatcher: %d view(s) of cage %r combined (same detail reference)",
-                    len(views), out[primary].get("structure_ref"))
+        logger.info("parametric_dispatcher: %d view(s) of cage %r combined (%s)", len(views),
+                    out[primary].get("structure_ref"), ", ".join(sorted({v["association"] for v in views})))
     return out
 
 
@@ -1228,6 +1307,16 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
                 dims.setdefault("_provenance", {})[key] = vprov.get(key, "OBSERVED")
                 dims.setdefault("_evidence", {})[key] = f"{vname}: {vev.get(key) or _view_verbatim(view['cage_params'], key)}"
                 cv["facts_from_views"][key] = {"view": vname, "value": vdims[key]}
+            elif _differs(dims[key], vdims[key]) and str(vprov.get(key) or "") == "OBSERVED" \
+                    and str((dims.get("_provenance") or {}).get(key) or "") in ("INFERRED", "COMPANY_STANDARD"):
+                # The primary only inferred this (e.g. cover from a note); the other
+                # view prints it. The printed value governs; the inference is kept.
+                prev = dims[key]
+                dims[key] = vdims[key]
+                dims["_provenance"][key] = "OBSERVED"
+                dims.setdefault("_evidence", {})[key] = (
+                    f"{vname}: {_view_verbatim(view['cage_params'], key)} (replaces the primary view's inferred {prev})")
+                cv["facts_from_views"][key] = {"view": vname, "value": vdims[key], "replaced_inferred": prev}
             elif _differs(dims[key], vdims[key]):
                 cand = {"value": vdims[key], "verbatim": _view_verbatim(view["cage_params"], key),
                         "authority": ((vdims.get("_authority") or {}).get(key) or {}).get("authority"),

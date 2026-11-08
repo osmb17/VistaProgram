@@ -195,6 +195,7 @@ _TYP_OF_COUNT_RE = re.compile(r"\bTYP(?:ICAL|\.)?\s*,?\s*OF\s*\(?(\d{1,3})\)?(?!
 
 
 _SPIRAL_RE = re.compile(r"\bspiral", re.I)
+_NEGATED_SPIRAL_RE = re.compile(r"\b(?:no|not|without|w/o|none)\b[^.;]{0,40}\bspirals?\b", re.I)
 _HOOK_RE = re.compile(r"\bhook", re.I)
 # A bar length printed on the vertical callout: "66\" LONG", "5'-6\" LG". It is
 # drawing evidence for the vertical length the engine computes from depth less
@@ -331,7 +332,10 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         elif _HOOK_RE.search(verb):
             out["transverse_type"] = "T13 Rings"
             prov["transverse_type"] = "OBSERVED"
-    if "transverse_type" not in out and _SPIRAL_RE.search(notes_txt):
+    if "transverse_type" not in out and any(_SPIRAL_RE.search(n) and not _NEGATED_SPIRAL_RE.search(n)
+                                            for n in (str(x) for x in (params.get("notes") or []) if x)):
+        # A note that merely mentions spirals to deny them ("No hoops or spirals
+        # are shown on the plan view") is not a spiral.
         out["transverse_type"] = "Spiral"
         prov["transverse_type"] = "INFERRED"
     if "transverse_type" not in out and rings:

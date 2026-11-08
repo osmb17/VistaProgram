@@ -50,8 +50,15 @@ def same_structure(item: Dict[str, Any], page_number: Any, ref: Any, label: Any)
         return True
     # Same page: a name on one side is contained in a name on the other side (labels
     # vary between passes, e.g. "DRILLED PIER FOOTING-RBP" vs "Drilled Pier Footing - RBP (…)").
-    # Short names (< 4 chars, e.g. "P1") never match by containment.
-    return any(x in y or y in x for x in a for y in b if len(x) >= 4 and len(y) >= 4)
+    # Short names (< 4 chars, e.g. "P1") never match by containment, and neither do
+    # bare view words: a read labelled only "PLAN VIEW" is not the owner of
+    # "Detail B (Plan View)"'s rows (2026-11-08, pole-base job).
+    return any(x in y or y in x for x in a for y in b
+               if len(x) >= 4 and len(y) >= 4 and x not in _GENERIC_NAMES and y not in _GENERIC_NAMES)
+
+
+_GENERIC_NAMES = frozenset({"PLANVIEW", "PLAN", "SECTION", "SECTIONVIEW", "ELEVATION", "TOPVIEW", "SIDEVIEW",
+                            "DETAIL", "TYPICAL", "TYPICALDETAIL", "VIEW"})
 
 
 def _bar_summary(bar: Any) -> Dict[str, Any]:
