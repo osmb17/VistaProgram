@@ -71,9 +71,14 @@ def test_prodclient_verticals_are_not_cut_ready_on_an_unresolved_top_clear():
 
 
 def test_prodclient_spiral_is_not_cut_ready_either():
+    """The spiral's run uses the same unresolved top clear. (With PR #19 the
+    printed 135-degree end hooks withhold it first; either rule keeps the cut.)"""
     sp = _by_shape(_records(json.loads(PRODCLIENT.read_text())))["SPI"]
     w = _withheld(sp)
-    assert w.get("token") == TOKEN and "top_clear_in" in w["fields"]
+    assert w.get("token") in (TOKEN, "printed_bend_not_modelled")
+    if w["token"] == TOKEN:
+        assert "top_clear_in" in w["fields"]
+    assert "top_clear_in" in sp.needs_review_reason
     assert not sp.cut_length_final
     assert (sp.bar_size, sp.quantity) == ("#4", "1")
 
