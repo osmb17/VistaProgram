@@ -324,6 +324,22 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         if amb.get("field") in provenance and cls == UNRESOLVED:
             provenance[amb["field"]]["class"] = UNRESOLVED
 
+    # A required dimension the drawing does not state as one printed value (a
+    # depth summed from two dimensions, edited CAD text): it runs, UNRESOLVED,
+    # and the rows built on it are withheld (fabrication_withheld). Named here
+    # so each affected row carries the reason.
+    for field, affects in _UNVERIFIED_DIMENSION_FLAGS.items():
+        pv = provenance.get(field)
+        if pv and pv.get("class") == UNRESOLVED and not pv.get("assumed"):
+            assumptions.append({"field": field, "value": pv.get("value"), "class": UNRESOLVED,
+                                "affects": list(affects),
+                                "why": f"{pv.get('evidence') or 'not a verified drawing dimension'}"})
+
+    printed = dims.pop("_printed_vert_length_in", None)
+    if isinstance(printed, dict) and printed.get("value") and not transverse_withheld:
+        _compare_printed_vert_length(float(printed["value"]), str(printed.get("verbatim") or ""),
+                                     inputs, provenance, assumptions)
+
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
     if is_spiral and "spiral_end_turns" not in inputs:
         _assume(*_SPIRAL_TURNS)
@@ -386,6 +402,45 @@ def attach_dropped_families(contract: Dict[str, Any], dims: Dict[str, Any]) -> N
     if families:
         contract["dropped_families"] = families
         contract["dimension_authority"]["approval_ready"] = False
+
+
+def _engine_vert_length_in(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]]) -> Optional[float]:
+    """The vertical length the Classic rule will compute: depth less the top and
+    bottom clearances, stated or defaulted (never read back from the engine)."""
+    if inputs.get("cage_depth_ft") in (None, ""):
+        return None
+
+    def _clear(field: str) -> float:
+        pv = provenance.get(field) or {}
+        v = inputs.get(field, pv.get("value"))
+        return float(v if v not in (None, "") else _ASSUMABLE[field][0])
+
+    return float(inputs["cage_depth_ft"]) * 12 - _clear("top_clear_in") - _clear("bot_clear_in")
+
+
+def _compare_printed_vert_length(printed_in: float, verbatim: str, inputs: Dict[str, Any],
+                                 provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]]) -> None:
+    """A bar length printed on the vertical callout ("4-NO.6 BARS 66\" LONG") against
+    the engine's depth-less-clearances length. Agreement is recorded as drawing
+    evidence for the computed length. Disagreement is kept with both values: the
+    engine value is NOT overwritten (the printed length may measure a different
+    bar, e.g. before a hook), and the vertical row's cut is withheld until an
+    engineer says which governs."""
+    computed = _engine_vert_length_in(inputs, provenance)
+    if computed is None:
+        return
+    if abs(computed - printed_in) <= 0.5:
+        provenance["vert_length_in"] = {"class": OBSERVED, "value": computed,
+                                        "evidence": f"printed on the vertical callout: \"{verbatim}\" ({printed_in:g}\") "
+                                                    f"agrees with depth less clearances ({computed:g}\")"}
+        return
+    why = (f"the drawing prints the vertical bar length {printed_in:g}\" (\"{verbatim}\") but depth less "
+           f"clearances gives {computed:g}\"; which governs is not established — the engine length is shown, "
+           f"the printed length is kept, the cut is withheld")
+    provenance["vert_length_in"] = {"class": UNRESOLVED, "value": computed, "printed_in": printed_in,
+                                    "evidence": f"printed \"{verbatim}\" = {printed_in:g}\" vs computed {computed:g}\""}
+    assumptions.append({"field": "vert_length_in", "value": computed, "class": UNRESOLVED,
+                        "affects": [_VERTS], "why": why})
 
 
 def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
@@ -485,6 +540,29 @@ def _cut_geometry(row: Any) -> Dict[str, Tuple[str, ...]]:
     return {_VERTS: ("cage_depth_ft", "top_clear_in", "bot_clear_in"), _RINGS: ring}
 
 
+# Dimensions whose UNRESOLVED class withholds the cut lengths built on them
+# (same token and consumer handling as the rectangular contract, PR #18):
+# the depth drives the vertical CUT length (the ring count it also drives is a
+# count, flagged, never a reason to withhold a correct ring length); the hole
+# diameter drives the ring OD; vert_length_in is the printed-vs-computed check.
+_UNVERIFIED_DIMENSION_ROWS = {"cage_depth_ft": (_VERTS,), "hole_diameter_ft": (_RINGS,),
+                              "vert_length_in": (_VERTS,)}
+# Rows that carry the review reason for an UNRESOLVED required dimension.
+_UNVERIFIED_DIMENSION_FLAGS = {"cage_depth_ft": (_VERTS, _RINGS), "hole_diameter_ft": (_RINGS,)}
+UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
+
+
+def _unverified_dimensions(rule: str, provenance: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    hits = [(f, (provenance.get(f) or {}).get("evidence") or "value not established")
+            for f, rows in _UNVERIFIED_DIMENSION_ROWS.items()
+            if rule in rows and (provenance.get(f) or {}).get("class") == UNRESOLVED]
+    if not hits:
+        return None
+    return {"token": UNVERIFIED_DIMENSION_TOKEN, "field": hits[0][0], "fields": [f for f, _ in hits],
+            "why": "; ".join(f"{f}: {w}" for f, w in hits) + " — cut length withheld until the dimension is "
+                   "verified; count, size, spacing and shape stay for review"}
+
+
 def _lap_why(pv: Dict[str, Any]) -> str:
     if pv.get("value") is not None:
         return f"{float(pv['value']):g}\" given without drawing evidence or a verified rule"
@@ -543,6 +621,8 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     # drawing simply does not state (COMPANY_STANDARD) only flags.
     from src.rect_cage_engine import unverified_geometry
     unverified = unverified_geometry(rule, provenance, _cut_geometry(row))
+    if not unverified:
+        unverified = _unverified_dimensions(rule, provenance)   # PR #23: derived depth / edited diameter / printed length
     if unverified:
         return unverified
     field = _SHOP_DEFAULT_ROWS.get(rule)

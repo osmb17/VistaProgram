@@ -64,8 +64,10 @@ def _csv(path):
 @pytest.mark.parametrize("name, must_say", [
     ("g06_sonnet45", ["vertical_bars[0].bar_size '#8#4' is not a bar size",
                       "cage_depth '1'-12\"' is a malformed dimension"]),
+    # (2026-11-08: "derived by arithmetic" is no longer a blocking reason — a derived
+    # dimension runs UNRESOLVED and withholds the cuts built on it; this read stays
+    # blocked by its two ambiguous dimensions. See tests/test_pole_base_partial_facts.py.)
     ("g06_sonnet45_crop", ["cage_depth '12-0' is ambiguous",
-                           "cage_depth '12-0' is labelled DESIGN but was derived by arithmetic",
                            "hole_diameter '2-5' is ambiguous"]),
 ])
 def test_wrong_sonnet_reads_produce_no_fabrication_rows(name, must_say, tmp_path):
@@ -77,6 +79,8 @@ def test_wrong_sonnet_reads_produce_no_fabrication_rows(name, must_say, tmp_path
     assert item["approval_ready"] is False and item["fabrication_rows"] == 0
     for text in must_say:
         assert text in item["reason"] and any(text in p for p in item["problems"])
+    if name == "g06_sonnet45_crop":
+        assert any("derived by arithmetic" in p for p in item["problems"])    # still reported, as a review item
     assert item["withheld_callouts"], "the model's callouts are kept as evidence"
     assert item["cage_params"]["archetype"] == "drilled_shaft_cage"   # extracted observations kept
     # exports: nothing fabrication-ready; the review item is exported on its own
@@ -164,12 +168,21 @@ def _dims(**kw):
                      "candidates": [{"verbatim": "9-6", "authority": "UNKNOWN"}]}}, {}, "candidates[0] '9-6' is ambiguous"),
     ({"ring_od": "2'-0\""}, _dims(pitch=24.0), "equals the spiral OD"),
     ({}, _dims(pitch=30.0, hole_ft=2.5), "equals the hole diameter"),
-    ({"cage_depth": {"verbatim": "12'-0\"", "authority": "DESIGN", "source_ref": "1'-0\" + 10'-0\" + 1'-0\""}}, {},
-     "derived by arithmetic"),
 ])
 def test_unsafe_inputs_are_blocked(params, dims, expect):
     problems = _cage_input_problems(params, dims)
     assert any(expect in p for p in problems), problems
+
+
+def test_derived_dimension_is_unverified_not_blocked():
+    """2026-11-08: a DESIGN value the reader derived by arithmetic is an unverified
+    DIMENSION, not an untrustworthy read. It no longer withholds the whole cage;
+    it runs UNRESOLVED and the contract withholds the cuts built on it."""
+    from src.parametric_dispatcher import _cage_unverified_dimensions
+    params = {"cage_depth": {"verbatim": "12'-0\"", "authority": "DESIGN", "source_ref": "1'-0\" + 10'-0\" + 1'-0\""}}
+    assert _cage_input_problems(params, {}) == []
+    found = _cage_unverified_dimensions(params, "CAGE_DRILLED_PIER")
+    assert [k for k, _ in found] == ["cage_depth_ft"] and "derived by arithmetic" in found[0][1]
 
 
 def test_valid_and_non_design_inputs_pass_unchanged():
