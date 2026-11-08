@@ -448,7 +448,7 @@ SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
 # a bend or hook on this bar which the engine's shape does not include. That is
 # not a defaulted dimension: the engine's straight length is structurally short
 # of the fabricated bar, so it is never offered as a cut length.
-_UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook"}
+_UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook", "spiral_end_hook"}
 UNMODELLED_SHAPE_TOKEN = "printed_bend_not_modelled"
 
 
