@@ -375,7 +375,17 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         # Withheld steel blocks approval of the cage, whatever the dimensions say.
         contract["dimension_authority"]["approval_ready"] = False
         contract["transverse_withheld"] = transverse_withheld
+    attach_dropped_families(contract, dims)
     return contract
+
+
+def attach_dropped_families(contract: Dict[str, Any], dims: Dict[str, Any]) -> None:
+    """Carry the bridge's ``_dropped_families`` on the contract. A family the
+    engine cannot build is open steel: the cage is not approval-ready."""
+    families = [f for f in dims.pop("_dropped_families", None) or [] if isinstance(f, dict) and f.get("bar_size")]
+    if families:
+        contract["dropped_families"] = families
+        contract["dimension_authority"]["approval_ready"] = False
 
 
 def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
@@ -451,6 +461,14 @@ SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
 _UNMODELLED_SHAPE_FIELDS = {"vertical_end_hook"}
 UNMODELLED_SHAPE_TOKEN = "printed_bend_not_modelled"
 
+# Family completeness (src/param_solver_bridge._record_families). The engines
+# carry one vertical group and one transverse family. A second family the
+# drawing calls is emitted as its own row under this token (no length, count
+# only when printed for it), and an engine row whose count / size / spacing was
+# read from the mix is withheld under it too.
+_UNMODELLED_FAMILY_FIELDS = {"vertical_family", "transverse_family"}
+FAMILY_NOT_MODELLED_TOKEN = "family_not_modelled"
+
 
 def _lap_why(pv: Dict[str, Any]) -> str:
     if pv.get("value") is not None:
@@ -485,6 +503,12 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                     "why": f"{field}: the drawing prints a bend on this bar that the engine's shape "
                            f"does not include, so the engine length is short of the fabricated bar — "
                            f"cut length withheld until the bend is detailed"}
+    for a in assumptions or []:
+        field = str(a.get("field") or "")
+        if field in _UNMODELLED_FAMILY_FIELDS and rule in (a.get("affects") or [rule]):
+            return {"token": FAMILY_NOT_MODELLED_TOKEN, "field": field,
+                    "why": f"{field}: {a.get('why')} — cut length withheld until each family is detailed "
+                           f"on its own"}
     lap = provenance.get("ring_lap_in") or {}
     if rule == _RINGS and getattr(row, "shape", "") == "Rng" and lap.get("class") == UNRESOLVED:
         from src.ring_lap import provisional_note
@@ -635,6 +659,83 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
     }
 
 
+_FAMILY_SHAPES = {"spiral": "SPI", "ring": "Rng"}
+
+
+def unmodelled_family_callout(contract: Dict[str, Any], family: Dict[str, Any], source_rule: str,
+                              warnings: List[Dict[str, str]]) -> Dict[str, Any]:
+    """A bar family the drawing calls that the engine cannot build.
+
+    It carries the drawing's bar size, the count printed for THIS family (or
+    none: open, never derived), the verbatim callout, and no length, legs,
+    weight or mark. Same payload shape as ``withheld_transverse_callout`` so
+    the calculator, exports and review consumers already handle it. A shape is
+    named only when the drawing's own word gives it (spiral / ring).
+    """
+    from vistadetail.engine.classic_parity import UPSTREAM_COMMIT
+    from vistadetail.engine.schema import BarRow
+
+    shape = _FAMILY_SHAPES.get(str(family.get("kind") or ""), "")
+    probe = BarRow(mark="", size=family["bar_size"], qty=0, length_in=0.0, shape=shape or "Str",
+                   source_rule=source_rule)
+    raw = dataclasses.asdict(probe)
+    qty = family.get("quantity")
+    label = {"verts": "Vertical bars", "longs": "Longitudinal bars", "rings": "Rings / spiral",
+             "ties": "Ties"}.get(str(family.get("role")), "Bars")
+    raw.update(qty=qty, length_in=None, shape=shape, rule_mark="",
+               ref=f"{label} — second family, not modelled",
+               notes=f"{label} — NOT MODELLED: \"{family.get('evidence')}\"; length withheld")
+    why = (f"{family.get('why')}. The drawing's callout is kept as its own row: \"{family.get('evidence')}\". "
+           f"Size {family['bar_size']}; count " + (f"{qty} as printed" if qty is not None else "open (not printed "
+           "for this family)") + "; no shape geometry, length or weight was generated")
+    reasons = [f"{FAMILY_NOT_MODELLED_TOKEN}: {why}"]
+    payload = {
+        "row": raw,
+        "fmt": {"length": "", "legs": {L: {"in": None, "fmt": ""} for L in _LEGS}},
+        "weight_lb": None,
+        "bend_dims_required": [],
+        "engine": {"template": contract.get("template", "Circular Cage"),
+                   "template_version": contract.get("template_version", "3.0"),
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT,
+                   "rule_not_run": source_rule},
+        "contract_version": contract["contract_version"],
+        "dimension_authority": contract.get("dimension_authority"),
+        "inputs": dict(contract["inputs"]),
+        "provenance": contract["provenance"],
+        "assumptions": [],
+        "engine_warnings": warnings,
+        "needs_review": True,
+        "review_reasons": reasons,
+        "fabrication_withheld": {"token": FAMILY_NOT_MODELLED_TOKEN, "field": f"{family.get('role')}_family",
+                                 "why": why, "evidence": family.get("evidence")},
+    }
+    return {
+        "quantity": qty,                      # open unless printed for this family
+        "bar_size": family["bar_size"],
+        "bar_type": "fixed_qty",
+        "bar_marks": [],
+        "location": raw["ref"],
+        "description": raw["notes"],
+        "shape_type": _SHAPE_MAP.get(shape, {}).get("shape_type") if shape else None,
+        "source": SOURCE_TAG,
+        "confidence": 0.0,
+        "needs_review": True,
+        "needs_review_reason": " | ".join(reasons),
+        CLASSIC_ROW_KEY: payload,
+    }
+
+
+def insert_dropped_families(out: List[Dict[str, Any]], contract: Dict[str, Any],
+                            warnings: List[Dict[str, str]], rules: Dict[str, str]) -> None:
+    """Each dropped family's row goes right after the engine rows of its role."""
+    for fam in contract.get("dropped_families") or []:
+        rule = rules.get(str(fam.get("role")), "")
+        at = max((i + 1 for i, c in enumerate(out) if c[CLASSIC_ROW_KEY]["row"].get("source_rule") == rule),
+                 default=len(out))
+        out.insert(at, unmodelled_family_callout(contract, fam, rule, warnings))
+
+
 def transverse_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Cage-level review item for a cage whose ring row was withheld, or None.
 
@@ -700,6 +801,7 @@ def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
     if partial:
         at = sum(1 for c in out if c[CLASSIC_ROW_KEY]["row"]["source_rule"] == _VERTS)
         out.insert(at, withheld_transverse_callout(contract, warnings))
+    insert_dropped_families(out, contract, warnings, {"verts": _VERTS, "rings": _RINGS})
     return out
 
 
