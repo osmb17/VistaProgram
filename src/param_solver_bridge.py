@@ -294,7 +294,34 @@ def _dim_in(raw: Any) -> Optional[float]:
     return normalize_dim(raw)
 
 
-def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
+_VERT_WORD_RE = re.compile(r"\b(?:vert(?:ical)?s?|longitudinals?)\b", re.I)
+
+
+def _callout_clauses(context: Optional[Dict[str, Any]]) -> Tuple[List[str], List[str], List[str]]:
+    """(texts, ring clauses, vertical clauses) from the structure's callout evidence.
+
+    ``context["callout_texts"]`` is drawing text the model quoted in
+    ``rebar_callouts[].evidence_text`` / ``source_evidence[].text`` (the
+    callouts' ``notes`` narrative is never passed). Each text is split into
+    clauses; a clause naming ties/rings/hoops/stirrups, the spiral or its
+    finishing turns is a ring clause, one naming only the verticals is a vertical clause, the rest are
+    used by neither (e.g. a bare spacing). Readers then take only their own."""
+    texts = [str(t) for t in ((context or {}).get("callout_texts") or []) if str(t or "").strip()]
+    ring: List[str] = []
+    vert: List[str] = []
+    for t in texts:
+        for clause in re.split(r"[;\n]", t):
+            c = clause.strip()
+            if not c:
+                continue
+            if _TIE_WORD_RE.search(c) or _SPIRAL_RE.search(c) or _TURNS_RE.search(c):
+                ring.append(c)              # "2 FINISHING TURNS AT EACH END" is a spiral clause
+            elif _VERT_WORD_RE.search(c):
+                vert.append(c)
+    return texts, ring, vert
+
+
+def _cage_extras(params: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Nested reads for the drilled-shaft cage → Classic Circular Cage contract
     (src/cage_engine.py). Every fact carries a provenance class in
@@ -306,6 +333,8 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     out: Dict[str, Any] = {}
     prov: Dict[str, str] = {"cage_depth_ft": "OBSERVED", "hole_diameter_ft": "OBSERVED"}
+    # Drawing text quoted only in the callouts' evidence feeds the same readers.
+    callout_texts, ring_clauses, vert_clauses = _callout_clauses(context)
     verts = _first_mat(params.get("vertical_bars"))
     if verts:
         size = str(verts.get("bar_size") or "").strip()
@@ -324,6 +353,8 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             )
         vtext = " ".join(str(v.get("verbatim") or "") for v in (params.get("vertical_bars") or [])
                          if isinstance(v, dict))
+        # Callout clauses not already in the verbatim (no doubled quote in the reason).
+        vtext = " ".join([vtext] + [c for c in vert_clauses if c.lower() not in vtext.lower()]).strip()
         if _HOOK_RE.search(vtext) or re.search(r"\b(?:J|L)-?\s*BARS?\b|\bBEND\b", vtext, re.I):
             # The Circular Cage engine builds straight verticals only. A hook the
             # drawing prints on the verticals ("STANDARD 180° J-HOOK AT BOTTOM")
@@ -400,6 +431,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         from .ring_lap import stated_laps
         texts = [str(e.get("verbatim") or "") for e in (params.get("rings") or []) if isinstance(e, dict)]
         texts += [str(n) for n in (params.get("notes") or []) if n]
+        texts += ring_clauses
         lap_field = params.get("lap")
         if lap_field not in (None, ""):
             lap_txt = str(lap_field.get("verbatim") or lap_field.get("value") or "") if isinstance(lap_field, dict) \
@@ -418,7 +450,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         # value must agree; a conflict is left unset and flagged.
         ring_verbs = [str(e.get("verbatim") or "") for e in (params.get("rings") or [])
                       if isinstance(e, dict)]
-        texts = [notes_txt] + ring_verbs
+        texts = [notes_txt] + ring_verbs + ring_clauses
         found = sorted({t for t in (_turns_value(m.group(1)) for txt in texts if txt
                                     for m in _TURNS_RE.finditer(txt)) if t is not None and t > 0})
         if len(found) == 1:
@@ -431,7 +463,8 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                        + ", ".join(f"{t:g}" for t in found)})
         # A printed end hook on the spiral (same sources as the turns, each note
         # on its own so one note's "NO ..." never negates another's hook).
-        hook = spiral_end_hook_ambiguity([str(n) for n in (params.get("notes") or []) if n], own=ring_verbs)
+        hook = spiral_end_hook_ambiguity([str(n) for n in (params.get("notes") or []) if n] + callout_texts,
+                                         own=ring_verbs)
         if hook:
             out.setdefault("_ambiguities", []).append(hook)
     # Explicit clearance fields (drawing dimensions) → OBSERVED. Engine field
@@ -1266,7 +1299,7 @@ _EXTRA_BUILDERS = {
     "VISTA_EQUIPMENT_PAD": _slab_extras,
 }
 # Builders that also read the Vision structure's own titles (pad-type cues).
-_CONTEXT_BUILDERS = {_slab_extras}
+_CONTEXT_BUILDERS = {_slab_extras, _cage_extras}
 
 
 def params_to_solver_dims(plan_code: str, params: Dict[str, Any],
