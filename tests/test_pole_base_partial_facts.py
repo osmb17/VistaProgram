@@ -213,6 +213,28 @@ def test_conflicting_view_values_are_not_merged():
     assert len(pv["candidates"]) == 2, "both observations are kept on the contract"
 
 
+def test_an_inferred_view_value_never_contests_an_observed_one():
+    """Real read: a clipped-section fragment inferred 2\" cover from "2\" sand cover on
+    the ground wire"; the primary prints 3\" (TYP). An inference from another view
+    is not a competing observation: no conflict, cover stays 3\" OBSERVED, the
+    inference is recorded as ignored."""
+    page = _page()
+    plan, section = page["structures"][0], page["structures"][1]
+    # the primary prints its cover; the other view only has a note the bridge would infer from
+    section["cage_params"]["side_cover"] = {"verbatim": "3\" (TYP)", "authority": "DESIGN", "source_ref": "PLAN VIEW leader"}
+    plan["cage_params"].pop("side_cover", None)
+    plan["cage_params"]["cover_notes"] = ["2\" sand cover on the ground wire before pouring"]
+    out = apply_parametric_solvers(page, None)
+    det_b = next(x for x in out["structures"] if isinstance(x.get("cage_views"), dict))
+    cv = det_b["cage_views"]
+    assert cv["conflicts"] == [], cv["conflicts"]
+    assert cv.get("ignored_inferred") and cv["ignored_inferred"][0]["field"] == "cover_in"
+    rings = _by_rule(det_b["rebar_callouts"], "rule_cage_hoops_standard")
+    pv = rings["classic_engine_row"]["provenance"]["cover_in"]
+    assert (pv["class"], pv["value"]) == ("OBSERVED", 3.0)
+    assert "disagree" not in rings["needs_review_reason"] and "competing values" not in rings["needs_review_reason"]
+
+
 # ── full chain: records exist, nothing fabricated ────────────────────────────
 def test_full_chain_yields_rows_not_an_empty_job():
     from src.bar_takeoff import convert_barlist_to_records

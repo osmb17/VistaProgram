@@ -1317,6 +1317,14 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
                 dims.setdefault("_evidence", {})[key] = (
                     f"{vname}: {_view_verbatim(view['cage_params'], key)} (replaces the primary view's inferred {prev})")
                 cv["facts_from_views"][key] = {"view": vname, "value": vdims[key], "replaced_inferred": prev}
+            elif _differs(dims[key], vdims[key]) and str(vprov.get(key) or "") in ("INFERRED", "COMPANY_STANDARD") \
+                    and str((dims.get("_provenance") or {}).get(key) or "") == "OBSERVED":
+                # The other view only INFERRED this (a note, a default); the primary
+                # prints it. An inference is not a competing observation: the printed
+                # value stands, the inference is recorded, nothing is withheld for it.
+                cv.setdefault("ignored_inferred", []).append(
+                    {"field": key, "view": vname, "value": vdims[key], "kept": dims[key],
+                     "why": f"{vname} inferred {vdims[key]} ({vev.get(key) or 'from a note'}); the primary view prints {dims[key]}"})
             elif _differs(dims[key], vdims[key]):
                 cand = {"value": vdims[key], "verbatim": _view_verbatim(view["cage_params"], key),
                         "authority": ((vdims.get("_authority") or {}).get(key) or {}).get("authority"),
