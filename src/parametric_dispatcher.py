@@ -551,6 +551,31 @@ def _resolve_dimension_chains(params: Dict[str, Any]) -> List[str]:
     return problems
 
 
+def _spiral_hook_from_callouts(dims: Dict[str, Any], struct: Dict[str, Any]) -> None:
+    """Carry a spiral end hook quoted only in the structure's callout evidence.
+
+    The bridge reads ``cage_params`` (notes + ring verbatims). A read may quote
+    the spiral note ("...; 135° SEISMIC HOOKS AT END OF SPIRAL") only in a
+    ``rebar_callouts[].evidence_text`` / ``source_evidence[].text``; that is
+    drawing text too, so the same UNRESOLVED ambiguity is added. Callout
+    ``notes`` are the model's narrative and are not read.
+    """
+    from .param_solver_bridge import spiral_end_hook_ambiguity
+    if str(dims.get("transverse_type") or "").lower() != "spiral":
+        return
+    if any(isinstance(a, dict) and a.get("field") == "spiral_end_hook" for a in dims.get("_ambiguities") or []):
+        return
+    texts: List[str] = []
+    for c in struct.get("rebar_callouts") or []:
+        if not isinstance(c, dict):
+            continue
+        texts.append(str(c.get("evidence_text") or ""))
+        texts += [str(e.get("text") or "") for e in c.get("source_evidence") or [] if isinstance(e, dict)]
+    hook = spiral_end_hook_ambiguity(texts)
+    if hook:
+        dims.setdefault("_ambiguities", []).append(hook)
+
+
 def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str], Dict[str, Any]]:
     """
     Main-Vision ``cage_params`` → (solver dims, plan code, extraction info).
@@ -794,6 +819,7 @@ def apply_parametric_solvers(
             solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(struct["cage_params"])
             if isinstance(struct.get("cage_views"), dict):
                 _apply_view_facts(struct, solver_dims, cage_info)
+            _spiral_hook_from_callouts(solver_dims, struct)
             struct["cage_params_extraction"] = cage_info
             cage_plan = direct_plan_code
             cage_blocking = list(cage_info.get("blocking") or [])
@@ -863,6 +889,8 @@ def apply_parametric_solvers(
                             struct["needs_review"] = True
                         if hint[0] in _CAGE_ARCHETYPE_PLANS.values() and isinstance(px.get("params"), dict):
                             cage_plan = hint[0]
+                            if isinstance(solver_dims, dict):
+                                _spiral_hook_from_callouts(solver_dims, struct)
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
                             if cage_blocking:
                                 struct["param_extraction"]["problems"] += cage_blocking
