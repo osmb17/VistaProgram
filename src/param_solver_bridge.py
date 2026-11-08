@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .param_extract import normalize_dim
 
@@ -192,18 +192,32 @@ _HOOK_RE = re.compile(r"\bhook", re.I)
 _TURNS_RE = re.compile(r"(\d+(?:\.\d+)?(?:\s+\d/\d)?|\d/\d)\s*(?:extra\s+|finishing\s+)?turns?\b", re.I)
 
 
-# "1 1/2 EXTRA TURNS IN LIEU OF HOOKS", "NO HOOKS REQUIRED AT ENDS OF SPIRAL":
-# the clause names a hook only to say there is none.
-_NO_HOOK_RE = re.compile(r"\b(?:no|without|in\s+lieu\s+of|instead\s+of|not\s+required)\b", re.I)
+# A negation that governs the hook itself: "NO HOOKS", "NO 135° HOOKS",
+# "IN LIEU OF HOOKS", "HOOKS NOT REQUIRED". A "NO" elsewhere in the clause
+# ("NO SPLICES ... PROVIDE 135° HOOKS") or the bar-size abbreviation "NO.4"
+# does not negate the hook.
+_NO_HOOK_RE = re.compile(
+    r"\b(?:no|without|in\s+lieu\s+of|instead\s+of)\s+(?:[^\s;,]+\s+){0,2}?hooks?\b"
+    r"|\bhooks?\s+(?:are\s+|is\s+)?not\s+(?:required|permitted|used)\b", re.I)
+# A clause about another bar or about hardware: its hook is not the spiral's.
+_OTHER_BAR_RE = re.compile(
+    r"\b(?:vert(?:ical)?s?|longitudinals?|dowels?|anchors?|rods?|bolts?|[jl]-?bars?|ties?|stirrups?)\b", re.I)
+# ...unless the clause ties the hook to the spiral's ends explicitly.
+_SPIRAL_END_RE = re.compile(r"\bends?\s+of\s+(?:the\s+)?spiral\b|\bspiral\s+(?:ends?|(?:shall\s+)?terminat)", re.I)
+_CLAUSE_SPLIT_RE = re.compile(r"[;\n,]|\s[-\u2013]\s")
 
 
-def spiral_end_hook_ambiguity(texts: List[str]) -> Optional[Dict[str, Any]]:
+def spiral_end_hook_ambiguity(texts: Sequence[str], own: Sequence[str] = ()) -> Optional[Dict[str, Any]]:
     """UNRESOLVED ``spiral_end_hook`` ambiguity when drawing text prints a hook on
     the spiral's ends, else None.
 
-    A clause qualifies when it names both a hook and the spiral ("135° SEISMIC
-    HOOKS AT END OF SPIRAL"), and does not say the hook is absent. A hook on
-    another bar ("J-HOOK AT BOTTOM OF VERTICAL REBAR") is not the spiral's.
+    ``texts`` are general drawing text (notes, callout evidence); one counts only
+    when it is about the spiral (names it anywhere). ``own`` is the spiral's own
+    callout text (its ``rings[]`` verbatim), which needs no "spiral" word.
+    Within such a text, a clause qualifies when it names a hook that is not
+    negated ("NO HOOKS", "IN LIEU OF HOOKS") and does not belong to another bar
+    or hardware ("#5 VERT W/ 90° HOOK ... INSIDE SPIRAL", "ANCHOR RODS W/
+    HOOK"), unless the clause ties it to the spiral's ends explicitly.
 
     The Classic Circular Cage engine builds a spiral from pitch turns plus
     finishing turns only, so a printed end hook makes its length short of the
@@ -211,13 +225,19 @@ def spiral_end_hook_ambiguity(texts: List[str]) -> Optional[Dict[str, Any]]:
     (``printed_bend_not_modelled``). No hook length is derived here. Callers
     pass drawing text only, never the model's ``distribution`` paraphrase.
     """
-    for txt in texts:
-        for clause in re.split(r"[;\n]|,(?=\s*\d)", str(txt or "")):
+    candidates = [(str(t or ""), True) for t in own] + [(str(t or ""), False) for t in texts]
+    for txt, is_own in candidates:
+        if not (is_own or _SPIRAL_RE.search(txt)):
+            continue
+        for clause in _CLAUSE_SPLIT_RE.split(txt):
             c = clause.strip()
-            if c and _HOOK_RE.search(c) and _SPIRAL_RE.search(c) and not _NO_HOOK_RE.search(c):
-                return {"field": "spiral_end_hook", "class": "UNRESOLVED", "affects": ["rings"],
-                        "why": f"drawing prints an end hook on the spiral (\"{c}\") but the cage engine "
-                               f"builds the spiral from turns only; hook tail not modelled — detail the hook"}
+            if not c or not _HOOK_RE.search(c) or _NO_HOOK_RE.search(c):
+                continue
+            if _OTHER_BAR_RE.search(c) and not _SPIRAL_END_RE.search(c):
+                continue
+            return {"field": "spiral_end_hook", "class": "UNRESOLVED", "affects": ["rings"],
+                    "why": f"drawing prints an end hook on the spiral (\"{txt.strip()}\") but the cage engine "
+                           f"builds the spiral from turns only; hook tail not modelled — detail the hook"}
     return None
 
 
@@ -396,8 +416,9 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         # the engine's company default of 2 with the reason "not stated".
         # The model's `distribution` paraphrase is never a source. Every stated
         # value must agree; a conflict is left unset and flagged.
-        texts = [notes_txt] + [str(e.get("verbatim") or "") for e in (params.get("rings") or [])
-                               if isinstance(e, dict)]
+        ring_verbs = [str(e.get("verbatim") or "") for e in (params.get("rings") or [])
+                      if isinstance(e, dict)]
+        texts = [notes_txt] + ring_verbs
         found = sorted({t for t in (_turns_value(m.group(1)) for txt in texts if txt
                                     for m in _TURNS_RE.finditer(txt)) if t is not None and t > 0})
         if len(found) == 1:
@@ -410,7 +431,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                        + ", ".join(f"{t:g}" for t in found)})
         # A printed end hook on the spiral (same sources as the turns, each note
         # on its own so one note's "NO ..." never negates another's hook).
-        hook = spiral_end_hook_ambiguity([str(n) for n in (params.get("notes") or []) if n] + texts[1:])
+        hook = spiral_end_hook_ambiguity([str(n) for n in (params.get("notes") or []) if n], own=ring_verbs)
         if hook:
             out.setdefault("_ambiguities", []).append(hook)
     # Explicit clearance fields (drawing dimensions) → OBSERVED. Engine field

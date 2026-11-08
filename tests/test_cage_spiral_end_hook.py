@@ -179,3 +179,66 @@ def test_rectangular_cages_are_untouched():
               "notes": [HOOK_NOTE]}
     out = _rect_cage_extras(params)
     assert not [a for a in out.get("_ambiguities") or [] if a.get("field") == "spiral_end_hook"]
+
+
+# ── review findings on PR #19 ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("text", [
+    '#4 SPIRAL @ 3" PITCH, 135° HOOKS EACH END',                  # comma before the hook clause
+    'NO.4 SPIRAL @ 3" W/ 135° HOOKS AT ENDS',                     # "NO." is a bar-size abbreviation
+    "NO SPLICES IN SPIRAL - PROVIDE 135° HOOKS AT EACH END",      # the "NO" governs splices, not hooks
+    "SPIRAL WITHOUT LAP SPLICES, 135 DEG HOOK EACH END OF SPIRAL",
+])
+def test_hook_tied_to_the_spiral_is_read(text):
+    from src.param_solver_bridge import spiral_end_hook_ambiguity
+    assert spiral_end_hook_ambiguity([text])
+
+
+@pytest.mark.parametrize("text", [
+    '#5 VERT W/ STD 90° HOOK AT BOTTOM, TIED INSIDE SPIRAL',      # the verticals' hook
+    "ANCHOR RODS W/ 90° HOOK, CENTERED IN SPIRAL",                # hardware, not rebar
+    "SPIRAL #4 @ 3\", NO 135° HOOKS",
+])
+def test_hook_on_another_bar_or_negated_is_not_the_spirals(text):
+    from src.param_solver_bridge import spiral_end_hook_ambiguity
+    assert spiral_end_hook_ambiguity([text]) is None
+
+
+def test_spirals_own_callout_needs_no_spiral_word():
+    """The ring entry of a spiral cage IS the spiral: its hook clause counts."""
+    p = copy.deepcopy(json.loads(G06.read_text())["cage_params"])
+    p["rings"][0]["verbatim"] = '#4 @ 3" PITCH; 135° HOOKS EACH END'
+    p["notes"] = ["SPIRAL REINFORCEMENT"]
+    out = _cage_extras(p)
+    assert out["transverse_type"] == "Spiral"
+    assert [a for a in out.get("_ambiguities") or [] if a["field"] == "spiral_end_hook"]
+
+
+def test_vertical_hook_callout_does_not_withhold_the_spiral():
+    def vertical_hook(s):
+        _strip_hook_text(s)
+        s["rebar_callouts"][0]["evidence_text"] = "#4 VERT W/ STD 90° HOOK AT BOTTOM, TIED INSIDE SPIRAL"
+    sp = _g06(vertical_hook)["400"]
+    assert sp.classic_engine_row["fabrication_withheld"] is None
+
+
+def test_schema_fallback_route_reads_the_callout_evidence_too():
+    """Same read reaching the engine through the opt-in schema extraction."""
+    s = copy.deepcopy(json.loads(G06.read_text()))
+    params = copy.deepcopy(s.pop("cage_params"))
+    params.pop("archetype", None)
+    params["notes"] = [n for n in params["notes"] if "hook" not in n.lower()]
+    s["structure_label"] = "Drilled pier cage"
+    stub = lambda _s, _a: {"params": copy.deepcopy(params), "problems": [], "conflicts": [], "needs_review": False}
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.parametric_dispatcher import apply_parametric_solvers
+    from src.rebar_calculator import generate_full_barlist
+    logging.disable(logging.WARNING)
+    try:
+        out = apply_parametric_solvers({"structures": [s]}, None, param_extractor=stub)
+        rows = convert_barlist_to_records(generate_full_barlist(out), "t", 1)
+    finally:
+        logging.disable(logging.NOTSET)
+    sp = _spiral(rows)
+    assert HOOK_NOTE in s["rebar_callouts"][1]["evidence_text"]
+    assert sp.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_hook"

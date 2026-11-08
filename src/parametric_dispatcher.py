@@ -829,6 +829,8 @@ def apply_parametric_solvers(
                             struct["needs_review"] = True
                         if hint[0] in _CAGE_ARCHETYPE_PLANS.values() and isinstance(px.get("params"), dict):
                             cage_plan = hint[0]
+                            if isinstance(solver_dims, dict):
+                                _spiral_hook_from_callouts(solver_dims, struct)
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
                             if cage_blocking:
                                 struct["param_extraction"]["problems"] += cage_blocking
