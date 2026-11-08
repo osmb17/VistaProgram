@@ -6,6 +6,10 @@ from the job's recorded responses, by call context and order, and any other mode
 raises. The test first checks the local call sequence equals production's, so the control
 flow (region split, per-region invocations, whole-page recovery) is production's.
 
+Answers are keyed by (invocation, context); an invocation starts at each page_map call. Local
+may skip a call production made only when production's answer was empty (upload 222435: a
+legend-rows call answered {"legend_rows": []}); every non-empty answer must be consumed.
+
 Before the page-level cage pass, PRO v22 gave: upload 211409 -> 3 refusals + 4 rows (4 #6
 twice, 3 + 6 #3, a cut-ready 5-6); upload 200834 -> 3 refusals + 0 rows.
 """
@@ -21,36 +25,42 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path("/Users/osmb/VistaSteel/_private_benchmark/p0_ucsb_2026-11-08")
+_V23 = _ROOT / "job_v23/CN_20261108_222435_14_Foot_Pole_Base_Detail_-_Ground_Box_Detail_1"
 _JOBS = {"upload_211409": _ROOT / "job_v21/CN_20261108_211409_14_Foot_Pole_Base_Detail_-_Ground_Box_Detail_1",
          "upload_200834": _ROOT / "job/CN_20261108_200834_14_Foot_Pole_Base_Detail_-_Ground_Box_Detail_1"}
 
 
-@pytest.mark.parametrize("name", sorted(_JOBS))
-def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, monkeypatch):
-    job = _JOBS[name]
+_EMPTY = (None, {}, {"legend_rows": []}, {"structures": []})
+
+
+def _replay(job, tmp_path, monkeypatch):
+    """Run src.cli on the job's PDF, answering every model call from its recording."""
     pdfs = list(job.glob("*.pdf"))
     if not job.exists() or not pdfs:
         pytest.skip("private production job not present")
     import src.llm_claude as LC
 
-    recorded, prod_seq, local_seq = defaultdict(deque), [], []
+    recorded, prod_seq, local_seq, inv = defaultdict(deque), [], [], [0]
+    n = 0
     for d in sorted(glob.glob(str(job / "debug/calls/*"))):
         ctx = json.loads(Path(d, "request.json").read_text())["context"]
+        n += ctx.startswith("page_map")
         prod_seq.append(ctx)
         rp = Path(d, "response_parsed.json")
-        recorded[ctx].append(json.loads(rp.read_text()) if rp.exists() else None)
+        recorded[(n, ctx)].append(json.loads(rp.read_text()) if rp.exists() else None)
     orig_call = LC.ClaudeExtractor._call
 
     def _call(self, prompt, image, max_tokens, context=""):
         local_seq.append(context)
-        self._replay_context = context
+        inv[0] += context.startswith("page_map")
+        self._replay_context = (inv[0], context)
         return orig_call(self, prompt, image, max_tokens, context=context)
 
     def _cache(self, cache_path):
-        ctx = getattr(self, "_replay_context", None)
-        assert recorded[ctx], f"replay miss for {ctx!r}"
-        data = recorded[ctx].popleft()
-        assert data is not None, f"production call {ctx!r} had no parsed response"
+        key = getattr(self, "_replay_context", None)
+        assert recorded[key], f"replay miss for {key!r}"
+        data = recorded[key].popleft()
+        assert data is not None, f"production call {key!r} had no parsed response"
         return {"data": json.loads(json.dumps(data)), "stop_reason": "end_turn"}
 
     def _no_network(self, *a, **k):
@@ -73,10 +83,18 @@ def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, m
     except SystemExit:
         pass
 
-    assert local_seq == prod_seq, "local control flow differs from production; the replay would not be faithful"
+    left = {k: [d for d in v if d not in _EMPTY] for k, v in recorded.items()}
+    assert not {k: v for k, v in left.items() if v}, "a non-empty production answer was not replayed"
+    assert [c for c in local_seq if c in prod_seq] == local_seq and len(local_seq) <= len(prod_seq)
     items = json.loads((out / "engine_review.json").read_text()) if (out / "engine_review.json").exists() else []
+    rows = list(csv.DictReader((out / "barlist.csv").open())) if (out / "barlist.csv").exists() else []
+    return items, rows
+
+
+@pytest.mark.parametrize("name", sorted(_JOBS))
+def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, monkeypatch):
+    items, rows = _replay(_JOBS[name], tmp_path, monkeypatch)
     assert [it for it in items if str(it.get("plan_code") or "").startswith("CAGE")] == []
-    rows = list(csv.DictReader((out / "barlist.csv").open()))
     assert sorted((r["BarSize"], r["Quantity"]) for r in rows) == [("#3", "7"), ("#4", "2"), ("#6", "4")]
     assert {r["StructureRef"] for r in rows} == {"Detail B"}
     for r in rows:
@@ -85,3 +103,17 @@ def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, m
     assert ties["BendChartType"] == "T13" and "ring_lap_unconfirmed" in ties["NeedsReviewReason"]
     verts = next(r for r in rows if r["BarSize"] == "#6")
     assert "unverified_dimension" in verts["NeedsReviewReason"] and '66"' in verts["NeedsReviewReason"]
+
+
+def test_v23_upload_detail_letter_only_on_callout_reads_is_one_withheld_cage(tmp_path, monkeypatch):
+    """PRO v23, upload 222435: cage_params only on unlabelled reads, "B" only on callout reads.
+    v23 shipped 6 generic rows (4 #6 twice with a 5'-6" length) beside a refused section.
+    No cage read has a readable diameter, so the one cage "Detail B" refuses, every family
+    withheld for review, and no row reaches the barlist."""
+    items, rows = _replay(_V23, tmp_path, monkeypatch)
+    cages = [it for it in items if str(it.get("plan_code") or "").startswith("CAGE")]
+    assert [(it["structure_ref"], it["status"]) for it in cages] == [("Detail B", "ENGINE_REFUSED")]
+    assert "hole_diameter_ft" in cages[0]["reason"]
+    held = {(c["bar_size"], c.get("quantity")) for c in cages[0]["withheld_callouts"]}
+    assert ("#6", 4) in held and any(size == "#3" for size, _ in held)
+    assert rows == []
