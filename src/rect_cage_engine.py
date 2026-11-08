@@ -62,6 +62,7 @@ DIMENSION_FIELDS = ("section_width_in", "section_depth_in", "cage_length_ft", "t
                     "cover_in", "tie_spacing_in", "tie_ear_in")
 
 _LONGS, _TIES, _BRACES = "rule_rect_cage_longs", "rule_rect_cage_ties", "rule_rect_cage_braces"
+_ROLE_RULES = {"longs": _LONGS, "verts": _LONGS, "ties": _TIES, "braces": _BRACES}
 
 # Dimensions each row's cut length is built from (Classic Rectangular Cage rules):
 # longs = cage length less the end clears (+ an end hook leg); closed ties = the
@@ -184,9 +185,11 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 
     for amb in dims.pop("_ambiguities", None) or []:
         cls = str(amb.get("class") or UNRESOLVED).upper()
+        # Bridge role names ("longs", "ties") → rule names; rule names pass through.
+        affects = [_ROLE_RULES.get(a, a) for a in (amb.get("affects") or [_TIES])]
         assumptions.append({"field": amb.get("field"), "value": inputs.get(amb.get("field")),
                             "class": cls if cls in PROVENANCE_CLASSES else UNRESOLVED,
-                            "affects": list(amb.get("affects") or [_TIES]), "why": amb.get("why")})
+                            "affects": affects, "why": amb.get("why")})
 
     # Missing governing detail: before the dimension-authority reasons, so each
     # row's engine reasons keep their order ahead of everything appended later.
@@ -206,9 +209,12 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + f"): {r['why']}"})
 
     summary = gate_approval(summarize(authority), missing_details)
-    return {"contract_version": CONTRACT_VERSION, "dimension_authority": summary, "plan_code": PLAN_CODE,
-            "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
-            "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
+    contract = {"contract_version": CONTRACT_VERSION, "dimension_authority": summary, "plan_code": PLAN_CODE,
+                "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
+                "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
+    from src.cage_engine import attach_dropped_families
+    attach_dropped_families(contract, dims)
+    return contract
 
 
 def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -239,6 +245,8 @@ def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
             callout["needs_review"] = True
             callout["needs_review_reason"] = " | ".join(payload["review_reasons"])
         out.append(callout)
+    from src.cage_engine import insert_dropped_families
+    insert_dropped_families(out, contract, warnings, _ROLE_RULES)
     return out
 
 

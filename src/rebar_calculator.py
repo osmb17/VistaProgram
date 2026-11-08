@@ -4141,6 +4141,11 @@ def _withheld_estimate_basis(withheld: Dict[str, Any], shape: str) -> str:
         # PR #17: the ring/tie note could not be read, so no count or length was built.
         return ("not made: the drawing's tie note is unreadable or contradictory, so the ring count, "
                 "spacing and length are open until the note is confirmed")
+    if token == "family_not_modelled":
+        # Cage family completeness: a second family the engine cannot build (no
+        # length at all), or an engine row read from a mix of families.
+        return ("the engine length for ONE bar family; the drawing calls another family the engine does not "
+                "carry, so this row's count, size or spacing may change once each family is detailed")
     if token == "ring_lap_unconfirmed":
         # PR #11: no lap stated on the drawing and no verified shop rule.
         return ("the engine's provisional ring length with its placeholder lap; the lap is not stated "

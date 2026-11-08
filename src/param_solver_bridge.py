@@ -294,6 +294,193 @@ def _dim_in(raw: Any) -> Optional[float]:
     return normalize_dim(raw)
 
 
+# ── Family completeness (2026-11-07) ─────────────────────────────────────────
+# Both Classic cage engines carry ONE vertical group and ONE transverse type.
+# A second family the drawing calls (another vertical size, another ring size,
+# a spiral plus hoops, rectangular cross-ties) has no engine input, and used to
+# vanish while the rows that did run shipped cut-ready. These readers find such
+# families in the verbatim drawing text (never Vision's paraphrase) so the
+# contract keeps each one as its own withheld row (cage_engine.
+# unmodelled_family_callout). Nothing here makes a count, size or length up:
+# the count is the one printed before the family's own size, or open.
+_SIZE_TOKEN_RE = re.compile(r"#\s*(\d{1,2})\b")
+_COUNTED_SIZE_RE = re.compile(r"\(?\b(\d{1,3})\)?\s*[-–]?\s*#\s*(\d{1,2})\b")
+_TRANSVERSE_WORD_RE = re.compile(r"\b(?:ties?|rings?|hoops?|stirrups?|spirals?|cross[\s-]*ties?|crossties?)\b", re.I)
+_CROSS_TIE_RE = re.compile(r"\bcross[\s-]*ties?\b|\bcrossties?\b|\b(?:intermediate|interior|inner)\s+ties?\b", re.I)
+_CLAUSE_SPLIT_RE = re.compile(r"[;,\n]")
+
+
+def _bar_size(raw: Any) -> str:
+    """'#5', '# 5', '#05' → '#5'; anything without a #-size → ''."""
+    m = _SIZE_TOKEN_RE.search(str(raw or ""))
+    return f"#{int(m.group(1))}" if m else ""
+
+
+def _entries(arr: Any) -> List[Dict[str, Any]]:
+    return [e for e in (arr or []) if isinstance(e, dict)] if isinstance(arr, list) else []
+
+
+def _family(role: str, kind: str, size: str, qty: Optional[int], evidence: str, why: str) -> Dict[str, Any]:
+    return {"role": role, "kind": kind, "bar_size": size, "quantity": qty,
+            "evidence": evidence.strip(), "why": why}
+
+
+def _extra_bar_families(entries: List[Dict[str, Any]], role: str) -> Tuple[List[Dict[str, Any]], bool]:
+    """
+    Vertical / longitudinal families beyond the one the engine runs.
+
+    Returns (families, shared_count). The engine runs ``entries[0]``'s size and
+    its stated count. A further family is
+      * another entry with a different bar size ("(8) #6 VERT ALTERNATE"), or
+      * another #-size inside the first callout's own clauses
+        ("(4) #8 CORNER + (6) #6 FACE BARS", "(10) #8 & #6 VERTS").
+    Clauses that name transverse steel ("..., #3 CLOSED TIES @ 6\"") are not
+    vertical text and are skipped. ``shared_count`` is True when a further
+    size has no count printed before it in the same clause as the engine's
+    count: the printed count may cover both sizes, so the engine's row is not
+    a safe count either.
+    """
+    if not entries:
+        return [], False
+    first = entries[0]
+    primary = _bar_size(first.get("bar_size")) or _bar_size(first.get("verbatim"))
+    found: Dict[str, Dict[str, Any]] = {}
+    shared = False
+    for e in entries[1:]:
+        size = _bar_size(e.get("bar_size")) or _bar_size(e.get("verbatim"))
+        if size and size != primary and size not in found:
+            text = str(e.get("verbatim") or e.get("bar_size") or "")
+            found[size] = _family(role, "bar", size, _stated_count(e), text,
+                                  f"the drawing calls a second {role} size ({size}) the engine does not carry")
+    for clause in _CLAUSE_SPLIT_RE.split(str(first.get("verbatim") or "")):
+        if _TRANSVERSE_WORD_RE.search(clause):
+            continue
+        counted = {f"#{int(m.group(2))}": int(m.group(1)) for m in _COUNTED_SIZE_RE.finditer(clause)}
+        for m in _SIZE_TOKEN_RE.finditer(clause):
+            size = f"#{int(m.group(1))}"
+            if size == primary or size in found:
+                continue
+            qty = counted.get(size)
+            if qty is None and primary in counted:
+                shared = True
+            found[size] = _family(role, "bar", size, qty, clause,
+                                  f"the {role} callout names a second bar size ({size}) the engine does not carry")
+    return list(found.values()), shared
+
+
+def _extra_ring_families(entries: List[Dict[str, Any]], spiral: bool, primary: str) -> List[Dict[str, Any]]:
+    """
+    Circular transverse families beyond the one the engine runs: a spiral next
+    to hoops/ties, or rings of another bar size. ``spiral`` / ``primary`` are
+    the transverse type and ring size the engine runs. Same-size tie notes
+    (a counted top band plus a spacing) are ONE family and are not listed.
+    A spiral's count is never taken from text (it is one continuous bar).
+    """
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for e in entries:
+        text = str(e.get("verbatim") or "")
+        kind = "spiral" if _SPIRAL_RE.search(text) else "ring"
+        size = _bar_size(e.get("bar_size")) or _bar_size(text)
+        if kind == ("spiral" if spiral else "ring") and (not size or not primary or size == primary):
+            continue
+        groups.setdefault((kind, size), []).append(e)
+    out = []
+    for (kind, size), es in groups.items():
+        qty = _stated_count(es[0]) if kind == "ring" and len(es) == 1 else None
+        words = "a spiral" if kind == "spiral" else f"{size or 'other'} rings/hoops"
+        out.append(_family("rings", kind, size, qty, " ; ".join(str(e.get("verbatim") or "") for e in es),
+                           f"the drawing also calls {words}; the engine runs one transverse family "
+                           f"({'spiral' if spiral else 'rings'} {primary or ''}) per cage"))
+    return out
+
+
+def _extra_tie_families(params: Dict[str, Any], primary: str) -> Tuple[List[Dict[str, Any]], bool]:
+    """
+    Rectangular transverse families beyond the closed tie the engine runs.
+
+    Returns (families, mixes_ties). Cross-ties / intermediate ties (a tie entry,
+    a clause of the tie callout, or a printed note with its own #-size) are a
+    family of their own and leave the closed-tie row standing. Another tie
+    entry of a different size that is not a cross-tie means the closed-tie
+    reading itself mixes two families (``mixes_ties``).
+    """
+    entries = _entries(params.get("ties"))
+    found: List[Dict[str, Any]] = []
+    mixes = False
+    seen = set()
+
+    def add(size: str, qty: Optional[int], text: str, why: str) -> None:
+        key = (size, re.sub(r"\s+", " ", text.strip().upper()))
+        if key not in seen:
+            seen.add(key)
+            found.append(_family("ties", "cross_tie", size, qty, text, why))
+
+    for i, e in enumerate(entries):
+        text = str(e.get("verbatim") or "")
+        if i and _CROSS_TIE_RE.search(text):
+            add(_bar_size(e.get("bar_size")) or _bar_size(text) or primary, _stated_count(e), text,
+                "cross-ties are drawn; the engine builds the closed perimeter tie only")
+            continue
+        if i:
+            size = _bar_size(e.get("bar_size")) or _bar_size(text)
+            if size and primary and size != primary:
+                mixes = True
+                found.append(_family("ties", "tie", size, _stated_count(e), text,
+                                     f"a second tie size ({size}) is called; the engine runs one tie family"))
+            continue
+        for clause in _CLAUSE_SPLIT_RE.split(text):
+            if _CROSS_TIE_RE.search(clause):
+                size = _bar_size(clause)
+                add(size or primary, None, clause,
+                    "the tie callout also calls cross-ties; the engine builds the closed perimeter tie only"
+                    + ("" if size else f" (size {primary} is the callout's own; confirm)"))
+    for note in params.get("notes") or []:
+        t = str(note or "")
+        if _CROSS_TIE_RE.search(t) and _bar_size(t):
+            add(_bar_size(t), None, t, "a drawing note calls cross-ties; the engine builds the closed perimeter tie only")
+    return found, mixes
+
+
+# A printed hook on the longitudinal bars ("(4) #4 Vert. Bars w/ 8\" Hooks").
+_HOOK_LEN_RE = re.compile(
+    r"((?:\d+\s*'\s*-?\s*)?\d+(?:\.\d+)?(?:\s+\d/\d)?\s*(?:\"|in\b\.?|inch(?:es)?\b))\s*"
+    r"(?:(?:std|standard)\.?\s*|\d{2,3}\s*(?:°|deg\.?)\s*)?(?:hooks?|hk)\b", re.I)
+_HOOK_WORD_RE = re.compile(r"\bhook|\b(?:J|L)-?\s*BARS?\b", re.I)
+_HOOK_NEGATED_RE = re.compile(r"\b(?:no|without|w/o|not)\b[\s\w-]{0,12}\bhooks?\b", re.I)
+
+
+def _printed_long_hook(entries: List[Dict[str, Any]]) -> Optional[Tuple[str, Optional[float]]]:
+    """(callout text, printed hook length in inches or None) when the drawing
+    prints a hook on the longitudinal bars; None when it prints none (or says
+    "NO HOOKS"). Only verbatim drawing text counts."""
+    for e in entries:
+        text = str(e.get("verbatim") or "")
+        if not _HOOK_WORD_RE.search(text) or _HOOK_NEGATED_RE.search(text):
+            continue
+        m = _HOOK_LEN_RE.search(text)
+        return text.strip(), (_dim_in(m.group(1)) if m else None)
+    return None
+
+
+FAMILY_AMBIGUITY_FIELDS = {"verts": "vertical_family", "longs": "vertical_family",
+                           "rings": "transverse_family", "ties": "transverse_family"}
+
+
+def _record_families(out: Dict[str, Any], families: List[Dict[str, Any]], withhold: Optional[str]) -> None:
+    """Carry dropped families to the contract (``_dropped_families``), and, when
+    the engine's own row of ``withhold`` role was read from the mix, an
+    UNRESOLVED ambiguity that withholds that row (cage_engine.fabrication_withheld)."""
+    if not families:
+        return
+    out.setdefault("_dropped_families", []).extend(families)
+    if withhold:
+        quoted = "; ".join(f"\"{f['evidence']}\"" for f in families)
+        out.setdefault("_ambiguities", []).append({
+            "field": FAMILY_AMBIGUITY_FIELDS[withhold], "class": "UNRESOLVED", "affects": [withhold],
+            "why": f"this row was read from a callout that also names another bar family ({quoted}); "
+                   f"its count, size or spacing may belong to both — the engine carries one family"})
+
+
 def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nested reads for the drilled-shaft cage → Classic Circular Cage contract
@@ -484,6 +671,13 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         if od and hole and hole > od:
             out["cover_in"] = round((hole - od) / 2.0, 2)
             prov["cover_in"] = "INFERRED"   # (hole − stated ring OD) / 2
+    verts_fams, shared = _extra_bar_families(_entries(params.get("vertical_bars")), "verts")
+    ring_fams = _extra_ring_families(_entries(params.get("rings")), out.get("transverse_type") == "Spiral",
+                                     str(out.get("ring_bar_size") or ""))
+    # Any second transverse family means the engine's one ring/spiral row was
+    # placed from a mix of notes (P4c: 59 hoops @ 4" over the whole cage).
+    _record_families(out, verts_fams, "verts" if shared else None)
+    _record_families(out, ring_fams, "rings" if ring_fams else None)
     _apply_deferrals(params, out, prov, _CIRC_DEFERRED)
     out["_provenance"] = prov
     return out
@@ -608,6 +802,23 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             count = int(m.group(1)) if m else None
         if count is not None:
             out["long_count"], prov["long_count"] = count, "OBSERVED"
+    hook = _printed_long_hook(_entries(params.get("longitudinal_bars")))
+    if hook:
+        text, length = hook
+        if length is not None and 0 < length <= 48:
+            # The engine builds the drawn hook as one 90° end leg of that length
+            # (rule_rect_cage_longs). Whether the printed length is the hook tail
+            # or the out-to-out leg is not established (a pedestal sheet lists the
+            # bar as 2-2 beside a drawn 8" hook), so it runs UNRESOLVED: the shape
+            # is right, the cut waits.
+            out["long_hook_in"], prov["long_hook_in"] = round(length, 2), "UNRESOLVED"
+            out.setdefault("_evidence", {})["long_hook_in"] = (
+                f"drawing prints \"{text}\"; whether {length:g}\" is the hook tail or the out-to-out leg "
+                f"is not established")
+        else:
+            ambig.append({"field": "vertical_end_hook", "class": "UNRESOLVED", "affects": ["longs"],
+                          "why": f"drawing specifies a hooked long bar (\"{text}\") with no usable hook length; "
+                                 f"the engine builds it straight — detail the hook"})
     ties = _first_mat(params.get("ties"))
     if ties:
         size = str(ties.get("bar_size") or "").strip()
@@ -654,11 +865,15 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             if cov is not None and 1.5 <= cov <= 4.0:
                 out["cover_in"], prov["cover_in"] = round(cov, 2), "INFERRED"
                 break
+    long_fams, shared = _extra_bar_families(_entries(params.get("longitudinal_bars")), "longs")
+    tie_fams, mixes = _extra_tie_families(params, str(out.get("tie_bar_size") or ""))
+    _record_families(out, long_fams, "longs" if shared else None)
+    _record_families(out, tie_fams, "ties" if mixes else None)
     # "FOR ... HOOKS, LAPS, AND COVER, SEE (1/S3.1)": the facts live on a
     # referenced detail; see _apply_deferrals.
     _apply_deferrals(params, out, prov, _RECT_DEFERRED)
-    if ambig:
-        out["_ambiguities"] = ambig
+    if ambig or out.get("_ambiguities"):
+        out["_ambiguities"] = ambig + list(out.get("_ambiguities") or [])
     out["_provenance"] = prov
     return out
 
