@@ -734,7 +734,12 @@ def apply_parametric_solvers(
             # same bridge → dimension_authority resolver. Without this, cage
             # dims were reduced to headwall keys (D_in/H_in/L_ft) and their
             # verbatim text and authority were dropped here.
-            solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(struct["cage_params"])
+            cage_params = struct["cage_params"]
+            if not str(cage_params.get("structure_label") or "").strip():
+                # The bridge scopes cover notes by the structure's components; a
+                # cage read without its own label uses the structure's label.
+                cage_params = {**cage_params, "structure_label": structure_label}
+            solver_dims, direct_plan_code, cage_info = _cage_params_to_dims(cage_params)
             struct["cage_params_extraction"] = cage_info
             cage_plan = direct_plan_code
             cage_blocking = list(cage_info.get("blocking") or [])
