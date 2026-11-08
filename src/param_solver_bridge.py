@@ -807,6 +807,60 @@ def _unmodelled_tie_note(entries: List[Dict[str, Any]]) -> Tuple[List[str], bool
     return reasons, banded
 
 
+# ── Cover notes belong to a component (2026-11-08, AGHS pedestal) ─────────────
+# An isolated-pad detail prints "3\" Cover" once, at the footing's bottom; the
+# pedestal cage above it has no cover dimension. Read as the cage's cover, that
+# footing note sized the pedestal ties (10" - 2x3" = 4" legs) and shipped them
+# cut-ready. A note names the cage only when its words do; a bare note is the
+# cage's only when the drawing shows no other concrete component.
+_OTHER_COMPONENT_RE = re.compile(r"\b(?:footings?|ftg\.?|pads?|mats?|slabs?|grade\s+beams?|base\s+plates?|walls?)\b", re.I)
+_CAGE_COMPONENT_RE = re.compile(r"\b(?:pedestals?|piers?|columns?|cages?|ties?|stirrups?|hoops?|verts?|vertical|"
+                                r"longitudinal|longs?|caissons?|shafts?)\b", re.I)
+_COMPOSITE_LABEL_RE = re.compile(r"\b(?:footings?|ftg\.?|pads?|mats?|slabs?|foundations?)\b", re.I)
+
+
+def _cover_from_notes(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[str, str]) -> None:
+    """Side cover for the rectangular cage from a cover NOTE (no explicit side_cover).
+
+    * a note naming the top or bottom is a clearance, not side cover: skipped;
+    * a note naming another component (footing, pad, mat, slab, wall) is that
+      component's cover: never the cage's. Recorded as UNRESOLVED evidence so
+      the tie cut is withheld rather than built on the engine default in silence;
+    * a note naming the cage (pedestal, pier, ties, stirrups ...) applies, INFERRED;
+    * a bare note applies, INFERRED, only when the structure is a single
+      component. When the label shows a footing/pad as well as the cage, which
+      component the note covers is not stated: UNRESOLVED, quoted.
+    Nothing is read from the model's prose; only the drawing text of the note and
+    the structure label. An explicitly supplied side_cover never reaches here.
+    """
+    label = str(params.get("structure_label") or "")
+    composite = bool(_COMPOSITE_LABEL_RE.search(label)) and bool(_CAGE_COMPONENT_RE.search(label))
+    for note in params.get("cover_notes") or []:
+        t = str(note or "")
+        cov = _dim_in(t)
+        if cov is None or not (1.5 <= cov <= 4.0):
+            continue
+        if _OTHER_COMPONENT_RE.search(t) and not _CAGE_COMPONENT_RE.search(t):
+            # (checked before the top/bottom skip: "3\" cover at bottom of footing"
+            # is the footing's cover, and the cage's cover stays unstated)
+            prov["cover_in"] = "UNRESOLVED"
+            out.setdefault("_evidence", {})["cover_in"] = (
+                f"cover note \"{t.strip()}\" names another component, not the cage ties; the cage's own "
+                f"cover is not stated — engine default runs, tie cut withheld")
+            return
+        if re.search(r"\b(top|bot|bottom)\b", t, re.I):
+            continue                                    # a clearance, not side cover
+        if composite and not _CAGE_COMPONENT_RE.search(t):
+            prov["cover_in"] = "UNRESOLVED"
+            out.setdefault("_evidence", {})["cover_in"] = (
+                f"cover note \"{t.strip()}\" is printed once on a drawing with a footing and a cage "
+                f"(\"{label.strip()}\"); which component it covers is not stated — engine default runs, "
+                f"tie cut withheld")
+            return
+        out["cover_in"], prov["cover_in"] = round(cov, 2), "INFERRED"
+        return
+
+
 def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nested reads for the rectangular cage → Classic Rectangular Cage contract
@@ -891,13 +945,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         out[key], prov[key] = round(val, 2), "OBSERVED"
         _record_authority(out, key, raw)
     if "cover_in" not in out and prov.get("cover_in") != "UNRESOLVED":
-        for note in params.get("cover_notes") or []:
-            if re.search(r"\b(top|bot|bottom)\b", str(note), re.I):
-                continue
-            cov = _dim_in(note)
-            if cov is not None and 1.5 <= cov <= 4.0:
-                out["cover_in"], prov["cover_in"] = round(cov, 2), "INFERRED"
-                break
+        _cover_from_notes(params, out, prov)
     long_fams, shared = _extra_bar_families(_entries(params.get("longitudinal_bars")), "longs")
     tie_fams, mixes = _extra_tie_families(params, str(out.get("tie_bar_size") or ""))
     _record_families(out, long_fams, "longs" if shared else None)
