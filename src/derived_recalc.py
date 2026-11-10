@@ -231,9 +231,14 @@ UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
 # FAMILY_NOT_MODELLED_TOKEN (cage family completeness): a second bar family the
 # engine cannot build, or an engine row read from a mix of families. A revised
 # length does not split the families, so it stays withheld.
+# ENGINEERING_CONFLICT_TOKEN (src/cage_investigator.py): a sanity check found the row's
+# geometry impossible or its evidence in conflict; acknowledging the question does not
+# answer it, so the cut stays withheld.
+ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
 WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
                               RING_LAP_UNCONFIRMED_TOKEN, UNVERIFIED_DIMENSION_TOKEN,
-                              TRANSVERSE_UNRESOLVED_TOKEN, FAMILY_NOT_MODELLED_TOKEN)
+                              TRANSVERSE_UNRESOLVED_TOKEN, FAMILY_NOT_MODELLED_TOKEN,
+                              ENGINEERING_CONFLICT_TOKEN)
 
 
 def _cut_length_withheld(row: Dict[str, Any]) -> bool:
