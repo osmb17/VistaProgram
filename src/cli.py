@@ -304,6 +304,26 @@ def main():
     st.add_argument("--out", required=True, help="Output directory for the combined barlist HTML")
     st.add_argument("--job-id", default="", help="Label for the combined job (e.g. job name or plan set name)")
 
+    bm = sub.add_parser("benchmark", help="Compare vision models (Claude / OpenAI / Gemini / ...) on the same cases")
+    bm.add_argument("--models", nargs="*", default=[],
+                    help="Model specs: anthropic:claude-sonnet-4-6 openai:gpt-5.1 gemini:gemini-2.5-pro glm:glm-4.6v")
+    bm.add_argument("--gold-dir", default="", help="Gold suite folder (input PDFs + expected PDFs/.gold.csv)")
+    bm.add_argument("--manifest", default="", help="Manifest CSV; defaults to <gold-dir>/pair_manifest.csv")
+    bm.add_argument("--pair-status", default="confirmed")
+    bm.add_argument("--job", action="append", default=[],
+                    help="Saved job folder (its PDF + debug/calls), optionally PATH@1,2 for pages. Repeatable.")
+    bm.add_argument("--max-cases", type=int, default=0)
+    bm.add_argument("--repeats", type=int, default=3, help="Runs per model x case (reads vary between runs)")
+    bm.add_argument("--out", required=True)
+    bm.add_argument("--dpi", type=int, default=300)
+    bm.add_argument("--ocr", action="store_true")
+    bm.add_argument("--prices", default="", help='JSON {"model": [usd_per_Mtok_in, usd_per_Mtok_out]}')
+    bm.add_argument("--offline", action="store_true",
+                    help="Re-score recorded responses only (--replay-from and/or --job recordings); no model calls")
+    bm.add_argument("--replay-from", default="", help="A previous benchmark --out folder to replay")
+    bm.add_argument("--yes-spend", action="store_true",
+                    help="Actually call paid APIs. Without it, live mode prints the plan and cost estimate only.")
+
     args = ap.parse_args()
     if args.cmd == "preflight":
         print(f"Running preflight checks (model: {args.model}) …\n")
@@ -351,6 +371,45 @@ def main():
         )
     elif args.cmd == "stitch":
         _stitch_jobs([Path(j) for j in args.jobs], Path(args.out), args.job_id)
+    elif args.cmd == "benchmark":
+        _run_benchmark_cmd(args)
+
+
+def _run_benchmark_cmd(args) -> None:
+    import json as _json
+    from . import model_benchmark as MB
+
+    prices = MB.load_prices(args.prices or None)
+    jobs = [MB.job_case(j) for j in args.job]
+    if args.offline:
+        entries = MB.offline_plan(Path(args.replay_from) if args.replay_from else None, jobs)
+        if not entries:
+            sys.exit("benchmark --offline: nothing recorded to replay (give --replay-from and/or --job)")
+        res = MB.run_offline(entries, Path(args.out), prices=prices, dpi=args.dpi, ocr=args.ocr)
+    else:
+        cases = []
+        if args.gold_dir:
+            statuses = {s.strip().lower() for s in str(args.pair_status).split(",") if s.strip()}
+            cases += MB.gold_cases(Path(args.gold_dir), Path(args.manifest) if args.manifest else None, statuses)
+        if args.max_cases > 0:
+            cases = cases[: args.max_cases]
+        cases += jobs
+        if not cases or not args.models:
+            sys.exit("benchmark: give --models and at least one of --gold-dir / --job")
+        plan = MB.BenchmarkPlan(specs=list(args.models), cases=cases, repeats=max(1, args.repeats))
+        est = MB.estimate(plan, prices)
+        print(f"Plan: {len(plan.specs)} model(s) x {len(cases)} case(s) x {plan.repeats} repeat(s)")
+        for e in est:
+            usd = "unknown price" if e["est_usd"] is None else f"~${e['est_usd']}"
+            print(f"  {e['spec']:<40} ~{e['est_calls']} calls  {usd}" + ("" if e["paid"] else "  (not billed)"))
+        if any(e["paid"] for e in est) and not args.yes_spend:
+            print("\nNo model was called. Re-run with --yes-spend to make these paid calls.")
+            return
+        res = MB.run_benchmark(plan, Path(args.out), allow_live=args.yes_spend, prices=prices,
+                               dpi=args.dpi, ocr=args.ocr)
+    print((Path(args.out) / "comparison.md").read_text())
+    print(f"Tables: {Path(args.out) / 'comparison.csv'}  {Path(args.out) / 'per_case.csv'}  "
+          f"{Path(args.out) / 'per_run.csv'}")
 
 
 def _print_regression_noise_summary(out_dir: Path) -> None:

@@ -173,6 +173,55 @@ EXT_PAIR_STATUS=confirmed,candidate ./run_regression.sh mar09
 
 Key metric: **`macro_qty_size_f1`** — harmonic mean of precision and recall over `(qty, bar_size)` pairs matched against gold. Higher is better. Baseline: ~0.77+.
 
+### Comparing vision models (Claude vs OpenAI vs Gemini)
+
+`python -m src.cli benchmark` runs the **real pipeline** once per model × case × repeat,
+with only the vision model swapped (same prompts, JSON contract, image encoding and
+`debug/calls` recording — see `src/llm_providers.py`). Each run is scored with the same
+functions as `regress` (`macro_qty_size_f1`, micro, mark F1) and its cage outcomes are
+counted: rows, withheld rows (no cut length), engine refusals, withheld callouts, and
+**unverified cuts released** (a cut length beside `ring_lap_unconfirmed` /
+`unverified_dimension`, or on a refused cage — must be 0).
+
+Model specs: `anthropic:claude-sonnet-4-6`, `openai:gpt-5.1`, `gemini:gemini-2.5-pro`,
+`glm:glm-4.6v`. Keys come from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GLM_API_KEY`. OpenAI and Gemini need
+`pip install openai` (Gemini goes through Google's OpenAI-compatible endpoint).
+
+```bash
+# 1. Plan + cost estimate only — no model is called without --yes-spend
+python -m src.cli benchmark \
+  --models anthropic:claude-sonnet-4-6 openai:gpt-5.1 gemini:gemini-2.5-pro \
+  --gold-dir data/gold/clean_examples --manifest data/gold/clean_examples/pair_manifest_simple.csv \
+  --job "/path/to/_private_benchmark/<job folder>@1" \
+  --repeats 3 --out out/bench_2026-11-09
+
+# 2. The same command with --yes-spend actually runs it (paid)
+
+# 3. Offline: re-score recorded responses through the CURRENT code, no model calls
+python -m src.cli benchmark --offline --replay-from out/bench_2026-11-09 --out out/bench_2026-11-09_rescore
+python -m src.cli benchmark --offline --job "/path/to/<saved job>@1" --out out/job_rescore
+```
+
+Output: `comparison.md` / `comparison.csv` (one row per model: macro F1 with its
+min–max over repeats, cage totals, calls, truncations, bad JSON, cost, seconds per
+call), `per_case.csv`, `per_run.csv`, and every run's full pipeline output under
+`runs/`. Notes:
+
+- Reads vary between runs of the same PDF, so live runs disable the exact cache and
+  `--repeats` (default 3) gives the spread. Compare the min–max, not one draw.
+- Offline replay answers each call from `debug/calls/*/response_parsed.json`, keyed by
+  (invocation, context) — an invocation starts at each `page_map` call. A run whose
+  code asks for a call the recording lacks (or skips a non-empty one) is marked
+  `replay_unfaithful`.
+- Costs use list prices in `src/model_benchmark.py` (`DEFAULT_PRICES`) — verify them, or
+  pass `--prices prices.json` (`{"model": [usd_per_Mtok_in, usd_per_Mtok_out]}`). Unknown
+  price → blank cost.
+- Claude's last-resort JSON repair (`instructor`) only works with the Anthropic client;
+  for other providers broken JSON stays broken and shows up in the `Bad JSON` column.
+- Private jobs stay outside Git: point `--job` at `_private_benchmark/…` and write `--out`
+  under `out/` (gitignored).
+
 ### Build retrieval memory from reviewed jobs + gold cases
 
 ```bash
