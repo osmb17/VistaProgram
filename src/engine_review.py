@@ -129,6 +129,10 @@ def extracted_values(item: Dict[str, Any]) -> List[Dict[str, Any]]:
     params = item.get("cage_params") or (item.get("param_extraction") or {}).get("params") or {}
     out: List[Dict[str, Any]] = []
     for key, val in params.items():
+        if key == "_markup_notes":                   # PDF comments (MARKUP), src/pdf_comments.py
+            out += [{"field": f"pdf_comment[{i}]", "verbatim": v.get("verbatim"), "authority": "MARKUP",
+                     "source_ref": "PDF comment"} for i, v in enumerate(val or []) if isinstance(v, dict)]
+            continue
         if key in ("archetype", "structure_label", "notes", "cover_notes") or str(key).startswith("_"):
             continue
         if isinstance(val, dict) and "verbatim" in val:
