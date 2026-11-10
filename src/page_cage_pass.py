@@ -52,10 +52,21 @@ def defer_cage_reads(extracted_data: Optional[Dict[str, Any]], collector: List[D
     return out
 
 
+def markup_notes(comments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """PDF comments in the cage_params evidence form (``verbatim`` / ``authority``)."""
+    from .pdf_comments import describe
+    return [{"verbatim": describe(c), "text": c.get("text"), "author": c.get("author"), "date": c.get("date"),
+             "authority": "MARKUP", "evidence_view": "PDF comment"} for c in comments if c.get("text")]
+
+
 def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *, job_id: str,
                        page_number: int, page_map: Optional[Dict[str, Any]],
-                       engine_review: Optional[List[Dict[str, Any]]]) -> Tuple[List[Any], Dict[str, Any]]:
-    """Solve every deferred cage read of the page together. Returns (page bars, summary)."""
+                       engine_review: Optional[List[Dict[str, Any]]],
+                       comments: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Any], Dict[str, Any]]:
+    """Solve every deferred cage read of the page together. Returns (page bars, summary).
+
+    ``comments``: the page's PDF comments (src/pdf_comments.read_pdf_comments). Each cage read carries
+    them as ``cage_params["_markup_notes"]`` (MARKUP evidence, never DESIGN)."""
     from .bar_takeoff import convert_barlist_to_records
     from .parametric_dispatcher import apply_parametric_solvers, associate_cage_views
     from .rebar_calculator import generate_full_barlist
@@ -70,6 +81,8 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
         s["page_number"] = page_number
         s["_page_cage_invocation"] = e["invocation"]
         s["_page_cage_kind"] = e["kind"]
+        if comments and isinstance(s.get("cage_params"), dict):
+            s["cage_params"]["_markup_notes"] = markup_notes(comments)
         structs.append(s)
     associated = associate_cage_views(structs)
     # A callout-only copy that did not become a view of a cage is not this pass's to solve:

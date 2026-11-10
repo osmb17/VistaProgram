@@ -103,6 +103,9 @@ def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, m
     assert ties["BendChartType"] == "T13" and "ring_lap_unconfirmed" in ties["NeedsReviewReason"]
     verts = next(r for r in rows if r["BarSize"] == "#6")
     assert "unverified_dimension" in verts["NeedsReviewReason"] and '66"' in verts["NeedsReviewReason"]
+    # the sticky note on the callout reaches the row (MARKUP, not applied), as does the overlong bar
+    assert 'PDF comment by zavalac (2022-08-16)' in verts["NeedsReviewReason"]
+    assert 'a straight 66" bar is longer than the 60" of concrete' in verts["NeedsReviewReason"]
 
 
 def test_v23_upload_detail_letter_only_on_callout_reads_is_one_withheld_cage(tmp_path, monkeypatch):
@@ -117,3 +120,5 @@ def test_v23_upload_detail_letter_only_on_callout_reads_is_one_withheld_cage(tmp
     held = {(c["bar_size"], c.get("quantity")) for c in cages[0]["withheld_callouts"]}
     assert ("#6", 4) in held and any(size == "#3" for size, _ in held)
     assert rows == []
+    notes = cages[0]["cage_params"].get("_markup_notes") or []
+    assert any("Please make the Bars 48" in n["verbatim"] for n in notes)
