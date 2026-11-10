@@ -50,8 +50,10 @@ def read_pdf_comments(pdf_path: Path) -> List[Dict[str, Any]]:
             info = annot.info or {}
             text = " ".join(str(info.get("content") or "").split())
             if text:
+                r = annot.rect * page.rotation_matrix   # displayed (rotated) page frame
                 out.append({"page_number": pno, "text": text, "author": info.get("title") or "",
-                            "date": info.get("modDate") or info.get("creationDate") or ""})
+                            "date": info.get("modDate") or info.get("creationDate") or "",
+                            "rect_page_pt": [round(v, 1) for v in (r.x0, r.y0, r.x1, r.y1)]})
     return out
 
 
