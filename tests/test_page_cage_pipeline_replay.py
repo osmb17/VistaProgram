@@ -30,14 +30,24 @@ _JOBS = {"upload_211409": _ROOT / "job_v21/CN_20261108_211409_14_Foot_Pole_Base_
          "upload_200834": _ROOT / "job/CN_20261108_200834_14_Foot_Pole_Base_Detail_-_Ground_Box_Detail_1"}
 
 
+# Provider benchmark 2026-11-11 (PR #28 harness), Opus 5.5 round 3: the recording and the PDF
+# live apart; the PDF is copied to tmp so nothing is written beside the private files.
+_BENCH = Path("/Users/osmb/VistaSteel/_private_benchmark/provider_pilot_2026-11-11")
+_OPUS_R3 = _BENCH / "opus/runs/anthropic-claude-opus-5-5/UCSB_pole_base/r3"
+_OPUS_R3_PDF = _BENCH / "inputs/UCSB_pole_base/pole_base.pdf"
+
+
 _EMPTY = (None, {}, {"legend_rows": []}, {"structures": []})
 
 
-def _replay(job, tmp_path, monkeypatch):
+def _replay(job, tmp_path, monkeypatch, pdf=None):
     """Run src.cli on the job's PDF, answering every model call from its recording."""
-    pdfs = list(job.glob("*.pdf"))
-    if not job.exists() or not pdfs:
+    pdfs = [pdf] if pdf is not None else list(job.glob("*.pdf"))
+    if not job.exists() or not pdfs or not pdfs[0].exists():
         pytest.skip("private production job not present")
+    if pdf is not None:
+        import shutil
+        pdfs = [Path(shutil.copy(pdf, tmp_path / pdf.name))]
     import src.llm_claude as LC
 
     recorded, prod_seq, local_seq, inv = defaultdict(deque), [], [], [0]
@@ -137,3 +147,25 @@ def test_every_upload_gets_the_same_investigation(name, tmp_path, monkeypatch):
     checks = {f["check"] for f in report["findings"]}
     assert {"bar_longer_than_concrete", "comment_revises_printed_value", "ring_count_derived",
             "ties_below_verticals", "hook_note_vs_lap", "shop_default_braces"} <= checks
+
+
+def test_opus_r3_unlinked_generic_read_is_not_counted_beside_the_solved_cage(tmp_path, monkeypatch):
+    """Benchmark 2026-11-11, Opus 5.5 round 3: the cage solved "Detail B" (3 rows) and a region
+    read with no detail number listed the same three printed callouts as a generic structure:
+    6 rows, one a cut-ready 5'-6". The generic rows are the cage's own callouts (identical text
+    and size; the #6 at the same place on the sheet), so they move onto the cage as cross-view
+    observations: 3 rows, every cut withheld, the other read's numbers kept on the cage."""
+    items, rows = _replay(_OPUS_R3, tmp_path, monkeypatch, pdf=_OPUS_R3_PDF)
+    assert [it for it in items if str(it.get("plan_code") or "").startswith("CAGE")] == []
+    assert sorted((r["BarSize"], r["Quantity"]) for r in rows) == [("#3", "7"), ("#4", "2"), ("#6", "4")]
+    assert {r["StructureRef"] for r in rows} == {"Detail B"}
+    assert all(not r["CutLengthFinal"] and not r["CutLength"] for r in rows)
+    verts = next(r for r in rows if r["BarSize"] == "#6")
+    assert "cross_view_duplicate" in verts["NeedsReviewReason"] and "length 5-6" in verts["NeedsReviewReason"]
+    ties = next(r for r in rows if r["BarSize"] == "#3")
+    assert ties["BendChartType"] == "T13" and ties["NeedsReviewReason"].count("cross_view_duplicate") == 1
+    report = json.loads((tmp_path / "out" / "cage_investigation.json").read_text())[0]
+    seen = report["cross_view_rows"]
+    assert sorted((a["bar_size"], str(a["quantity"])) for a in seen) == [("#3", "3"), ("#3", "None"), ("#6", "4")]
+    assert {a["structure_ref"] for a in seen} == {"Pole Foundation detail (no detail number visible)"}
+    assert all(a["absorbed_by"] == "Detail B" and a["consumed_verbatim"] == a["evidence_text"] for a in seen)

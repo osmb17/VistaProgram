@@ -135,9 +135,193 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
     rows = [s for s in ex.get("structures") or [] if isinstance(s, dict) and not s.get("view_of")]
     if rows:
         cage_records = convert_barlist_to_records(generate_full_barlist({**ex, "structures": rows}), job_id, page_number)
+        solved = [s for s in rows if s.get("parametric_plan") and not isinstance(s.get("engine_refusal"), dict)]
+        page_bars, absorbed = absorb_solved_cage_duplicates(solved, page_bars, cage_records)
+        if absorbed:
+            summary["cross_view_rows"] = absorbed
+            if isinstance(summary.get("investigation"), dict):
+                summary["investigation"]["cross_view_rows"] = absorbed
+            logger.info("Page %d: %d generic row(s) quoting callouts a solved cage consumed moved onto that "
+                        "cage as cross-view observations", page_number, len(absorbed))
         page_bars = list(page_bars) + list(cage_records)
         summary["records"] = len(cage_records)
     logger.info("Page %d: page-level cage pass — %d deferred read(s) from %s → %d cage(s), %d refused, "
                 "%d duplicate view row(s) removed", page_number, summary["deferred"], summary["invocations"],
                 summary["cages"], summary["refused"], summary["views_removed_rows"])
     return page_bars, summary
+
+
+# ── A solved cage is not counted twice by an unlinked read of its callouts ─────────────────
+# Benchmark 2026-11-11 (Opus 5.5, UCSB pole base r3): this pass solved "Detail B" into 3 rows, and
+# a region crop of the same section came back as a generic structure with no cage_params and no
+# detail number ("Pole Foundation detail (no detail number visible)"). It is not a cage read, so
+# it is never collected here, and ``reconcile_withheld_cages`` only covers WITHHELD cages by
+# name. Its rows quoted the exact callouts the cage consumed: 6 rows for 3 (one cut-ready).
+
+_MIN_CALLOUT_CHARS = 10          # normalised; "#3 TIES" alone is not a callout identity
+
+
+def _size_key(raw: Any) -> str:
+    import re
+    m = re.search(r"(\d{1,2})", str(raw or ""))
+    return m.group(1) if m else ""
+
+
+def _consumed_callouts(struct: Dict[str, Any]) -> List[Tuple[str, str, str, str]]:
+    """Printed callouts a solved cage consumed: (normalised text, bar size, verbatim, view).
+
+    Taken from what the reads quoted verbatim -- the cage's own ``cage_params`` bar groups, the
+    ``cage_params`` of every other view combined into it, and those views' model callouts.
+    Notes, cover notes and PDF comments are not bar callouts and are not used."""
+    from .engine_review import _norm
+    out: List[Tuple[str, str, str, str]] = []
+
+    def add(text: Any, size: Any, view: str) -> None:
+        n = _norm(text)
+        if len(n) >= _MIN_CALLOUT_CHARS:
+            out.append((n, _size_key(size), str(text), view))
+
+    def from_params(cp: Any, view: str) -> None:
+        for key, val in (cp or {}).items() if isinstance(cp, dict) else ():
+            if str(key).startswith("_") or not isinstance(val, list):
+                continue
+            for e in val:
+                if isinstance(e, dict) and e.get("verbatim"):
+                    add(e["verbatim"], e.get("bar_size"), str(e.get("evidence_view") or view))
+
+    primary = str(struct.get("structure_ref") or struct.get("structure_label") or "")
+    from_params(struct.get("cage_params"), primary)
+    for v in ((struct.get("cage_views") or {}).get("views") or []):
+        name = str(v.get("view") or v.get("structure_ref") or "view")
+        from_params(v.get("cage_params"), name)
+        for c in v.get("model_callouts") or []:
+            if isinstance(c, dict):
+                add(c.get("evidence_text"), c.get("bar_size"), name)
+    return out
+
+
+def _cage_keys(struct: Dict[str, Any]) -> set:
+    from .parametric_dispatcher import _detail_keys
+    keys = set(_detail_keys(struct))
+    for v in ((struct.get("cage_views") or {}).get("views") or []):
+        keys |= set(_detail_keys(v))
+    return keys
+
+
+def _same_place(a: Any, b: Any) -> bool:
+    """Two page-pixel [x, y, w, h] boxes cover the same printed text (>= half the smaller box)."""
+    try:
+        ax, ay, aw, ah = (float(t) for t in a)
+        bx, by, bw, bh = (float(t) for t in b)
+    except (TypeError, ValueError):
+        return False
+    iw = min(ax + aw, bx + bw) - max(ax, bx)
+    ih = min(ay + ah, by + bh) - max(ay, by)
+    small = min(aw * ah, bw * bh)
+    return iw > 0 and ih > 0 and small > 0 and iw * ih >= 0.5 * small
+
+
+def absorb_solved_cage_duplicates(solved: List[Dict[str, Any]], page_bars: List[Any],
+                                  cage_records: List[Any]) -> Tuple[List[Any], List[Dict[str, Any]]]:
+    """Move generic rows that are provably a solved cage's own printed callouts onto that cage.
+
+    A non-engine row of this page is the same callout a solved cage consumed only when ALL hold:
+      * its evidence text, normalised, equals a callout text the cage's reads quoted verbatim
+        (``_consumed_callouts``), and exactly one solved cage on the page consumed that text;
+      * its bar size equals that callout's bar size (when both state one);
+      * its structure names no detail identifier, or one the cage (or a view of it) also has;
+      * and it is placed: either its bbox and the cage row citing the same text cover the same
+        printed text, or -- when either location is unknown -- the same generic structure quotes
+        at least two different callouts of that cage. A bbox elsewhere on the sheet is a second
+        printing of the text, never the same callout.
+    Anything else stays in the barlist untouched. Each absorbed row is kept as a cross-view
+    observation (the full row summary, the callout it duplicates and which view printed it) in
+    the returned list and on the cage rows of the same bar size (``cross_view_duplicate``).
+    Returns (kept page bars, absorbed observations)."""
+    from .engine_review import _bar_summary, _norm
+    from .parametric_dispatcher import _detail_keys
+    if not solved or not page_bars:
+        return list(page_bars), []
+
+    def g(b: Any, k: str) -> Any:
+        return b.get(k) if isinstance(b, dict) else getattr(b, k, None)
+
+    def cage_id(s: Dict[str, Any]) -> Tuple[str, str]:
+        return (str(s.get("structure_ref") or ""), str(s.get("structure_label") or ""))
+
+    def rec_id(b: Any) -> Tuple[str, str]:
+        return (str(g(b, "structure_ref") or ""), str(g(b, "structure_label") or ""))
+
+    owners: Dict[str, Dict[int, Tuple[str, str, str]]] = {}
+    for i, s in enumerate(solved):
+        for n, size, verbatim, view in _consumed_callouts(s):
+            owners.setdefault(n, {}).setdefault(i, (size, verbatim, view))
+    if not owners:
+        return list(page_bars), []
+    cage_ids = {cage_id(s): i for i, s in enumerate(solved)}
+    keys = [_cage_keys(s) for s in solved]
+    located: Dict[Tuple[int, str], List[Any]] = {}
+    for r in cage_records:
+        i = cage_ids.get(rec_id(r))
+        n = _norm(g(r, "evidence_text"))
+        if i is not None and n in owners and g(r, "bbox_xywh"):
+            located.setdefault((i, n), []).append(g(r, "bbox_xywh"))
+
+    candidates: List[Tuple[Any, int, str]] = []
+    for b in page_bars:
+        if g(b, "classic_engine_row") or rec_id(b) in cage_ids:
+            continue
+        n = _norm(g(b, "evidence_text"))
+        hit = owners.get(n) if len(n) >= _MIN_CALLOUT_CHARS else None
+        if not hit or len(hit) != 1:
+            continue                                  # not a consumed callout, or two cages share it
+        (i, (size, _verbatim, _view)), = hit.items()
+        if size and _size_key(g(b, "bar_size")) and size != _size_key(g(b, "bar_size")):
+            continue
+        bkeys = set(_detail_keys({"structure_ref": g(b, "structure_ref"),
+                                  "governing_detail_ref": g(b, "governing_detail_ref"),
+                                  "section_ref": g(b, "section_ref")}))
+        if bkeys and not (bkeys & keys[i]):
+            continue                                  # names another detail: a different structure
+        candidates.append((b, i, n))
+    texts_per_read: Dict[Tuple[Tuple[str, str], int], set] = {}
+    for b, i, n in candidates:
+        texts_per_read.setdefault((rec_id(b), i), set()).add(n)
+
+    absorbed_ids, absorbed = set(), []
+    for b, i, n in candidates:
+        boxes, box = located.get((i, n)) or [], g(b, "bbox_xywh")
+        if boxes and box:
+            if not any(_same_place(box, x) for x in boxes):
+                continue                              # the same words printed elsewhere on the sheet
+            basis = "same printed callout (text, bar size and location)"
+        elif len(texts_per_read[(rec_id(b), i)]) >= 2:
+            basis = "same printed callouts (text and bar size; the read quotes several of the cage's callouts)"
+        else:
+            continue
+        size, verbatim, view = owners[n][i]
+        absorbed_ids.add(id(b))
+        absorbed.append({**_bar_summary(b), "bbox_xywh": box, "source_evidence_json": g(b, "source_evidence_json"),
+                         "consumed_verbatim": verbatim, "consumed_from_view": view,
+                         "absorbed_by": solved[i].get("structure_ref") or solved[i].get("structure_label"),
+                         "absorbed_by_label": solved[i].get("structure_label"), "basis": basis})
+    if not absorbed:
+        return list(page_bars), []
+
+    for r in cage_records:                            # the observation, on the cage's own rows
+        i = cage_ids.get(rec_id(r))
+        if i is None:
+            continue
+        mine = [a for a in absorbed if a["absorbed_by"] == (solved[i].get("structure_ref") or solved[i].get("structure_label"))
+                and _size_key(a["bar_size"]) == _size_key(g(r, "bar_size"))]
+        if not mine:
+            continue
+        note = "cross_view_duplicate: " + "; ".join(
+            f'another read "{a["structure_ref"]}" listed the printed callout "{a["consumed_verbatim"]}" as its own '
+            f'row ({a["bar_size"]} x {a["quantity"] if a["quantity"] is not None else "?"}'
+            + (f', length {a["cut_length"]}' if a.get("cut_length") else "")
+            + ") -- the same steel, counted once here; kept as an observation, not a row"
+            for a in mine)
+        reason = g(r, "needs_review_reason")
+        r.needs_review_reason = f"{reason} | {note}" if reason else note
+    return [b for b in page_bars if id(b) not in absorbed_ids], absorbed
