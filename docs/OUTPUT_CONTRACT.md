@@ -98,6 +98,7 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `zero_quantity` — quantity computed as 0
 - `zero_length` — length computed as 0
 - `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
+- `transverse_shape_not_drawn` (added 2026-11-11, additive) — the callout's own words name a tie / hoop / stirrup / ring / spiral (not "tie bars") but no shape was drawn or read; the calculator's straight-bar assumption is not used, so the row keeps size, quantity and evidence with blank length and cut-length columns (the unused value is in `FieldProvenanceJson.length`)
   - Cages: the page's PDF comments also ride on each cage read as `cage_params._markup_notes` (MARKUP authority; listed as `pdf_comment[i]` in `engine_review.csv` ExtractedValues). A comment that explicitly replaces the printed vertical length ("48\" … NOT 66\"") is quoted in the vertical row's `NeedsReviewReason` beside the printed and computed lengths; never applied, the cut stays withheld. Additive.
 - `spacing_was_bar_length` — the model put a stated bar length (`66" LONG`) in the spacing field; spacing cleared, not guessed
 - `ring_lap_unconfirmed` — a lapped cage ring/tie whose lap is neither on the drawing nor covered by a verified shop rule (`src/ring_lap.py`); cut length withheld, the calculated value kept only as a provisional estimate
