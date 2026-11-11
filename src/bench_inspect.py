@@ -419,12 +419,27 @@ def attribute_across_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     out = []
     runs = [r for r in runs if (r.get("row") or {}).get("status") != "run_failed"]   # nothing PRO produced
+
+    def effective_wrong(run, f) -> List[str]:
+        """Fields wrong in the barlist, plus the engine's own length when the
+        row is withheld (its cut length is blank, so the barlist diff cannot see it)."""
+        if not f["found"]:
+            return ["missing"]
+        exp = f["expected"] or {}
+        role = _guess_role(f)
+        extra = (["length (engine, withheld)"] if not f["wrong"] and _engine_length_differs(
+            _cage_for(run["definition"], exp.get("size"), role), role, exp) else [])
+        return list(f["wrong"]) + extra
+
     for run in runs:
         gold = run.get("gold")
         if not gold:
             continue
         for f in gold["families"]:
-            if not f["primary"] or not f["wrong"]:
+            if not f["primary"]:
+                continue
+            wrong = effective_wrong(run, f)
+            if not wrong:
                 continue
             exp = f["expected"] or {}
             role = _guess_role(f)
@@ -434,12 +449,12 @@ def attribute_across_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             not_drawn = sorted(k for k, (_, cls) in snap.items() if cls in _NOT_FROM_DRAWING)
             same_wrong, right_diff = [], []
             for other in runs:
-                if other is run or not other.get("gold"):
+                if other is run or other["case"] != run["case"] or not other.get("gold"):
                     continue
                 of = next((g for g in other["gold"]["families"] if g["family_id"] == f["family_id"]), None)
                 oc = _cage_for(other["definition"], exp.get("size"), role)
                 osnap = _driver_snapshot(oc, role) if oc else {}
-                if of and not of["wrong"] and of["found"]:
+                if of and not effective_wrong(other, of):
                     if osnap != snap:
                         right_diff.append(other["label"])
                 elif osnap == snap and snap:
@@ -454,11 +469,35 @@ def attribute_across_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 verdict = "rule_or_gold"
                 why = (f"same extracted facts as {', '.join(sorted(set(same_wrong)))}, same result; "
                        "the engine rule or the gold differs, not the provider")
-            out.append({"model": run["label"], "case": run["case"], "repeat": run["repeat"],
-                        "family": f["label"], "wrong": f["wrong"], "confirmed_wrong": f["confirmed_wrong"],
+            out.append({"model": run["model"], "case": run["case"], "repeat": run["repeat"],
+                        "family": f["label"], "wrong": wrong, "confirmed_wrong": f["confirmed_wrong"],
                         "gold_quality": gold["gold_quality"], "verdict": verdict, "why": why,
                         "facts": {k: v for k, (v, _) in snap.items()}})
     return out
+
+
+def _ft_in(v: Any) -> Optional[float]:
+    from benchmark.gauntlet.common import parse_len
+    try:
+        return parse_len(v)
+    except Exception:
+        return None
+
+
+def engine_length(cage: Optional[Dict[str, Any]], role: str, size: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The engine's own length for this family, released or not (a withheld
+    row has no cut length in barlist.csv, so the barlist diff cannot see it)."""
+    for fam in (cage or {}).get("families") or []:
+        if fam["role"] == role and fam["size"] == size:
+            return {"length": fam.get("length"), "length_in": fam.get("length_in"),
+                    "released": bool(fam.get("fabrication_ready"))}
+    return None
+
+
+def _engine_length_differs(cage, role, exp) -> bool:
+    e = engine_length(cage, role, exp.get("size"))
+    want = _ft_in(exp.get("length")) if exp.get("length") else None
+    return bool(e and want is not None and e["length_in"] is not None and abs(float(e["length_in"]) - want) > 0.5)
 
 
 def _guess_role(f: Dict[str, Any]) -> str:
@@ -630,9 +669,17 @@ def _case_markdown(case: str, cr: List[Dict[str, Any]], attribution: List[Dict[s
                     return f"{v['value']} ({v['class']})"
             return None
         L += ["## Extracted cage facts (engine inputs) and their provenance", "",
-              "⚠ = the providers do not agree on this fact.", ""]
-        L += _table(H, [[("⚠ " if len({val(x, k) for x in cr}) > 1 else "") + k, *[val(x, k) for x in cr]]
-                        for k in fields])
+              "⚠ = the runs that read this fact do not agree on its value (— = not read / no cage).", ""]
+        def raw(x, k):
+            for c in x["definition"]["cages"]:
+                if k in c["inputs"]:
+                    return json.dumps(c["inputs"][k]["value"], default=str)
+            return None
+
+        def flag(k):
+            vals = {raw(x, k) for x in cr} - {None}
+            return "⚠ " if len(vals) > 1 else ""
+        L += _table(H, [[flag(k) + k, *[val(x, k) for x in cr]] for k in fields])
 
     L += ["## Drawing evidence and conflicts", ""]
     L += _table(H, [
@@ -667,11 +714,19 @@ def _case_markdown(case: str, cr: List[Dict[str, Any]], attribution: List[Dict[s
                 return "—"
             if not f["found"]:
                 return "MISSING"
+            exp = f["expected"] or {}
+            role = _guess_role(f)
+            el = engine_length(_cage_for(x["definition"], exp.get("size"), role), role, exp.get("size"))
+            tail = ""
+            if el and exp.get("length"):
+                differs = _engine_length_differs(_cage_for(x["definition"], exp.get("size"), role), role, exp)
+                tail = (f" · engine length {el['length']} {'≠' if differs else '='} {exp['length']}"
+                        f" ({'released' if el['released'] else 'withheld'})")
             if not f["wrong"]:
-                return "match"
+                return "match" + tail
             p = f["pro"] or {}
             return "; ".join(f"{k}{'*' if k in f['wrong_on_reviewed_field'] else ''}: "
-                             f"{_cell(p.get(k))} vs {_cell((f['expected'] or {}).get(k))}" for k in f["wrong"])
+                             f"{_cell(p.get(k))} vs {_cell((f['expected'] or {}).get(k))}" for k in f["wrong"]) + tail
         L += _table(H, [[f"{lbl} (expected {_cell({k: e.get(k) for k in ('size', 'qty', 'shape', 'length') if e.get(k)})})",
                          *[gcell(x, fid) for x in cr]] for fid, lbl, e in fam_ids]
                     + [row("extra rows (not in gold)", lambda x: len((x.get("gold") or {}).get("extras") or []))])

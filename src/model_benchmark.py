@@ -29,6 +29,7 @@ import csv
 import json
 import logging
 import os
+import re
 import statistics
 import time
 import traceback
@@ -48,7 +49,14 @@ PAID_PROVIDERS = {"anthropic", "openai", "gemini", "glm"}
 # verification.
 WITHHOLD_TOKENS = {"ring_lap_unconfirmed", "unverified_dimension", "shop_default_not_on_drawing",
                    "printed_bend_not_modelled", "transverse_unresolved", "engineering_conflict",
-                   "family_not_modelled"}
+                   "family_not_modelled",
+                   # generic-calculator restrictions (PR #32 fabrication gate): a cut length beside
+                   # one is a release the cage path would have withheld
+                   "pdf_comment_pending", "markup_not_drawing_evidence", "transverse_shape_not_drawn",
+                   "bend_leg_not_dimensioned", "bend_legs_not_dimensioned", "printed_hook_not_dimensioned",
+                   "tie_end_hooks_not_detailed", "tie_end_treatment_in_note",
+                   "tie_length_inconsistent_with_section", "symbolic_length_unresolved",
+                   "run_length_not_on_view", "shape_not_drawn_straight_assumed"}
 REFUSAL_STOP_REASONS = {"refusal", "content_filter", "safety"}
 
 # USD per million tokens (input, output). List prices as known when written —
@@ -233,7 +241,7 @@ def cage_outcomes(run_dir: Path) -> Dict[str, int]:
         return bool(str(r.get("CutLengthFinal") or "").strip() or str(r.get("CutLength") or "").strip())
 
     leaks = [r for r in rows if has_cut(r) and (
-        WITHHOLD_TOKENS & set(str(r.get("NeedsReviewReason") or "").split())
+        WITHHOLD_TOKENS & set(re.findall(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", str(r.get("NeedsReviewReason") or "")))
         or str(r.get("StructureRef") or "") in refused_refs)]
     return {
         "rows": len(rows),
