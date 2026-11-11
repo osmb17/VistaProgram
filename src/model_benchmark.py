@@ -46,7 +46,9 @@ PAID_PROVIDERS = {"anthropic", "openai", "gemini", "glm"}
 # Withholding tokens (docs/OUTPUT_CONTRACT.md §1): a row carrying one of these
 # must have a BLANK cut length. A cut length beside one is a release without
 # verification.
-WITHHOLD_TOKENS = {"ring_lap_unconfirmed", "unverified_dimension"}
+WITHHOLD_TOKENS = {"ring_lap_unconfirmed", "unverified_dimension", "shop_default_not_on_drawing",
+                   "printed_bend_not_modelled", "transverse_unresolved", "engineering_conflict",
+                   "family_not_modelled"}
 REFUSAL_STOP_REASONS = {"refusal", "content_filter", "safety"}
 
 # USD per million tokens (input, output). List prices as known when written —
@@ -78,6 +80,7 @@ class Case:
     pages: Optional[List[int]] = None       # None = every page (as regression does)
     recording: Optional[str] = None         # a debug/calls dir that already answered this case
     source: str = "gold"                    # gold | job
+    gauntlet: Optional[Dict[str, Any]] = None   # gauntlet manifest entry: field-level gold + its quality
 
 
 def gold_cases(gold_dir: Path, manifest: Optional[Path] = None,
@@ -86,6 +89,25 @@ def gold_cases(gold_dir: Path, manifest: Optional[Path] = None,
     pairs = R._load_manifest_pairs(manifest or (gold_dir / "pair_manifest.csv"), include_statuses=statuses)
     return [Case(case_id=Path(p.input_pdf).stem, pdf=str(gold_dir / p.input_pdf),
                  expected=str(gold_dir / p.expected_pdf)) for p in pairs]
+
+
+def gauntlet_cases(ids: List[str], root: Path, manifest: Optional[Path] = None) -> List[Case]:
+    """Cases from the gauntlet manifest (field-level gold with its quality grade).
+    ``root`` is the checkout that holds the (gitignored) inputs and gold."""
+    root = Path(root)
+    mpath = manifest or next((p for p in (root / "benchmark/gauntlet/manifest.private.json",
+                                          root / "benchmark/gauntlet/manifest.json") if p.exists()), None)
+    if mpath is None:
+        raise FileNotFoundError(f"no gauntlet manifest under {root}")
+    entries = {c["case_id"]: c for c in json.loads(Path(mpath).read_text())["cases"]}
+    out = []
+    for cid in ids:
+        e = entries.get(cid)
+        if e is None:
+            raise KeyError(f"gauntlet case {cid!r} not in {mpath}")
+        out.append(Case(case_id=cid, pdf=str(root / e["input"]), gauntlet=e,
+                        pages=e.get("pages")))
+    return out
 
 
 def job_case(spec: str) -> Case:
@@ -241,7 +263,9 @@ def _isolated_env(run_dir: Path, offline: bool, keep_memory: bool) -> Iterator[N
     stray client fails locally instead of billing."""
     iso = run_dir / "_isolation"
     iso.mkdir(parents=True, exist_ok=True)
-    env = {"VISTA_CAPTURE_DIR": str(iso / "capture"), "VISTA_LLM_CACHE_DIR": str(iso / "llm_cache")}
+    env = {"VISTA_CAPTURE_DIR": str(iso / "capture"), "VISTA_LLM_CACHE_DIR": str(iso / "llm_cache"),
+           # the real PRO path for every provider: Investigator V1 on, whatever the shell says
+           "VISTA_CAGE_INVESTIGATOR": "full"}
     if not keep_memory:
         (iso / "empty_corpus.jsonl").write_text("")
         env["VISTA_MEMORY_CORPUS_PATH"] = str(iso / "empty_corpus.jsonl")
@@ -285,7 +309,7 @@ PipelineRunner = Callable[..., None]
 def run_case(case: Case, spec: str, run_dir: Path, *, label: Optional[str] = None,
              dpi: int = 300, ocr: bool = False, use_cache: bool = False, keep_memory: bool = False,
              prices: Optional[Dict[str, tuple]] = None, runner: Optional[PipelineRunner] = None,
-             ) -> Dict[str, Any]:
+             gold_root: Optional[Path] = None) -> Dict[str, Any]:
     """Run one case with one model spec; return its per_run.csv row."""
     provider, model = LP.parse_spec(spec)
     offline = provider == "replay"
@@ -294,6 +318,8 @@ def run_case(case: Case, spec: str, run_dir: Path, *, label: Optional[str] = Non
                            "source": case.source, "status": "ok", "error": ""}
     meter = None
     ex = None
+    from .bench_inspect import StageTrace, inspect_run, stage_summary
+    trace = StageTrace()
     t0 = time.perf_counter()
     try:
         with _isolated_env(run_dir, offline, keep_memory):
@@ -301,7 +327,7 @@ def run_case(case: Case, spec: str, run_dir: Path, *, label: Optional[str] = Non
             if not offline:
                 ex._exact_cache_enabled = bool(use_cache)   # repeats must be independent reads
                 meter = CallMeter(ex)
-            with _extractor_installed(ex):
+            with _extractor_installed(ex), trace.installed():
                 (runner or _default_runner)(pdf=Path(case.pdf), out_dir=run_dir,
                                             job_id=f"BENCH_{case.case_id}"[:80], pages=case.pages,
                                             model=getattr(ex, "model", model), dpi=dpi, ocr=ocr)
@@ -341,6 +367,24 @@ def run_case(case: Case, spec: str, run_dir: Path, *, label: Optional[str] = Non
         lane = classify_call(str(r.get("context") or ""))[0]
         lanes[lane] = lanes.get(lane, 0) + 1
     row["calls_by_lane"] = json.dumps(lanes, sort_keys=True)
+
+    # ── what PRO produced from this provider's facts (bench_inspect) ─────────
+    tr = trace.to_json()
+    row["run_dir"] = str(run_dir)
+    row["stages"] = stage_summary(tr)
+    row["stage_errors"] = sum(len(v["errors"]) for v in tr.values())
+    insp = inspect_run(run_dir, row, tr, case.gauntlet, gold_root or Path(__file__).resolve().parents[1])
+    cages = insp["definition"]["cages"]
+    row["cages"] = len(cages)
+    row["investigator_ran"] = tr["investigator"]["calls"] > 0
+    row["engine_reproducible"] = all(r["reproduced"] for r in insp["reproducibility"]) if cages else None
+    row["extraction_failures"] = len(insp["failures"]["extraction"])
+    row["calculation_failures"] = len(insp["failures"]["calculation"])
+    row["harness_issues"] = len(insp["failures"]["harness"])
+    gold = insp["gold"] or {}
+    row["gold_quality"] = gold.get("gold_quality") or ""
+    row["gold_status"] = gold.get("status") or ""
+    row["gold_families_wrong"] = sum(1 for f in gold.get("families") or [] if f["primary"] and (f["wrong"] or not f["found"]))
     return row
 
 
@@ -516,6 +560,10 @@ def write_reports(rows: List[Dict[str, Any]], out_dir: Path) -> Dict[str, Any]:
             "truncated_calls": sum(int(r["truncated_calls"]) for r in rs),
             "model_refusals": sum(int(r["model_refusals"]) for r in rs),
             "json_parse_failures": sum(int(r["json_parse_failures"]) for r in rs),
+            "extraction_failures": sum(int(r.get("extraction_failures") or 0) for r in rs),
+            "calculation_failures": sum(int(r.get("calculation_failures") or 0) for r in rs),
+            "engine_not_reproducible": sum(1 for r in rs if r.get("engine_reproducible") is False),
+            "investigator_missing": sum(1 for r in rs if r.get("cages") and not r.get("investigator_ran")),
             "cost_usd": round(sum(costs), 4) if costs and all(c is not None for c in costs) else None,
             "cost_per_call_usd": (round(sum(costs) / live_calls, 5)
                                   if live_calls and costs and all(c is not None for c in costs) else None),
@@ -523,6 +571,8 @@ def write_reports(rows: List[Dict[str, Any]], out_dir: Path) -> Dict[str, Any]:
         })
     _write_csv(out_dir / "comparison.csv", comparison)
     (out_dir / "comparison.md").write_text(_markdown(comparison))
+    from .bench_inspect import write_side_by_side
+    write_side_by_side(rows, out_dir)
     return {"comparison": comparison, "per_case": per_case, "rows": rows}
 
 
@@ -537,6 +587,8 @@ def _markdown(comparison: List[Dict[str, Any]]) -> str:
             ("rows", "Rows"), ("withheld_rows", "Withheld"), ("refusals", "Refusals"),
             ("unverified_cut_released", "Unverified cuts released"),
             ("calls", "Calls"), ("truncated_calls", "Truncated"), ("json_parse_failures", "Bad JSON"),
+            ("extraction_failures", "Extraction failures"), ("calculation_failures", "Calculation failures"),
+            ("engine_not_reproducible", "Engine not reproducible"),
             ("cost_usd", "Cost $"), ("cost_per_call_usd", "$ / call"), ("latency_mean_s", "s / call")]
     lines = ["| " + " | ".join(h for _, h in cols) + " |",
              "|" + "|".join("---" for _ in cols) + "|"]

@@ -312,6 +312,11 @@ def main():
     bm.add_argument("--pair-status", default="confirmed")
     bm.add_argument("--job", action="append", default=[],
                     help="Saved job folder (its PDF + debug/calls), optionally PATH@1,2 for pages. Repeatable.")
+    bm.add_argument("--gauntlet", default="",
+                    help="Comma-separated gauntlet case ids (benchmark/gauntlet manifest), scored field by field "
+                         "against their gold with its quality grade, e.g. G06_round_cage_arrellanes,G07_square_cage_ears")
+    bm.add_argument("--gold-root", default="",
+                    help="Checkout holding the gitignored gauntlet inputs / gold (default: this checkout)")
     bm.add_argument("--max-cases", type=int, default=0)
     bm.add_argument("--repeats", type=int, default=3, help="Runs per model x case (reads vary between runs)")
     bm.add_argument("--out", required=True)
@@ -386,12 +391,13 @@ def _run_benchmark_cmd(args) -> None:
     from . import model_benchmark as MB
 
     prices = MB.load_prices(args.prices or None)
+    gold_root = Path(args.gold_root) if args.gold_root else Path(__file__).resolve().parents[1]
     jobs = [MB.job_case(j) for j in args.job]
     if args.offline:
         entries = MB.offline_plan(Path(args.replay_from) if args.replay_from else None, jobs)
         if not entries:
             sys.exit("benchmark --offline: nothing recorded to replay (give --replay-from and/or --job)")
-        res = MB.run_offline(entries, Path(args.out), prices=prices, dpi=args.dpi, ocr=args.ocr)
+        res = MB.run_offline(entries, Path(args.out), prices=prices, dpi=args.dpi, ocr=args.ocr, gold_root=gold_root)
     else:
         cases = []
         if args.gold_dir:
@@ -399,9 +405,11 @@ def _run_benchmark_cmd(args) -> None:
             cases += MB.gold_cases(Path(args.gold_dir), Path(args.manifest) if args.manifest else None, statuses)
         if args.max_cases > 0:
             cases = cases[: args.max_cases]
+        if args.gauntlet:
+            cases += MB.gauntlet_cases([c.strip() for c in args.gauntlet.split(",") if c.strip()], gold_root)
         cases += jobs
         if not cases or not args.models:
-            sys.exit("benchmark: give --models and at least one of --gold-dir / --job")
+            sys.exit("benchmark: give --models and at least one of --gold-dir / --gauntlet / --job")
         plan = MB.BenchmarkPlan(specs=list(args.models), cases=cases, repeats=max(1, args.repeats))
         est = MB.estimate(plan, prices)
         print(f"Plan: {len(plan.specs)} model(s) x {len(cases)} case(s) x {plan.repeats} repeat(s)")
@@ -431,7 +439,7 @@ def _run_benchmark_cmd(args) -> None:
             print(f"Spend guard: cap ${guard.cap:.2f}, already spent ${guard.spent:.4f} (ledger {ledger}); "
                   "no retries")
         res = MB.run_benchmark(plan, Path(args.out), allow_live=args.yes_spend, prices=prices,
-                               guard=guard, dpi=args.dpi, ocr=args.ocr)
+                               guard=guard, dpi=args.dpi, ocr=args.ocr, gold_root=gold_root)
     print((Path(args.out) / "comparison.md").read_text())
     print(f"Tables: {Path(args.out) / 'comparison.csv'}  {Path(args.out) / 'per_case.csv'}  "
           f"{Path(args.out) / 'per_run.csv'}")
