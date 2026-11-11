@@ -219,6 +219,16 @@ call), `per_case.csv`, `per_run.csv`, and every run's full pipeline output under
   price → blank cost.
 - Claude's last-resort JSON repair (`instructor`) only works with the Anthropic client;
   for other providers broken JSON stays broken and shows up in the `Bad JSON` column.
+  Under the spend guard it is blocked for every provider, so all models are scored alike.
+- **Hard spending cap** (`src/spend_guard.py`): `--yes-spend` requires `--max-spend USD`.
+  Every billable request (any anthropic / openai-compatible client in the process) is
+  reserved at its worst case first (input bounded from the prompt and image pixels, output
+  = the request's own limit) and refused before sending if that could exceed what is left;
+  once refused, the run stops. SDK retries are off and each model call may send one
+  request (no retry loops). Every request is written to `spend_ledger.jsonl`; pass
+  `--spend-ledger` to keep one budget across restarts. A model with no price is refused.
+  The plan prints the expected and worst-case cost; a plan whose expected cost exceeds the
+  cap does not start.
 - Private jobs stay outside Git: point `--job` at `_private_benchmark/…` and write `--out`
   under `out/` (gitignored).
 

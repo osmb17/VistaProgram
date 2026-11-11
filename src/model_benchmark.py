@@ -121,10 +121,12 @@ class CallMeter:
         orig = ex._invoke_model
 
         def timed(**kw):
+            from .spend_guard import attempt_scope
             t0 = time.perf_counter()
             rec: Dict[str, Any] = {"context": kw.get("context", ""), "cached": False}
             try:
-                out = orig(**kw)
+                with attempt_scope():          # SpendGuard: one billable request per call
+                    out = orig(**kw)
             except Exception as exc:
                 rec.update(latency_s=time.perf_counter() - t0, error=type(exc).__name__)
                 self.records.append(rec)
@@ -372,18 +374,28 @@ class BenchmarkPlan:
     labels: Dict[str, str] = field(default_factory=dict)
 
 
-def _check_spend(specs: List[str], allow_live: bool) -> None:
+def _check_spend(specs: List[str], allow_live: bool, guard: Any = None) -> None:
     paid = [s for s in specs if LP.parse_spec(s)[0] in PAID_PROVIDERS]
     if paid and not allow_live:
         raise PermissionError(f"live model calls would be billed ({', '.join(paid)}); "
                               "pass allow_live=True / --yes-spend after approving the estimate")
+    if paid and guard is None:
+        raise PermissionError("live paid runs need a hard spending cap: pass a SpendGuard / --max-spend")
 
 
 def run_benchmark(plan: BenchmarkPlan, out_dir: Path, *, allow_live: bool = False,
                   runner: Optional[PipelineRunner] = None, prices: Optional[Dict[str, tuple]] = None,
-                  **run_kw) -> Dict[str, Any]:
-    """Run every spec x case x repeat, then write the comparison tables."""
-    _check_spend(plan.specs, allow_live)
+                  guard: Any = None, **run_kw) -> Dict[str, Any]:
+    """Run every spec x case x repeat, then write the comparison tables.
+
+    With a ``SpendGuard`` every billable request is reserved at its worst case
+    first; once the guard trips the benchmark stops (no further case starts)."""
+    _check_spend(plan.specs, allow_live, guard)
+    with (guard.installed() if guard is not None else contextlib.nullcontext()):
+        return _run_all(plan, out_dir, runner=runner, prices=prices, guard=guard, **run_kw)
+
+
+def _run_all(plan: BenchmarkPlan, out_dir: Path, *, runner, prices, guard, **run_kw) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "bench_manifest.json").write_text(json.dumps({
         "specs": plan.specs, "repeats": plan.repeats, "labels": plan.labels,
@@ -396,11 +408,20 @@ def run_benchmark(plan: BenchmarkPlan, out_dir: Path, *, allow_live: bool = Fals
                 run_dir = out_dir / "runs" / LP.spec_slug(label) / case.case_id / f"r{k}"
                 row = run_case(case, spec, run_dir, label=label, runner=runner, prices=prices, **run_kw)
                 row["repeat"] = k
+                if guard is not None:
+                    row["budget_spent_usd"] = round(guard.spent, 4)
+                    row["budget_remaining_usd"] = round(guard.remaining, 4)
+                    if guard.tripped:
+                        row["status"] = "budget_stop"
+                        row["error"] = guard.tripped
                 rows.append(row)
                 logger.info("%s | %s r%d: %s f1=%s rows=%s withheld=%s refusals=%s leaks=%s",
                             label, case.case_id, k, row["status"], row.get("qty_size_f1"), row["rows"],
                             row["withheld_rows"], row["refusals"], row["unverified_cut_released"])
                 _write_csv(out_dir / "per_run.csv", rows)
+                if guard is not None and guard.tripped:
+                    logger.warning("spend guard tripped (%s); benchmark stopped", guard.tripped)
+                    return write_reports(rows, out_dir)
     return write_reports(rows, out_dir)
 
 
@@ -553,24 +574,38 @@ def estimate(plan: BenchmarkPlan, prices: Optional[Dict[str, tuple]] = None,
     """
     prices = prices or DEFAULT_PRICES
     calls_total, tin, tout, n = 0, 0, 0, 0
+    max_in, max_req_out = 0, 0
     for c in plan.cases:
-        recs = LP.load_recording(Path(c.recording)) if c.recording and Path(c.recording).is_dir() else []
+        rec_dir = Path(c.recording) if c.recording else None
+        recs = LP.load_recording(rec_dir) if rec_dir is not None and rec_dir.is_dir() else []
         calls_total += len(recs) or default_calls
         for r in recs:
+            try:
+                req = json.loads((Path(str(rec_dir)) / r.call_dir / "request.json").read_text())
+                max_req_out = max(max_req_out, int(req.get("max_tokens") or 0))
+            except (OSError, ValueError):
+                pass
             if not r.usage.get("cached") and r.usage.get("input_tokens"):
                 tin += int(r.usage.get("input_tokens") or 0)
                 tout += int(r.usage.get("output_tokens") or 0)
+                max_in = max(max_in, int(r.usage.get("input_tokens") or 0))
                 n += 1
     avg_in, avg_out = (tin / n, tout / n) if n else (default_in, default_out)
+    # Worst case per call: twice the largest recorded input, and the full output
+    # limit the request would carry (+ the reasoning headroom the provider adds).
+    worst_in = 2 * max_in if max_in else 4 * default_in
+    worst_out = max_req_out or 2 * default_out
     out = []
     for spec in plan.specs:
         provider, model = LP.parse_spec(spec)
         calls = calls_total * plan.repeats
         p = prices.get(model)
         usd = None if not p else round(calls * (avg_in * p[0] + avg_out * p[1]) / 1e6, 2)
+        headroom = 16000 if provider in ("openai", "gemini") else 0
+        worst = None if not p else round(calls * (worst_in * p[0] + (worst_out + headroom) * p[1]) / 1e6, 2)
         out.append({"spec": spec, "provider": provider, "paid": provider in PAID_PROVIDERS,
                     "est_calls": calls, "avg_in_tokens": int(avg_in), "avg_out_tokens": int(avg_out),
-                    "est_usd": usd})
+                    "est_usd": usd, "worst_usd": worst})
     return out
 
 

@@ -323,6 +323,12 @@ def main():
     bm.add_argument("--replay-from", default="", help="A previous benchmark --out folder to replay")
     bm.add_argument("--yes-spend", action="store_true",
                     help="Actually call paid APIs. Without it, live mode prints the plan and cost estimate only.")
+    bm.add_argument("--max-spend", type=float, default=0.0,
+                    help="Hard cap in USD for this benchmark (required with --yes-spend). Each request is reserved "
+                         "at its worst case first and refused if that could exceed what is left.")
+    bm.add_argument("--spend-ledger", default="",
+                    help="JSONL ledger the cap is read from and written to (default <out>/spend_ledger.jsonl); "
+                         "reuse it to keep one budget across restarts")
 
     args = ap.parse_args()
     if args.cmd == "preflight":
@@ -400,13 +406,32 @@ def _run_benchmark_cmd(args) -> None:
         est = MB.estimate(plan, prices)
         print(f"Plan: {len(plan.specs)} model(s) x {len(cases)} case(s) x {plan.repeats} repeat(s)")
         for e in est:
-            usd = "unknown price" if e["est_usd"] is None else f"~${e['est_usd']}"
+            usd = "unknown price" if e["est_usd"] is None else f"~${e['est_usd']} (worst ${e['worst_usd']})"
             print(f"  {e['spec']:<40} ~{e['est_calls']} calls  {usd}" + ("" if e["paid"] else "  (not billed)"))
-        if any(e["paid"] for e in est) and not args.yes_spend:
-            print("\nNo model was called. Re-run with --yes-spend to make these paid calls.")
+        paid = [e for e in est if e["paid"]]
+        total = sum(e["est_usd"] or 0 for e in paid)
+        if paid:
+            print(f"  expected total ~${total:.2f}; worst case ${sum(e['worst_usd'] or 0 for e in paid):.2f}"
+                  + (f"; cap ${args.max_spend:.2f}" if args.max_spend else ""))
+        if paid and not args.yes_spend:
+            print("\nNo model was called. Re-run with --yes-spend --max-spend USD to make these paid calls.")
             return
+        guard = None
+        if paid:
+            if args.max_spend <= 0:
+                sys.exit("benchmark: --yes-spend needs --max-spend USD (hard cap)")
+            if any(e["est_usd"] is None for e in paid):
+                sys.exit("benchmark: a paid model has no price; give --prices (the cap cannot be enforced)")
+            if total > args.max_spend:
+                sys.exit(f"benchmark: expected ~${total:.2f} exceeds --max-spend ${args.max_spend:.2f}; "
+                         "reduce cases/repeats/models")
+            from .spend_guard import SpendGuard
+            ledger = Path(args.spend_ledger) if args.spend_ledger else Path(args.out) / "spend_ledger.jsonl"
+            guard = SpendGuard(args.max_spend, prices, ledger)
+            print(f"Spend guard: cap ${guard.cap:.2f}, already spent ${guard.spent:.4f} (ledger {ledger}); "
+                  "no retries")
         res = MB.run_benchmark(plan, Path(args.out), allow_live=args.yes_spend, prices=prices,
-                               dpi=args.dpi, ocr=args.ocr)
+                               guard=guard, dpi=args.dpi, ocr=args.ocr)
     print((Path(args.out) / "comparison.md").read_text())
     print(f"Tables: {Path(args.out) / 'comparison.csv'}  {Path(args.out) / 'per_case.csv'}  "
           f"{Path(args.out) / 'per_run.csv'}")
