@@ -65,6 +65,9 @@ DEFAULT_PRICES: Dict[str, tuple] = {
     "gpt-5-mini": (0.25, 2.0),
     "gemini-2.5-pro": (1.25, 10.0),
     "gemini-2.5-flash": (0.30, 2.50),
+    # ai.google.dev/gemini-api/docs/pricing, checked 2026-11-11: standard tier, prompts <= 200k
+    # (ours are ~10k); thinking tokens bill as output. gemini-2.5-pro is closed to new API users.
+    "gemini-3.1-pro-preview": (2.0, 12.0),
 }
 
 
