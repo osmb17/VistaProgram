@@ -165,3 +165,26 @@ def test_a_paid_benchmark_without_a_guard_is_refused(tmp_path):
     plan = MB.BenchmarkPlan(specs=["openai:gpt-5.1"], cases=[MB.Case("c", "x.pdf")])
     with pytest.raises(PermissionError, match="hard spending cap"):
         MB.run_benchmark(plan, tmp_path, allow_live=True)
+
+
+def test_rounds_stay_balanced_and_stop_when_another_round_may_not_fit(tmp_path, monkeypatch):
+    class Guard:
+        cap, spent, tripped = 10.0, 0.0, None
+
+        @property
+        def remaining(self):
+            return self.cap - self.spent
+
+    g = Guard()
+
+    def fake_run_case(case, spec, run_dir, *, label=None, **kw):
+        g.spent += 2.0                                   # each run costs $2
+        return {"model": label or spec, "spec": spec, "case": case.case_id, "status": "ok", "scored": False,
+                "calls": 1, "cost_usd": 2.0, "latency_mean_s": 1.0, "truncated_calls": 0, "model_refusals": 0,
+                "json_parse_failures": 0, **{c: 0 for c in MB.CAGE_COLS}}
+    monkeypatch.setattr(MB, "run_case", fake_run_case)
+    plan = MB.BenchmarkPlan(specs=["anthropic:x", "openai:y"], cases=[MB.Case("c", "x.pdf")], repeats=3)
+    res = MB._run_all(plan, tmp_path, runner=None, prices={}, guard=g)
+    # round 1 = $4, $6 left >= 1.5 x 4 -> round 2; then $2 left < $6 -> stop, two full rounds
+    assert [(r["model"], r["repeat"]) for r in res["rows"]] == [("anthropic:x", 1), ("openai:y", 1), ("anthropic:x", 2), ("openai:y", 2)]
+    assert "2 complete round(s)" in (tmp_path / "budget_stop.txt").read_text()

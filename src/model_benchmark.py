@@ -445,10 +445,13 @@ def _run_all(plan: BenchmarkPlan, out_dir: Path, *, runner, prices, guard, **run
         "specs": plan.specs, "repeats": plan.repeats, "labels": plan.labels,
         "cases": [asdict(c) for c in plan.cases]}, indent=2))
     rows: List[Dict[str, Any]] = []
-    for spec in plan.specs:
-        label = plan.labels.get(spec, spec)
+    # Balanced rounds: round k runs every case on every model before round k+1
+    # starts, so a budget stop never leaves one provider with fewer runs.
+    for k in range(1, plan.repeats + 1):
+        round_start = guard.spent if guard is not None else 0.0
         for case in plan.cases:
-            for k in range(1, plan.repeats + 1):
+            for spec in plan.specs:
+                label = plan.labels.get(spec, spec)
                 run_dir = out_dir / "runs" / LP.spec_slug(label) / case.case_id / f"r{k}"
                 row = run_case(case, spec, run_dir, label=label, runner=runner, prices=prices, **run_kw)
                 row["repeat"] = k
@@ -464,8 +467,20 @@ def _run_all(plan: BenchmarkPlan, out_dir: Path, *, runner, prices, guard, **run
                             row["withheld_rows"], row["refusals"], row["unverified_cut_released"])
                 _write_csv(out_dir / "per_run.csv", rows)
                 if guard is not None and guard.tripped:
-                    logger.warning("spend guard tripped (%s); benchmark stopped", guard.tripped)
+                    logger.warning("spend guard tripped (%s); benchmark stopped mid-round %d", guard.tripped, k)
                     return write_reports(rows, out_dir)
+        if guard is not None and k < plan.repeats:
+            # start the next round only if what is left covers this round's real cost with a margin
+            need = (guard.spent - round_start) * ROUND_MARGIN
+            if guard.remaining < need:
+                logger.warning("round %d cost $%.2f; $%.2f left < $%.2f needed for another balanced round; "
+                               "stopping with %d complete round(s)", k, guard.spent - round_start,
+                               guard.remaining, need, k)
+                (out_dir / "budget_stop.txt").write_text(
+                    f"stopped after {k} complete round(s): ${guard.remaining:.2f} left of ${guard.cap:.2f}, "
+                    f"next round needs ~${need:.2f}\n")
+                break
+    return write_reports(rows, out_dir)
     return write_reports(rows, out_dir)
 
 
@@ -506,6 +521,8 @@ def run_offline(entries: List[tuple], out_dir: Path, *, runner: Optional[Pipelin
 # ─────────────────────────────────────────────────────────────────────────────
 # Reports
 # ─────────────────────────────────────────────────────────────────────────────
+
+ROUND_MARGIN = 1.5   # next balanced round must fit 1.5x the last round's actual cost
 
 CAGE_COLS = ("rows", "withheld_rows", "refusals", "withheld_callouts", "unverified_cut_released")
 
