@@ -1758,6 +1758,23 @@ _CLOSED_TIE_LOC_RE = re.compile(r"\b(?:hoops?|rings?|stirrups?|ties?)\b", re.I)
 _TIE_NOTE_REF_RE = re.compile(r"\b(?:see|per)\s+(?:general\s+)?notes?\s*\d+\b|\bnotes?\s*\d+\s+hooks?\b", re.I)
 
 
+TRANSVERSE_SHAPE_TOKEN = "transverse_shape_not_drawn"
+# The callout's own words naming a transverse bar. "TIE BAR(S)" are straight bars
+# (slab joints, dowel ties) and are excluded.
+_TRANSVERSE_MEMBER_RE = re.compile(
+    r"\b(?:hoops?|stirrups?|rings?|spirals?|ties(?!\s+bars?\b)|tie(?=\s*(?:@|at\s+\d|,|\.|$)))\b", re.I)
+
+
+def _transverse_member_named(callout: Dict[str, Any]) -> Optional[str]:
+    """The transverse member the callout names in its printed text or location
+    ("ties", "hoops", ...), or None. Only the callout's own words count."""
+    for k in ("evidence_text", "location"):
+        m = _TRANSVERSE_MEMBER_RE.search(str(callout.get(k) or ""))
+        if m:
+            return m.group(0)
+    return None
+
+
 def _closed_tie_row(callout: Dict[str, Any], bar: Dict[str, Any]) -> bool:
     shape = str(bar.get("shape_type") or callout.get("shape_type") or "").strip().lower()
     if shape in ("circular_hoop", "rectangular_hoop"):
@@ -1875,6 +1892,16 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
     L, W, T = (_dim_in(dims.get(k)) for k in ("length", "width", "thickness"))
     for bar in entry.get("bars") or []:
         if bar.get("classic_engine_row"):
+            continue
+        member = _transverse_member_named(callout)
+        if member and "shape_not_drawn_straight_assumed" in (bar.get("evidence_review_tokens") or []):
+            # 0. A tie / hoop / stirrup / ring / spiral whose shape was not drawn: the
+            #    straight length is the calculator's assumption, not a bar (pilot
+            #    2026-11-11: "(3) #3 REBAR TIES WITHIN TOP 5\"" released as a 9'-0" straight).
+            bar["evidence_review_tokens"].remove("shape_not_drawn_straight_assumed")
+            _open_length(bar, TRANSVERSE_SHAPE_TOKEN,
+                         f"the callout names {member!r}, a closed/transverse bar, but no shape was drawn or "
+                         f"read; a straight cut length would be a guess", named_member=member)
             continue
         no_leg = all(str(bar.get(h) or "none").strip().lower() in ("none", "", "null", "0-0", "0")
                      for h in ("hook_left", "hook_right"))
