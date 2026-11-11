@@ -52,10 +52,22 @@ def defer_cage_reads(extracted_data: Optional[Dict[str, Any]], collector: List[D
     return out
 
 
+def markup_notes(comments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """PDF comments in the cage_params evidence form (``verbatim`` / ``authority``)."""
+    from .pdf_comments import describe
+    return [{"verbatim": describe(c), "text": c.get("text"), "author": c.get("author"), "date": c.get("date"),
+             "authority": "MARKUP", "evidence_view": "PDF comment"} for c in comments if c.get("text")]
+
+
 def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *, job_id: str,
                        page_number: int, page_map: Optional[Dict[str, Any]],
-                       engine_review: Optional[List[Dict[str, Any]]]) -> Tuple[List[Any], Dict[str, Any]]:
-    """Solve every deferred cage read of the page together. Returns (page bars, summary)."""
+                       engine_review: Optional[List[Dict[str, Any]]],
+                       comments: Optional[List[Dict[str, Any]]] = None,
+                       pdf_path: Any = None) -> Tuple[List[Any], Dict[str, Any]]:
+    """Solve every deferred cage read of the page together. Returns (page bars, summary).
+
+    ``comments``: the page's PDF comments (src/pdf_comments.read_pdf_comments). Each cage read carries
+    them as ``cage_params["_markup_notes"]`` (MARKUP evidence, never DESIGN)."""
     from .bar_takeoff import convert_barlist_to_records
     from .parametric_dispatcher import apply_parametric_solvers, associate_cage_views
     from .rebar_calculator import generate_full_barlist
@@ -70,6 +82,8 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
         s["page_number"] = page_number
         s["_page_cage_invocation"] = e["invocation"]
         s["_page_cage_kind"] = e["kind"]
+        if comments and isinstance(s.get("cage_params"), dict):
+            s["cage_params"]["_markup_notes"] = markup_notes(comments)
         structs.append(s)
     associated = associate_cage_views(structs)
     # A callout-only copy that did not become a view of a cage is not this pass's to solve:
@@ -83,16 +97,39 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
                      if (str(getattr(b, "structure_ref", "") or ""), str(getattr(b, "structure_label", "") or ""))
                      not in view_names]
         summary["views_removed_rows"] = before - len(page_bars)
+    # Engineering Investigator V1 (src/cage_investigator.py): page evidence, and typed
+    # diameter candidates for reads with none, BEFORE the one solve.
+    from . import cage_investigator as inv
+    inv_mode = inv.mode()
+    findings: List[Dict[str, Any]] = []
+    steps: List[Dict[str, Any]] = []
+    evidence: List[Dict[str, Any]] = []
+    if inv_mode != "off":
+        evidence = inv.collect_page_evidence(pdf_path, page_number, comments or [], solve)
+        steps.append({"step": "collect_evidence", "status": "done"})
+        steps.append({"step": "diameter_candidates",
+                      "status": "done" if inv.enrich_cage_reads(solve, evidence, findings) else "skipped"})
     try:
         ex = apply_parametric_solvers({"job_id": job_id, "structures": solve}, page_map, param_extractor=None)
     except Exception as exc:  # never lose the page's other rows
         logger.warning("Page %d: page-level cage pass failed (non-fatal): %s", page_number, exc)
         return page_bars, summary
+    if inv_mode == "full":
+        inv.investigate_solved(ex.get("structures") or [], findings, page_bars, evidence, steps)
+        inv.apply_findings_to_rows(ex.get("structures") or [], findings)
+    if inv_mode != "off":
+        refs = [str(s.get("structure_ref") or s.get("structure_label") or "") for s in ex.get("structures") or []
+                if isinstance(s, dict) and not s.get("view_of")
+                and (s.get("parametric_plan") or isinstance(s.get("engine_refusal"), dict))]
+        summary["investigation"] = inv.report(refs, page_number, evidence, findings, steps)
     for s in ex.get("structures") or []:
         if isinstance(s, dict) and isinstance(s.get("engine_refusal"), dict):
             summary["refused"] += 1
             if engine_review is not None:
-                engine_review.append({"job_id": job_id, "page_number": page_number, **s["engine_refusal"]})
+                ref = s.get("structure_ref") or s.get("structure_label")
+                qs = [f["question"] for f in findings if f.get("question") and f["structure_ref"] == ref]
+                engine_review.append({"job_id": job_id, "page_number": page_number, **s["engine_refusal"],
+                                      **({"investigation_questions": qs} if qs else {})})
         if isinstance(s, dict) and s.get("parametric_plan"):
             summary["cages"] += 1
     rows = [s for s in ex.get("structures") or [] if isinstance(s, dict) and not s.get("view_of")]

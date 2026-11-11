@@ -103,17 +103,37 @@ def test_real_pipeline_gives_one_cage_with_three_withheld_rows(name, tmp_path, m
     assert ties["BendChartType"] == "T13" and "ring_lap_unconfirmed" in ties["NeedsReviewReason"]
     verts = next(r for r in rows if r["BarSize"] == "#6")
     assert "unverified_dimension" in verts["NeedsReviewReason"] and '66"' in verts["NeedsReviewReason"]
+    # the sticky note on the callout reaches the row (MARKUP, not applied), as does the overlong bar
+    assert 'PDF comment by zavalac (2022-08-16)' in verts["NeedsReviewReason"]
+    assert 'a straight 66" bar is longer than the 60" of concrete' in verts["NeedsReviewReason"]
 
 
 def test_v23_upload_detail_letter_only_on_callout_reads_is_one_withheld_cage(tmp_path, monkeypatch):
     """PRO v23, upload 222435: cage_params only on unlabelled reads, "B" only on callout reads.
-    v23 shipped 6 generic rows (4 #6 twice with a 5'-6" length) beside a refused section.
-    No cage read has a readable diameter, so the one cage "Detail B" refuses, every family
-    withheld for review, and no row reaches the barlist."""
+    v23 shipped 6 generic rows (4 #6 twice with a 5'-6" length) beside a refused section; v24
+    gave one refused "Detail B" (no readable diameter: the drawn text is corrupted "ddedit").
+    The investigator takes the typed "24\" BASE" as an UNRESOLVED candidate, so the cage
+    solves like the other uploads: three rows, every cut withheld, the questions attached."""
     items, rows = _replay(_V23, tmp_path, monkeypatch)
-    cages = [it for it in items if str(it.get("plan_code") or "").startswith("CAGE")]
-    assert [(it["structure_ref"], it["status"]) for it in cages] == [("Detail B", "ENGINE_REFUSED")]
-    assert "hole_diameter_ft" in cages[0]["reason"]
-    held = {(c["bar_size"], c.get("quantity")) for c in cages[0]["withheld_callouts"]}
-    assert ("#6", 4) in held and any(size == "#3" for size, _ in held)
-    assert rows == []
+    assert [it for it in items if str(it.get("plan_code") or "").startswith("CAGE")] == []
+    assert sorted((r["BarSize"], r["Quantity"]) for r in rows) == [("#3", "7"), ("#4", "2"), ("#6", "4")]
+    assert {r["StructureRef"] for r in rows} == {"Detail B"}
+    assert all(not r["CutLengthFinal"] for r in rows)
+    verts = next(r for r in rows if r["BarSize"] == "#6")
+    assert "PDF comment by zavalac" in verts["NeedsReviewReason"]
+    report = json.loads((tmp_path / "out" / "cage_investigation.json").read_text())[0]
+    checks = {f["check"] for f in report["findings"]}
+    assert {"diameter_from_typed_text", "corrupted_cad_text", "bar_longer_than_concrete",
+            "comment_revises_printed_value", "ring_count_derived", "ties_below_verticals",
+            "hook_note_vs_lap", "shop_default_braces"} <= checks
+    assert report["budget"]["model_calls"] == 0
+
+
+@pytest.mark.parametrize("name", sorted(_JOBS))
+def test_every_upload_gets_the_same_investigation(name, tmp_path, monkeypatch):
+    """Three uploads, three different model reads: one set of engineering questions."""
+    _replay(_JOBS[name], tmp_path, monkeypatch)
+    report = json.loads((tmp_path / "out" / "cage_investigation.json").read_text())[0]
+    checks = {f["check"] for f in report["findings"]}
+    assert {"bar_longer_than_concrete", "comment_revises_printed_value", "ring_count_derived",
+            "ties_below_verticals", "hook_note_vs_lap", "shop_default_braces"} <= checks

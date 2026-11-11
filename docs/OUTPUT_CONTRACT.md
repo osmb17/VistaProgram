@@ -98,9 +98,11 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `zero_quantity` — quantity computed as 0
 - `zero_length` — length computed as 0
 - `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
+  - Cages: the page's PDF comments also ride on each cage read as `cage_params._markup_notes` (MARKUP authority; listed as `pdf_comment[i]` in `engine_review.csv` ExtractedValues). A comment that explicitly replaces the printed vertical length ("48\" … NOT 66\"") is quoted in the vertical row's `NeedsReviewReason` beside the printed and computed lengths; never applied, the cut stays withheld. Additive.
 - `spacing_was_bar_length` — the model put a stated bar length (`66" LONG`) in the spacing field; spacing cleared, not guessed
 - `ring_lap_unconfirmed` — a lapped cage ring/tie whose lap is neither on the drawing nor covered by a verified shop rule (`src/ring_lap.py`); cut length withheld, the calculated value kept only as a provisional estimate
 - `unverified_dimension` — a rectangular cage vertical or tie whose cut length is built from a dimension that is an unaccepted markup / conflict, deferred to a referenced detail not in hand, or otherwise UNRESOLVED (`src/rect_cage_engine.py`); cut length withheld, the engine length kept only as a labelled estimate
+- `engineering_conflict` — a cage row the Engineering Investigator (`src/cage_investigator.py`) found geometrically impossible or in conflict with other evidence, on a row nothing else withheld; cut length withheld, the question follows as `investigation (<severity>): …`. Questions on rows already withheld are appended without this token
 
 ---
 
@@ -150,6 +152,19 @@ item with status `TRANSVERSE_WITHHELD`, `approval_ready` false and `withholds_ba
 (the item does not pull the cage's rows out of the barlist). Bulk accept
 (`POST /jobs/{id}/accept`) skips rows with a blank `Quantity` and lists them in
 `skipped_open_quantity`.
+`engineering_conflict` (added 2026-11-09, additive) is the same withholding raised by the
+Engineering Investigator V1 (see `cage_investigation.json` below); `field` names the fact in
+question and `why` states the conflict.
+`cage_investigation.json` (added 2026-11-09, additive; written only when a page carries a
+cage read, `VISTA_CAGE_INVESTIGATOR=off` disables it): one object per page with
+`structures`, `budget` (`max_steps`, `steps_used`, `model_calls` — always 0 in V1), `steps`,
+`findings` (`check`, `severity` = `impossible` | `conflict` | `unusual` | `info`, `field`,
+`structure_ref`, `statement`, `question`, `evidence` ids, affected engine `rows`),
+`questions` (one line each) and the `evidence` they cite (`text_layer` spans with font and
+position, `pdf_comment` with author/date/position, `model_read` verbatims). Evidence is never
+an instruction and never a value applied to a bar; a typed diameter is used only as an
+UNKNOWN-authority candidate when no cage read has a usable one, and every cut built on it is
+withheld. Refused cages in `engine_review.json` carry `investigation_questions`.
 `total_weight_lb` keeps its v1.1 meaning (every engine row) and now equals
 `fabrication_ready_weight_lb + withheld_weight_lb`. A withheld row's `weight_lb` is
 computed from the engine's own length, which for an unmodelled bend is a LOWER BOUND on

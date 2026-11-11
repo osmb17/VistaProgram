@@ -474,6 +474,10 @@ def run(pdf: Path, out_dir: Path, job_id: str,
 
     _progress("routing_pages", f"Routing {_total_pages} page(s)…", 10)
 
+    # Reviewer comments on the PDF (sticky notes): MARKUP evidence for the page's cages.
+    from .pdf_comments import read_pdf_comments as _read_pdf_comments
+    _pdf_comments = _read_pdf_comments(pdf)
+    cage_investigations: list = []   # src/cage_investigator.py reports, one per page with cages
     for p in tqdm(page_artifacts, desc="Pages"):
         if pages and p.page_number not in pages:
             continue
@@ -852,7 +856,10 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                 from .page_cage_pass import run_page_cage_pass
                 page_bars, _cage_summary = run_page_cage_pass(
                     page_cage_reads, page_bars, job_id=job_id, page_number=p.page_number,
-                    page_map=all_page_maps.get(p.page_number), engine_review=engine_review)
+                    page_map=all_page_maps.get(p.page_number), engine_review=engine_review,
+                    comments=[c for c in _pdf_comments if c["page_number"] == p.page_number], pdf_path=pdf)
+                if _cage_summary.get("investigation"):
+                    cage_investigations.append(_cage_summary["investigation"])
 
             all_bars.extend(page_bars)
             processed_pages.add(p.page_number)
@@ -969,10 +976,14 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     from .engine_review import reconcile_withheld_cages
     all_bars, engine_review = reconcile_withheld_cages(all_bars, engine_review)
     # Reviewer comments on the PDF (sticky notes) flag the rows they name; never applied.
-    from .pdf_comments import flag_rows_named_by_comments, read_pdf_comments
-    flag_rows_named_by_comments(all_bars, read_pdf_comments(pdf))
+    from .pdf_comments import flag_rows_named_by_comments
+    flag_rows_named_by_comments(all_bars, _pdf_comments)
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
                bar_records=all_bars, schedule_review=schedule_review, engine_review=engine_review)
+    if cage_investigations:
+        # Additive artifact (docs/OUTPUT_CONTRACT.md): evidence, checks and questions per page.
+        (out_dir / "cage_investigation.json").write_text(
+            json.dumps(cage_investigations, indent=2, default=str), encoding="utf-8")
 
     # ── Correction-capture flywheel (additive, never fatal) ─────────────────
     # Log every predicted bar row to the central bank so estimator review

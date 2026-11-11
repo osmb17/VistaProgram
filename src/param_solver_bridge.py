@@ -539,6 +539,12 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         printed = _printed_vert_length_in(params.get("vertical_bars") or [])
         if printed:
             out["_printed_vert_length_in"] = {"value": round(printed[0], 2), "verbatim": printed[1]}
+            from .pdf_comments import describe, markup_bar_length
+            mk = markup_bar_length(params.get("_markup_notes") or [], printed[0])
+            if mk:
+                # A PDF comment replacing the printed length (MARKUP): evidence for the
+                # contract, never an input the engine builds from.
+                out["_printed_vert_length_in"]["markup"] = {"value": mk["value_in"], "evidence": describe(mk)}
         vtext = " ".join(str(v.get("verbatim") or "") for v in (params.get("vertical_bars") or [])
                          if isinstance(v, dict))
         if _HOOK_RE.search(vtext) or re.search(r"\b(?:J|L)-?\s*BARS?\b|\bBEND\b", vtext, re.I):

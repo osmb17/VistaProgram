@@ -31,6 +31,7 @@ import contextlib
 import dataclasses
 import io
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.ring_lap import RING_LAP_TOKEN  # a lapped ring whose lap nobody has stated or verified
@@ -338,7 +339,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     printed = dims.pop("_printed_vert_length_in", None)
     if isinstance(printed, dict) and printed.get("value") and not transverse_withheld:
         _compare_printed_vert_length(float(printed["value"]), str(printed.get("verbatim") or ""),
-                                     inputs, provenance, assumptions)
+                                     inputs, provenance, assumptions, markup=printed.get("markup"))
 
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
     if is_spiral and "spiral_end_turns" not in inputs:
@@ -419,28 +420,48 @@ def _engine_vert_length_in(inputs: Dict[str, Any], provenance: Dict[str, Dict[st
 
 
 def _compare_printed_vert_length(printed_in: float, verbatim: str, inputs: Dict[str, Any],
-                                 provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]]) -> None:
+                                 provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]],
+                                 markup: Optional[Dict[str, Any]] = None) -> None:
     """A bar length printed on the vertical callout ("4-NO.6 BARS 66\" LONG") against
     the engine's depth-less-clearances length. Agreement is recorded as drawing
     evidence for the computed length. Disagreement is kept with both values: the
     engine value is NOT overwritten (the printed length may measure a different
     bar, e.g. before a hook), and the vertical row's cut is withheld until an
-    engineer says which governs."""
+    engineer says which governs.
+
+    Two more facts join the same reason (2026-11-08, UCSB pole base):
+      * a printed straight length longer than the concrete it is cast in is a drawing
+        conflict, said in those words;
+      * a PDF comment replacing the printed length (``markup``, MARKUP authority) is
+        shown with its author and date. It is never applied to the cut, and while it
+        stands, agreement with the printed length does not verify the computed one."""
     computed = _engine_vert_length_in(inputs, provenance)
     if computed is None:
         return
-    if abs(computed - printed_in) <= 0.5:
+    if abs(computed - printed_in) <= 0.5 and not markup:
         provenance["vert_length_in"] = {"class": OBSERVED, "value": computed,
                                         "evidence": f"printed on the vertical callout: \"{verbatim}\" ({printed_in:g}\") "
                                                     f"agrees with depth less clearances ({computed:g}\")"}
         return
-    why = (f"the drawing prints the vertical bar length {printed_in:g}\" (\"{verbatim}\") but depth less "
-           f"clearances gives {computed:g}\"; which governs is not established — the engine length is shown, "
-           f"the printed length is kept, the cut is withheld")
+    depth_in = float(inputs["cage_depth_ft"]) * 12
+    parts = [f"the drawing prints the vertical bar length {printed_in:g}\" (\"{verbatim}\") "
+             f"and depth less clearances gives {computed:g}\""]
+    if printed_in > depth_in + 0.5 and not _HOOK_IN_TEXT_RE.search(verbatim):
+        parts.append(f"a straight {printed_in:g}\" bar is longer than the {depth_in:g}\" of concrete it is cast in")
+    if markup:
+        parts.append(f"{markup['evidence']} — markup, not design: it replaces the printed length with "
+                     f"{float(markup['value']):g}\" but is not applied until an engineer confirms it")
+    why = "; ".join(parts) + "; which governs is not established — the engine length is shown, the cut is withheld"
     provenance["vert_length_in"] = {"class": UNRESOLVED, "value": computed, "printed_in": printed_in,
-                                    "evidence": f"printed \"{verbatim}\" = {printed_in:g}\" vs computed {computed:g}\""}
+                                    **({"markup_in": float(markup["value"]), "markup_evidence": markup["evidence"]}
+                                       if markup else {}),
+                                    "evidence": f"printed \"{verbatim}\" = {printed_in:g}\" vs computed {computed:g}\""
+                                                + (f" vs PDF comment {float(markup['value']):g}\"" if markup else "")}
     assumptions.append({"field": "vert_length_in", "value": computed, "class": UNRESOLVED,
                         "affects": [_VERTS], "why": why})
+
+
+_HOOK_IN_TEXT_RE = re.compile(r"\bhook|\bbend|\bJ-?\s*BAR|\bL-?\s*BAR|\d+\s*°", re.I)
 
 
 def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
