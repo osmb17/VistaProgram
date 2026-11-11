@@ -337,8 +337,39 @@ _CROSS_TIE_RE = re.compile(r"\bcross[\s-]*ties?\b|\bcrossties?\b|\b(?:intermedia
 _CLAUSE_SPLIT_RE = re.compile(r"[;,\n]")
 
 
+# A bar_size FIELD written whole as a size: "#6", "# 6", "#06", and the "NO."
+# form some drawings print, "NO.6" / "NO. 6" / "No 6". The whole string must be
+# the size: "#8#4", "18M", "NO.6 BARS" are not sizes. Free text is never read
+# with the "NO." form ("SEE NOTE NO. 3" is not a #3 bar).
+_BAR_SIZE_FIELD_RE = re.compile(r"^(?:#|NO\.?)\s*(\d{1,2})$", re.I)
+
+
+def normalize_bar_size(raw: Any) -> Optional[str]:
+    """A bar_size field → '#N' when it is exactly one US bar size #3-#18, else None.
+
+    Only the notation is normalised ("NO.6" → "#6"); the number is the one the
+    read states. The entry's own ``bar_size`` / ``verbatim`` are left untouched.
+    """
+    m = _BAR_SIZE_FIELD_RE.match(str(raw or "").strip())
+    if not m or not 3 <= int(m.group(1)) <= 18:
+        return None
+    return f"#{int(m.group(1))}"
+
+
+def _size_field(entry: Dict[str, Any]) -> str:
+    """An entry's bar_size for the engine contract: '#N' when it is a bar size in
+    either notation, otherwise the stripped text as read (so the input checks and
+    the contract still see, and refuse, what is not a size)."""
+    raw = str(entry.get("bar_size") or "").strip()
+    return normalize_bar_size(raw) or raw
+
+
 def _bar_size(raw: Any) -> str:
-    """'#5', '# 5', '#05' → '#5'; anything without a #-size → ''."""
+    """'#5', '# 5', '#05' → '#5'; a whole-string 'NO.5' / 'NO. 5' / 'No 5' → '#5';
+    anything else without a #-size → ''."""
+    whole = normalize_bar_size(raw)
+    if whole:
+        return whole
     m = _SIZE_TOKEN_RE.search(str(raw or ""))
     return f"#{int(m.group(1))}" if m else ""
 
@@ -522,7 +553,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     prov: Dict[str, str] = {"cage_depth_ft": "OBSERVED", "hole_diameter_ft": "OBSERVED"}
     verts = _first_mat(params.get("vertical_bars"))
     if verts:
-        size = str(verts.get("bar_size") or "").strip()
+        size = _size_field(verts)
         if size:
             out["vert_bar_size"] = size
             prov["vert_bar_size"] = "OBSERVED"
@@ -563,7 +594,7 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         if spacing is not None and spacing > 0:
             out["ring_spacing_in"] = round(spacing, 2)
             prov["ring_spacing_in"] = "OBSERVED"
-        size = str(rings.get("bar_size") or "").strip()
+        size = _size_field(rings)
         if size:
             out["ring_bar_size"] = size
             prov["ring_bar_size"] = "OBSERVED"
@@ -886,7 +917,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         _record_authority(out, key, params.get(field), unit)   # also when only candidates exist
     longs = _first_mat(params.get("longitudinal_bars"))
     if longs:
-        size = str(longs.get("bar_size") or "").strip()
+        size = _size_field(longs)
         if size:
             out["long_bar_size"], prov["long_bar_size"] = size, "OBSERVED"
         count = _stated_count(longs)
@@ -914,7 +945,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
                                  f"the engine builds it straight — detail the hook"})
     ties = _first_mat(params.get("ties"))
     if ties:
-        size = str(ties.get("bar_size") or "").strip()
+        size = _size_field(ties)
         if size:
             out["tie_bar_size"], prov["tie_bar_size"] = size, "OBSERVED"
         spacing = normalize_dim(ties.get("spacing"))

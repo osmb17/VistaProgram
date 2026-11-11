@@ -330,7 +330,6 @@ def _strip_model_reviewer_keys(node: Any, path: str, rejected: List[str]) -> Any
 ENGINE_REFUSED = "ENGINE_REFUSED"   # the Classic engine (or its contract) rejected the inputs
 INPUT_BLOCKED = "INPUT_BLOCKED"     # Vista's input checks stopped them before the engine ran
 
-_BAR_SIZE_RE = re.compile(r"^#\s?(\d{1,2})$")
 _FT_IN_RE = re.compile(r"(\d+)\s*'\s*-?\s*(\d+)(?:\s+\d+/\d+)?\s*\"")
 _UNMARKED_DIM_RE = re.compile(r"^\s*\d+\s*-\s*\d+(?:\s+\d+/\d+)?\s*$")
 _ARITHMETIC_RE = re.compile(r"\s[+=]\s|\bminus\b|\bplus\b|\bsum of\b|\btotal of\b|\bcomputed\b|\bcalculated\b",
@@ -345,7 +344,8 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
     real drawing (G06 Sonnet 4.5); each makes the value untrustworthy, so the cage
     is withheld from fabrication rather than run. Nothing is rewritten.
 
-      * a bar size that is not a bar size ("#8#4")
+      * a bar size that is not a bar size ("#8#4"). The notation a drawing prints,
+        "NO.6" / "NO. 6", is a bar size (#6); only the notation differs.
       * a malformed feet-inch dimension, inches >= 12 ("1'-12\"")
       * a dimension with no foot/inch marks ("12-0")
       * spiral pitch equal to the spiral OD or the hole diameter (a diameter read as a pitch)
@@ -353,14 +353,14 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
     Engine/company-standard derivations are not checked here: they never carry DESIGN.
     """
     from .param_extract import normalize_dim
+    from .param_solver_bridge import normalize_bar_size
     problems: List[str] = []
     for key in _CAGE_BAR_LISTS:
         for i, bar in enumerate(params.get(key) or []):
             size = bar.get("bar_size") if isinstance(bar, dict) else None
             if size in (None, ""):
                 continue
-            m = _BAR_SIZE_RE.match(str(size).strip())
-            if not m or not 3 <= int(m.group(1)) <= 18:
+            if normalize_bar_size(size) is None:
                 problems.append(f"{key}[{i}].bar_size '{size}' is not a bar size (#3-#18)")
     for key, val in params.items():
         if key in _CAGE_NON_DIM_KEYS or str(key).startswith("_"):
@@ -518,6 +518,7 @@ def _resolve_dimension_chains(params: Dict[str, Any]) -> List[str]:
     Returns the review problems it raises (non-blocking).
     """
     from .param_extract import normalize_dim
+    from .param_solver_bridge import normalize_bar_size
     problems: List[str] = []
     for key, val in list(params.items()):
         if not (isinstance(val, dict) and "verbatim" in val):
@@ -1279,13 +1280,15 @@ def _callout_families(struct: Dict[str, Any], include_callouts: bool = True) -> 
     a printed count, and (``include_callouts``) its model callouts with a quantity.
     Corroboration only; never the basis for identity. A cage_params read is
     judged by its structured facts alone (its free callouts may disagree)."""
-    from .param_solver_bridge import _stated_count
+    from .param_solver_bridge import _stated_count, normalize_bar_size
     out = set()
     cp = struct.get("cage_params") or {}
     for key in ("vertical_bars", "longitudinal_bars"):
         for e in cp.get(key) or []:
             if isinstance(e, dict) and e.get("bar_size"):
-                out.add((str(e["bar_size"]).replace(" ", ""), _stated_count(e)))
+                # "NO.6" and "#6" are the same family in two notations.
+                out.add((normalize_bar_size(e["bar_size"]) or str(e["bar_size"]).replace(" ", ""),
+                         _stated_count(e)))
     for c in (struct.get("rebar_callouts") or []) if include_callouts else []:
         if isinstance(c, dict) and c.get("bar_size") and c.get("quantity") not in (None, ""):
             try:
