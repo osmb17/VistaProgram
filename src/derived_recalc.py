@@ -235,10 +235,11 @@ UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
 # geometry impossible or its evidence in conflict; acknowledging the question does not
 # answer it, so the cut stays withheld.
 ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
-WITHHELD_CUT_LENGTH_TOKENS = (UNMODELLED_SHAPE_TOKEN, SHOP_DEFAULT_TOKEN, MARKUP_TOKEN,
-                              RING_LAP_UNCONFIRMED_TOKEN, UNVERIFIED_DIMENSION_TOKEN,
-                              TRANSVERSE_UNRESOLVED_TOKEN, FAMILY_NOT_MODELLED_TOKEN,
-                              ENGINEERING_CONFLICT_TOKEN)
+# Since 2026-11-11 the one list lives in src/fabrication_gate.py (cage AND generic
+# withholding tokens); this name is kept for callers. Every constant above is in it
+# (tests/test_fabrication_gate.py checks).
+from .fabrication_gate import RESTRICTION_TOKENS as _GATE_TOKENS, restriction as _gate_restriction  # noqa: E402
+WITHHELD_CUT_LENGTH_TOKENS = tuple(sorted(_GATE_TOKENS))
 
 
 def _cut_length_withheld(row: Dict[str, Any]) -> bool:
@@ -256,8 +257,7 @@ def _cut_length_withheld(row: Dict[str, Any]) -> bool:
     # All three stay withheld after a revision (engineering decision, 2026-11-05):
     # a new length does not detail an unmodelled bend, accept a shop default,
     # or turn handwritten markup into drawing evidence.
-    reason = _cell(row, "NeedsReviewReason")
-    return any(token in reason for token in WITHHELD_CUT_LENGTH_TOKENS)
+    return _gate_restriction(_cell(row, "NeedsReviewReason")) is not None
 
 
 def fabrication_restricted(row: Dict[str, Any]) -> bool:

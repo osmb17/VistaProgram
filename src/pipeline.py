@@ -978,6 +978,14 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Reviewer comments on the PDF (sticky notes) flag the rows they name; never applied.
     from .pdf_comments import flag_rows_named_by_comments
     flag_rows_named_by_comments(all_bars, _pdf_comments)
+    # One final fabrication check for every row, cage or generic (src/fabrication_gate.py):
+    # a row whose own reason tokens say its length is unsupported never leaves cut-ready,
+    # whichever calculation path produced it.
+    from .fabrication_gate import gate_records
+    _gated = gate_records(all_bars)
+    if _gated:
+        logger.warning("fabrication gate withheld the cut length of %d row(s)", len(_gated))
+        (out_dir / "fabrication_gate.json").write_text(json.dumps(_gated, indent=2, default=str), encoding="utf-8")
     export_all(all_records, out_dir, trial_tag=trial_tag, detail_links=all_links,
                bar_records=all_bars, schedule_review=schedule_review, engine_review=engine_review)
     if cage_investigations:
