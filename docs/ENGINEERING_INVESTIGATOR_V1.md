@@ -50,7 +50,7 @@ statement, question, evidence[], rows[]}`.
 
 ## Bounds
 
-`MAX_STEPS = 12` per page; each step is a pure function; `model_calls` is always 0.
+`MAX_STEPS = 13` per page; each step is a pure function; `model_calls` is always 0.
 `VISTA_CAGE_INVESTIGATOR=full | evidence | off` (default `full`). No AI reasoning step in V1:
 anything the checks cannot settle is a question for the detailer.
 

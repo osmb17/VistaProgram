@@ -43,7 +43,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
-MAX_STEPS = 12
+MAX_STEPS = 13     # 3 before the solve, 6 per cage, 1 across cages; +1 on 2026-11-11 for the typed-overlay step
 MODEL_CALLS = 0
 _SEVERE = ("impossible", "conflict")
 _CLASSIC = "classic_engine_row"
