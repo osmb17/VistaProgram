@@ -75,7 +75,16 @@ _SPACING_FIELDS = ("ring_schedule", "ring_spacing_in", "tie_spacing_in", "top_zo
 _HOOK_FIELDS_BY_ROLE = {"transverse": ("transverse_type", "ring_lap_in", "spiral_end_hook"),
                         "vertical": ("long_hook_in", "vertical_end_hook")}
 _NOT_FROM_DRAWING = ("UNRESOLVED", "COMPANY_STANDARD")
-_MISSING_FACTS = "cage contract: required facts missing:"
+_REFUSALS = (("required facts missing:", "read_lacked_required_facts"),
+             ("dimension authority:", "read_facts_in_conflict"))
+
+
+def _refusal_kind(err: str) -> Optional[str]:
+    """Engine refusals caused by the facts a read gave it (src/cage_engine.py,
+    src/rect_cage_engine.py, src/dimension_authority.py), else None."""
+    if not err.startswith("ValueError:"):
+        return None
+    return next((kind for marker, kind in _REFUSALS if marker in err), None)
 
 
 def role_of(rule: str) -> str:
@@ -357,21 +366,21 @@ def failure_split(row: Dict[str, Any], trace: Dict[str, Any], definition: Dict[s
     if row.get("status") == "run_failed":
         model_side = int(row.get("call_errors") or 0) or "llm_providers" in err or "BudgetExceeded" in err
         (ext if model_side else calc).append({"kind": "pipeline_exception", "detail": err[-300:]})
-    refused: Dict[str, int] = {}
+    refused: Dict[str, Dict[str, int]] = {}
     for stage, rec in trace.items():
         for e in rec.get("errors") or []:
-            if stage == "cage_engine" and _MISSING_FACTS in e["error"]:
-                # the engine refusing a read that lacks required facts: the intended
-                # gate, and an extraction gap, never a calculation fault
-                refused[e["error"].split(_MISSING_FACTS, 1)[1].strip()] = \
-                    refused.get(e["error"].split(_MISSING_FACTS, 1)[1].strip(), 0) + 1
+            kind = _refusal_kind(e["error"]) if stage == "cage_engine" else None
+            if kind:
+                # the engine refusing a read that lacks required facts, or whose facts
+                # conflict: the intended gate, an extraction problem, never a calculation fault
+                why = e["error"].split(": ", 2)[-1].strip()[:200]
+                refused.setdefault(kind, {})[why] = refused.get(kind, {}).get(why, 0) + 1
             else:
                 calc.append({"kind": "stage_exception", "stage": stage, "detail": e["error"]})
-    if refused:
-        entry = {"kind": "read_lacked_required_facts", "reads_refused": sum(refused.values()),
-                 "missing": sorted(refused)}
-        # a page whose partial reads were refused but whose cage still solved: a note;
-        # no cage at all: the extraction failed to give the engine what it needs
+    for kind, whys in sorted(refused.items()):
+        entry = {"kind": kind, "reads_refused": sum(whys.values()), "why": sorted(whys)}
+        # partial reads refused but the cage still solved: a note; no cage at all: the
+        # extraction failed to give the engine usable facts
         (notes if definition.get("cages") else ext).append(entry)
     for r in repro:
         if not r["reproduced"]:

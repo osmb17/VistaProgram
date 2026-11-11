@@ -105,6 +105,10 @@ def test_engine_refusing_a_read_without_required_facts_is_extraction_not_calcula
     assert split["calculation"] == [] and split["notes"][0]["kind"] == "read_lacked_required_facts"
     split = BI.failure_split({"status": "ok"}, _trace(cage_engine=[refusal]), {"cages": []}, [], None)
     assert split["extraction"][0]["kind"] == "read_lacked_required_facts"
+    conflict = ("ValueError: dimension authority: cage_depth_ft is in CONFLICT (3 different design dimension "
+                "values: [10.0, 11.0, 2.0833]); no value chosen")
+    split = BI.failure_split({"status": "ok"}, _trace(cage_engine=[conflict]), {"cages": []}, [], None)
+    assert split["calculation"] == [] and split["extraction"][0]["kind"] == "read_facts_in_conflict"
 
 
 def test_real_exceptions_irreproducible_rows_and_leaks_are_calculation_failures():
