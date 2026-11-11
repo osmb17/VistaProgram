@@ -41,6 +41,7 @@ statement, question, evidence[], rows[]}`.
 | `hook_note_vs_lap` | conflict | notes print 90/135/180° tie hooks but the estimate adds a placeholder lap |
 | `duplicate_family` / `family_restated_outside_cage` | conflict | a family twice in one cage / a cage-like generic structure repeats a cage family |
 | `diameter_from_typed_text` / `diameter_text_disagrees` / `diameter_text_ambiguous` | unusual / conflict | typed diameter used as candidate / contradicts a read / several on the page |
+| `typed_overlay_dimension` | unusual / info | a cage dimension whose value is visible text typed over a raster drawing image: a read that calls it DESIGN (or gives no authority) is corrected to MARKUP before the solve, so the cuts built on it are withheld; the value is never changed. Skipped when the page has more than 25 such spans (a real text layer) |
 | `corrupted_cad_text` | info | drawn text such as `ddedit`, `%%c`, placeholders |
 | `shop_default_braces` | info | braces come from the shop standard |
 
@@ -76,3 +77,24 @@ nothing newly withheld, no conflict raised; one `info` per cage (shop braces).
   offer it to both unreadable reads (each still withheld and questioned).
 * Comment-to-cage matching is textual (the printed value the comment rejects), not spatial.
 * No model step: a question the evidence cannot settle stays a question.
+
+## Cage extent referent (2026-11-11, `src/cage_dimension_referent.py`)
+
+Runs in `parametric_dispatcher._cage_params_to_dims`, before the bridge, for every cage read and
+every view of it. It decides what the `cage_depth` / `cage_length` reading measures before a
+number is taken from it:
+
+| Reading | Status | Effect |
+|---|---|---|
+| one printed value | `single` | unchanged |
+| several different printed values in one reading (`11'-0" total (1'-0" above + 10'-0" below)`) | `unresolved` | the first printed token runs as UNRESOLVED; vertical cut withheld (`unverified_dimension`); the alternatives are named |
+| one segment plus a requirement (`5ft 3in above grade + 4'-0" min embedment`) | `unresolved` | same |
+| a bare minimum / maximum (`10'-0" MIN`) | `unresolved` | same |
+| only an embedment / clearance note (`24" MIN EMBED`) | `withdrawn` | never reaches the engine; the refusal carries the reason |
+| a candidate that is an embedment / clearance note | set aside | kept as evidence, not a dimension-authority conflict |
+
+The record is `cage_params_extraction.dimension_referents`. Optional reader fields
+(`<extent>.measures` / `.from` / `.to`, `axis_dimensions`) are accepted by the schema check and
+consumed here; the prompt that asks for them is opt-in (`VISTA_CAGE_AXIS_DIMS=1`, default off,
+not yet measured on paid reads). Not covered: a reading that gives ONE wrong value and nothing
+else (a bare `11'-0"` where the cage runs 10'-0") is indistinguishable from a correct read.

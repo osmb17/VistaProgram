@@ -131,6 +131,10 @@ def _selected_prompt_sections(archetypes: List[str]) -> List[str]:
             continue
         section = ARCHETYPE_PROMPTS.get(archetype)
         if section:
+            if archetype == "cage":
+                from .prompts_bar_takeoff_archetypes import CAGE_AXIS_DIMS_PROMPT, cage_axis_dims_enabled
+                if cage_axis_dims_enabled():
+                    section = section + CAGE_AXIS_DIMS_PROMPT
             sections.append(section)
             seen.add(archetype)
     if "general" not in seen and ARCHETYPE_PROMPTS.get("general"):

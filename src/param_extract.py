@@ -68,6 +68,10 @@ def normalize_dim(verbatim: Any) -> Optional[float]:
 
 # ── instance validation (deterministic, schema-driven) ─────────────────────
 
+from .cage_dimension_referent import (AXIS_DIMENSIONS_KEY as _AXIS_KEY, DIM_REFERENT_KEYS as _REFERENT_KEYS,
+                                      EXTENT_FIELDS as _REFERENT_ARCHETYPES)
+
+
 def validate_params_instance(archetype: str, instance: Dict[str, Any]) -> List[str]:
     """
     Check an extracted parameter instance against its archetype schema.
@@ -86,6 +90,8 @@ def validate_params_instance(archetype: str, instance: Dict[str, Any]) -> List[s
             return [f"{path}: expected object, got {type(node).__name__}"]
         props: Dict[str, Any] = node_schema.get("properties", {})
         keys = {k for k in node.keys() if not k.startswith("_")}
+        if path == archetype and archetype in _REFERENT_ARCHETYPES:
+            keys.discard(_AXIS_KEY)        # optional canonical axis list (src/cage_dimension_referent.py)
         for unknown in sorted(keys - set(props)):
             problems.append(f"{path}: unknown field '{unknown}'")
         for req in node_schema.get("required", []):
@@ -116,7 +122,9 @@ def validate_params_instance(archetype: str, instance: Dict[str, Any]) -> List[s
                 if obj is None or not isinstance(child, dict):
                     problems.append(f"{path}.{name}: expected a string or an object")
                     continue
-                problems.extend(_check_object(obj, child, f"{path}.{name}"))
+                # what the dimension measures (optional; src/cage_dimension_referent.py)
+                checked = {k: v for k, v in child.items() if k not in _REFERENT_KEYS}
+                problems.extend(_check_object(obj, checked, f"{path}.{name}"))
                 auth = obj["properties"].get("authority", {})
                 if "enum" in auth and child.get("authority") not in auth["enum"]:
                     problems.append(f"{path}.{name}.authority: '{child.get('authority')}' not in {auth['enum']}")

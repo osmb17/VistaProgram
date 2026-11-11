@@ -413,6 +413,35 @@ Example (G07-style red handwritten length over a pier with no printed length):
 """
 
 
+# Opt-in (VISTA_CAGE_AXIS_DIMS=1, default OFF until measured on paid reads): asks the
+# reader for what src/cage_dimension_referent.py consumes. With the flag off the cage
+# prompt is byte-identical to before.
+CAGE_AXIS_DIMS_PROMPT = """
+CAGE EXTENT — WHAT THE DIMENSION MEASURES. cage_depth / cage_length is ONE printed
+dimension: the length of the concrete member the cage sits in, between two datums.
+Never add dimensions together and never write two dimensions in one field.
+When you use the object form, also give:
+  "measures": "member" (pier / hole / column length) | "cage" (the bars' own length) |
+              "segment" (only part of the member, e.g. the part above grade) | "unknown"
+  "from": the datum it starts at, as drawn (e.g. "TOP OF PIER", "FINISHED SURFACE")
+  "to":   the datum it ends at, as drawn (e.g. "BOTTOM OF HOLE")
+An embedment ("24\" MIN EMBED"), a clearance, a lap or an anchor length is NOT the
+cage extent and is NOT a candidate for it: put it in "notes".
+Also list EVERY printed dimension that runs along the cage axis, including the ones
+you did not use, in "axis_dimensions" inside cage_params:
+  "axis_dimensions": [{"verbatim": "1'-0\"", "measures": "segment",
+                       "from": "BASE PLATE", "to": "FINISHED SURFACE"},
+                      {"verbatim": "10'-0\"", "measures": "segment",
+                       "from": "FINISHED SURFACE", "to": "BOTTOM OF PIER"}]
+If the drawing does not show which of them the cage spans, say "measures": "unknown".
+"""
+
+
+def cage_axis_dims_enabled() -> bool:
+    import os
+    return os.environ.get("VISTA_CAGE_AXIS_DIMS", "").strip().lower() in ("1", "true", "on", "yes")
+
+
 ARCHETYPE_PROMPTS = {
     "general": GENERAL_DETAIL_PROMPT,
     "schedule_page": SCHEDULE_PAGE_PROMPT,
