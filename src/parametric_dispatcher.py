@@ -615,10 +615,19 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
     info["problems"] = ([f"{r}: reviewer decision in model output rejected" for r in rejected]
                         + validate_params_instance(archetype, params) + chained)
     info["conflicts"] = detect_conflicts(archetype, params)
+    # What the extent reading measures (src/cage_dimension_referent.py), before any number is
+    # taken from it: an embedment note is not a cage extent, several printed dimensions in
+    # one reading are not one dimension, and neither may reach the engine as OBSERVED.
+    from .cage_dimension_referent import SOLVER_KEYS, resolve_cage_extents
+    arithmetic = _cage_unverified_dimensions(params, plan)
+    referents, ref_unverified, ref_problems = resolve_cage_extents(
+        archetype, params, already_unverified=any(k in SOLVER_KEYS.values() for k, _w in arithmetic))
+    info["dimension_referents"] = referents
+    info["problems"] += ref_problems
     dims = params_to_solver_dims(plan, params)
     info["blocking"] = _cage_input_problems(params, dims)
     info["problems"] += info["blocking"]
-    info["unverified"] = _cage_unverified_dimensions(params, plan)
+    info["unverified"] = _cage_unverified_dimensions(params, plan) + ref_unverified
     for key, why in info["unverified"]:
         if key in dims:
             dims.setdefault("_provenance", {})[key] = "UNRESOLVED"
@@ -1039,7 +1048,10 @@ def apply_parametric_solvers(
                 # cage are withheld: they must never stand in for engine rows.
                 reason = _cage_refusal_reason(cage_plan, solver_dims)
                 if reason is not None:
-                    _withhold_cage(struct, cage_plan, ENGINE_REFUSED, reason)
+                    # A reading set aside as "not a cage extent" explains a missing extent.
+                    not_extents = [r["why"] for r in (struct.get("cage_params_extraction") or {}).get(
+                        "dimension_referents") or [] if r.get("status") == "withdrawn"]
+                    _withhold_cage(struct, cage_plan, ENGINE_REFUSED, reason, not_extents)
             out_structures.append(struct)
             continue
 

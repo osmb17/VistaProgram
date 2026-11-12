@@ -43,7 +43,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
-MAX_STEPS = 12
+MAX_STEPS = 13     # 3 before the solve, 6 per cage, 1 across cages; +1 on 2026-11-11 for the typed-overlay step
 MODEL_CALLS = 0
 _SEVERE = ("impossible", "conflict")
 _CLASSIC = "classic_engine_row"
@@ -81,6 +81,7 @@ def _span_evidence(pdf_path: Optional[Path], page_number: int, new_id) -> List[D
         return []
     rot = page.rotation_matrix
     out = []
+    rasters, hidden = _raster_and_hidden_text(page)
     layout: Dict[str, Any] = page.get_text("dict")  # type: ignore[assignment]
     for block in layout.get("blocks") or []:
         for line in block.get("lines") or []:
@@ -88,13 +89,40 @@ def _span_evidence(pdf_path: Optional[Path], page_number: int, new_id) -> List[D
                 text = " ".join(str(span.get("text") or "").split())
                 if not text:
                     continue
-                r = fitz.Rect(span["bbox"]) * rot
+                raw = fitz.Rect(span["bbox"])
+                r = raw * rot
+                attrs = {"font": span.get("font"), "size": round(float(span.get("size") or 0), 1)}
+                mid = fitz.Point((raw.x0 + raw.x1) / 2, (raw.y0 + raw.y1) / 2)
+                if any(img.contains(mid) for img in rasters) and not any(h.contains(mid) for h in hidden):
+                    # visible text drawn on top of a raster drawing: it cannot be part of the
+                    # scanned sheet, so somebody typed it onto the PDF afterwards
+                    attrs["over_raster_image"] = True
                 out.append({"id": new_id(), "kind": "text_layer", "page": page_number, "text": text,
                             "location": [round(v, 1) for v in (r.x0, r.y0, r.x1, r.y1)],
                             "authority": "UNKNOWN",
                             "uncertainty": "typed PDF text: shows what the sheet says, not who added it or when",
-                            "attributes": {"font": span.get("font"), "size": round(float(span.get("size") or 0), 1)}})
+                            "attributes": attrs})
     return out
+
+
+def _raster_and_hidden_text(page: Any) -> Tuple[List[Any], List[Any]]:
+    """(rects of raster images covering 5% of the page or more, rects of invisible
+    text such as an OCR layer), both in the page's unrotated frame. Empty on any failure."""
+    rasters: List[Any] = []
+    hidden: List[Any] = []
+    try:
+        import fitz
+        area = abs(page.rect.width * page.rect.height) or 1.0
+        for img in page.get_images(full=True):
+            for rect in page.get_image_rects(img[0]) or []:
+                if abs(rect.width * rect.height) >= 0.05 * area:
+                    rasters.append(fitz.Rect(rect))
+        if rasters:
+            hidden = [fitz.Rect(t["bbox"]) for t in page.get_texttrace() if t.get("type") == 3]
+    except Exception as exc:
+        logger.debug("cage_investigator: raster / hidden-text probe failed (%s)", exc)
+        return [], []
+    return rasters, hidden
 
 
 def _read_evidence(struct: Dict[str, Any], new_id) -> List[Dict[str, Any]]:
@@ -217,6 +245,68 @@ def enrich_cage_reads(structs: List[Dict[str, Any]], evidence: List[Dict[str, An
                                  f"\"{span['text']}\" is typed text that may have been added later.", ids))
         enriched += 1
     return enriched
+
+
+# ── before solving: dimensions typed over a raster drawing ────────────────────
+
+_OVERLAY_FIELDS = ("cage_depth", "cage_length", "hole_diameter", "section_width", "section_depth")
+_OVERLAY_MAX_SPANS = 25      # more visible text than this is the sheet's own text layer, not an overlay
+
+
+def contest_typed_overlays(structs: List[Dict[str, Any]], evidence: List[Dict[str, Any]],
+                           findings: List[Dict[str, Any]]) -> int:
+    """A cage dimension whose value is typed text placed on top of a raster drawing was added
+    to the PDF after the drawing was made. A read that calls it DESIGN (or gives no authority)
+    is corrected to MARKUP, so the contract treats it as an unaccepted markup: the cuts built
+    on it are withheld until a reviewer accepts it. The value is not changed and nothing is
+    applied. A read that cites an approval is left as read and only questioned.
+
+    Skipped when the page has many visible spans over the image (a real text layer).
+    Returns how many dimensions were corrected."""
+    from .cage_dimension_referent import read_dimensions
+    overlays = [e for e in evidence if e["kind"] == "text_layer" and (e.get("attributes") or {}).get("over_raster_image")]
+    if not overlays or len(overlays) > _OVERLAY_MAX_SPANS:
+        return 0
+    typed: List[Tuple[float, Dict[str, Any]]] = [(r["value_in"], e) for e in overlays for r in read_dimensions(e["text"])]
+    if not typed:
+        return 0
+    changed = 0
+    for s in structs:
+        cp = s.get("cage_params") if isinstance(s, dict) else None
+        if not isinstance(cp, dict):
+            continue
+        ref = s.get("structure_ref") or s.get("structure_label")
+        for field in _OVERLAY_FIELDS:
+            raw = cp.get(field)
+            obj: Dict[str, Any] = dict(raw) if isinstance(raw, dict) else {"verbatim": raw}
+            lead = next((r for r in read_dimensions(obj.get("verbatim")) if r["role"] == "extent"), None)
+            if lead is None:
+                continue
+            spans = [e for v, e in typed if abs(v - lead["value_in"]) < 0.01]
+            if not spans:
+                continue
+            ids = [e["id"] for e in spans]
+            text = spans[0]["text"]
+            authority = str(obj.get("authority") or "").upper()
+            question = (f"Who added the typed \"{text}\" and is it approved? It is text placed on top of the "
+                        f"drawing image, not part of the drawing.")
+            if authority in ("MARKUP", "APPROVED_REVISION"):
+                findings.append(_finding("typed_overlay_dimension", "info", field, ref,
+                                         f"{field} {lead['verbatim']} is typed text over the drawing image "
+                                         f"(read as {authority})", question if authority != "MARKUP" else None, ids))
+                continue
+            obj.update(authority="MARKUP",
+                       source_ref=(f"PDF text layer: typed text \"{text}\" placed over the raster drawing "
+                                   f"({spans[0]['attributes'].get('font')}) — added after the drawing was made"
+                                   + (f"; read as: {obj.get('source_ref')}" if obj.get("source_ref") else "")))
+            obj["_investigator"] = {"evidence": ids, "read_authority": authority or "none"}
+            cp[field] = obj
+            findings.append(_finding("typed_overlay_dimension", "unusual", field, ref,
+                                     f"{field} {lead['verbatim']} was read as {authority or 'a plain value'}, but it is "
+                                     f"typed text over the drawing image — treated as an unaccepted MARKUP",
+                                     question, ids))
+            changed += 1
+    return changed
 
 
 # ── after solving: sanity checks over each cage's own contract ────────────────

@@ -109,6 +109,8 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
         steps.append({"step": "collect_evidence", "status": "done"})
         steps.append({"step": "diameter_candidates",
                       "status": "done" if inv.enrich_cage_reads(solve, evidence, findings) else "skipped"})
+        steps.append({"step": "typed_overlay_dimensions",
+                      "status": "done" if inv.contest_typed_overlays(solve, evidence, findings) else "skipped"})
     try:
         ex = apply_parametric_solvers({"job_id": job_id, "structures": solve}, page_map, param_extractor=None)
     except Exception as exc:  # never lose the page's other rows
