@@ -978,6 +978,12 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Reviewer comments on the PDF (sticky notes) flag the rows they name; never applied.
     from .pdf_comments import flag_rows_named_by_comments
     flag_rows_named_by_comments(all_bars, _pdf_comments)
+    # A comment that rejects a bar length is tied to rows by evidence, or reported as tied to
+    # nothing; it is never applied (src/pdf_comments.bind_length_disputes).
+    from .pdf_comments import bind_length_disputes
+    _bound = bind_length_disputes(all_bars, _pdf_comments)
+    if any(_bound.values()):
+        logger.warning("PDF length-dispute comments: %s", _bound)
     # One final fabrication check for every row, cage or generic (src/fabrication_gate.py):
     # a row whose own reason tokens say its length is unsupported never leaves cut-ready,
     # whichever calculation path produced it.
