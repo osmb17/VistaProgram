@@ -1600,6 +1600,89 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
     return out
 
 
+# (role, size key, count key, entries key): the bar groups whose identity is a family.
+_TRANSVERSE_WORDS_RE = re.compile(r"\b(?:ties|tie\s+@|hoops?|stirrups?|rings?|spirals?)\b", re.I)
+_VIEW_FAMILY_ROLES = (("verts", "vert_bar_size", "vert_count", "vertical_bars"),
+                      ("longs", "long_bar_size", "long_count", "longitudinal_bars"),
+                      # transverse: the count comes from spacing, so only the size identifies the family
+                      ("rings", "ring_bar_size", None, "rings"),
+                      ("ties", "tie_bar_size", None, "ties"))
+
+
+def _view_family_conflicts(dims: Dict[str, Any], vdims: Dict[str, Any], view: Dict[str, Any], vname: str,
+                           cv: Dict[str, Any]) -> None:
+    """Two views of ONE cage that disagree about a vertical / longitudinal bar family.
+
+    A view's family (its engine group and any further family the bridge found in it)
+    that matches none of the primary's families -- same bar size, and the same count
+    where both print one -- is a conflicting observation, not a candidate value:
+      * the engine's own row for that role is withheld (the existing ``vertical_family``
+        ambiguity -> ``family_not_modelled``), since it may carry the wrong size or count;
+      * the view's family becomes its own withheld family row (``_dropped_families``)
+        with that view's size, printed count (or open) and verbatim.
+    Neither row is cut-ready and nothing is added up: which view governs is a person's
+    call. A view that agrees, or that shows another of the cage's own families, is no
+    conflict; wording does not matter, only size and count.
+    """
+    from .param_solver_bridge import FAMILY_AMBIGUITY_FIELDS, _family
+
+    def fams(d: Dict[str, Any], role: str, size_key: str, count_key: Optional[str],
+             main_text: str = "") -> List[Tuple[str, Any, str]]:
+        out = []
+        longitudinal = role in ("verts", "longs")
+        # A "vertical" entry whose own words name transverse steel ("(3) #3 REBAR TIES ...")
+        # was misfiled by the read; it is not a competing vertical family (same rule as the
+        # bridge's _extra_bar_families).
+        if d.get(size_key) and not (longitudinal and _TRANSVERSE_WORDS_RE.search(main_text)):
+            out.append((str(d[size_key]), d.get(count_key) if count_key else None, ""))
+        for f in d.get("_dropped_families") or []:
+            if isinstance(f, dict) and f.get("role") == role and f.get("bar_size") and \
+                    not (longitudinal and _TRANSVERSE_WORDS_RE.search(str(f.get("evidence") or ""))):
+                out.append((str(f["bar_size"]), f.get("quantity"), str(f.get("evidence") or "")))
+        return out
+
+    def count(v: Any) -> Optional[int]:
+        try:
+            return None if v in (None, "") else int(float(v))
+        except (TypeError, ValueError):
+            return None
+
+    def same(a: Tuple[str, Any, str], b: Tuple[str, Any, str]) -> bool:
+        ca, cb = count(a[1]), count(b[1])
+        return a[0] == b[0] and (ca is None or cb is None or ca == cb)
+
+    for role, size_key, count_key, entries_key in _VIEW_FAMILY_ROLES:
+        main_text = next((str(e.get("verbatim") or "") for e in (view["cage_params"].get(entries_key) or [])
+                          if isinstance(e, dict)), "")
+        theirs = fams(vdims, role, size_key, count_key, main_text)
+        if not theirs:
+            continue
+        ours = fams(dims, role, size_key, count_key)
+        if not ours:
+            continue                       # the primary states no family: the view fills it (below)
+        verbatim = _view_verbatim(view["cage_params"], size_key) or next(
+            (str(e.get("verbatim") or "") for e in (view["cage_params"].get(entries_key) or [])
+             if isinstance(e, dict)), "")
+        primary = f"{cv.get('primary_view')} {ours[0][0]} x {ours[0][1] if ours[0][1] not in (None, '') else '?'}"
+        for fam in theirs:
+            if any(same(fam, o) for o in ours):
+                continue
+            text = fam[2] or verbatim
+            why = (f"views of this detail disagree on the bar family: {primary} vs {vname} {fam[0]} x "
+                   f"{fam[1] if fam[1] not in (None, '') else '?'} (\"{text}\"); which view governs is not "
+                   f"established, so neither family is cut-ready and they are not added together")
+            dims.setdefault("_dropped_families", []).append(
+                _family(role, "bar", fam[0], count(fam[1]), f"{vname}: {text}", why))
+            ours.append(fam)               # a third view repeating it is not a second conflict row
+            if not any(a.get("affects") == [role] and "views of this detail disagree on the bar family"
+                       in str(a.get("why")) for a in dims.get("_ambiguities") or []):
+                dims.setdefault("_ambiguities", []).append(
+                    {"field": FAMILY_AMBIGUITY_FIELDS[role], "class": "UNRESOLVED", "affects": [role], "why": why})
+            cv.setdefault("family_conflicts", []).append(
+                {"role": role, "view": vname, "primary": list(ours[0][:2]), "other": [fam[0], fam[1]],
+                 "verbatim": text})
+
+
 def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[str, Any]) -> None:
     """Fill the primary's missing solver facts from its other views; record every
     borrowed fact's view, and every disagreement as a dimension-authority
@@ -1612,6 +1695,7 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
         vprov = vdims.get("_provenance") or {}
         vev = vdims.get("_evidence") or {}
         vname = view["view"]
+        _view_family_conflicts(dims, vdims, view, vname, cv)
         for key in _VIEW_FACT_KEYS:
             if key not in vdims or vdims[key] in (None, ""):
                 continue
