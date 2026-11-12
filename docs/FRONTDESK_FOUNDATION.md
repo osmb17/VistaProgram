@@ -217,6 +217,33 @@ Only `order` can be marked ready for order entry.
 4. **Not planned without explicit authorization:** customer replies, mailbox
    changes, automatic phone handling, Pinnacle submission.
 
+## Read-only Gmail ingestion (`src/frontdesk/gmail_ingest.py`) — off by default
+
+Polls **one** authorized inbox and feeds each new message to the existing
+`FrontDeskStore.intake_email`: same parser, extractor, validation and review
+screen. Drafts land in `needs_review`; only a signed-in approver can move them.
+
+| Guarantee | How it is enforced |
+|---|---|
+| Read-only | Token must carry **exactly** `gmail.readonly`; anything wider is refused before any read. Code issues only GETs to `gmail/v1/users/me/{profile,messages,messages/<id>?format=raw}` plus the OAuth token refresh. A test pins these URLs and the outbound guard allows urllib in this one file only. |
+| One inbox | Every poll compares the token's mailbox with `CNSTRUCT_FRONTDESK_GMAIL_ADDRESS`; mismatch → nothing ingested. |
+| Originals kept | Whole `.eml` stored in `fd_inbound` (append-only trigger) in the **same transaction** as the draft; attachments as before. Backups count, size and re-hash them (`inbound*` keys); a mismatch makes `verify` fail. |
+| No duplicates | Gmail id and Message-ID are unique keys per mailbox, and identical bytes are checked; a re-delivered or re-polled message never makes a second draft. Unreadable messages are recorded as `skipped:*` and not retried. |
+| Human review | The ingest actor (`gmail-ingest`) has the editor role only and is not a person, so it cannot approve. No reply, label, archive, delete or Pinnacle submission exists. |
+| Logs | Counts only (`listed/new_drafts/duplicates/skipped/failed`). |
+
+Settings (Fly secrets on `cnstruct-pro-api`; ingestion runs only when Front Desk is enabled too):
+`CNSTRUCT_FRONTDESK_GMAIL_ENABLED=1`, `CNSTRUCT_FRONTDESK_GMAIL_ADDRESS`,
+`CNSTRUCT_FRONTDESK_GMAIL_CLIENT_ID`, `CNSTRUCT_FRONTDESK_GMAIL_CLIENT_SECRET`,
+`CNSTRUCT_FRONTDESK_GMAIL_REFRESH_TOKEN`, `CNSTRUCT_FRONTDESK_GMAIL_SINCE` (YYYY-MM-DD; older mail ignored),
+optional `CNSTRUCT_FRONTDESK_GMAIL_POLL_SECONDS` (default 120, min 60). Half a configuration refuses to start.
+
+Turn off: `fly secrets unset -a cnstruct-pro-api CNSTRUCT_FRONTDESK_GMAIL_ENABLED`; revoke fully at
+myaccount.google.com → Security → Third-party access.
+
+Note: after this ships, run the off-site script only against a server on the same release (it now
+compares the `inbound*` keys too).
+
 ## Proposed retention policy (NOT active — needs owner approval)
 
 Nothing deletes or redacts Front Desk data today. The audit log blocks

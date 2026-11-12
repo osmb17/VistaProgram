@@ -130,10 +130,24 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
             if hashlib.sha256((body or "").encode("utf-8")).hexdigest() != sha:
                 src_mismatched += 1
             sources[sid] = sha
+    # Original mailbox messages (.eml), same rule: counts + digests only.
+    inbound: Dict[str, str] = {}
+    in_bytes = 0
+    in_mismatched = 0
+    if "fd_inbound" in tables:
+        for box, pid, sha, data in conn.execute(
+                "SELECT mailbox, provider_id, raw_sha256, raw FROM fd_inbound"):
+            if data is not None:
+                blob = bytes(data)
+                in_bytes += len(blob)
+                if hashlib.sha256(blob).hexdigest() != sha:
+                    in_mismatched += 1
+            inbound[f"{box}#{pid}"] = sha
     return {"integrity": integrity, "schema_ok": schema_ok, "orders": orders,
             "statuses": statuses, "audit": audit, "attachments": attachments,
             "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
-            "sources": sources, "sources_mismatched": src_mismatched}
+            "sources": sources, "sources_mismatched": src_mismatched,
+            "inbound": inbound, "inbound_bytes": in_bytes, "inbound_mismatched": in_mismatched}
 
 
 def _digest(items) -> str:
@@ -152,13 +166,17 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "attachments_sha256": _digest(f"{k}={v}" for k, v in info.get("attachments", {}).items()),
             "sources": len(info.get("sources", {})),
             "sources_mismatched": info.get("sources_mismatched", 0),
-            "sources_sha256": _digest(f"{k}={v}" for k, v in info.get("sources", {}).items())}
+            "sources_sha256": _digest(f"{k}={v}" for k, v in info.get("sources", {}).items()),
+            "inbound": len(info.get("inbound", {})),
+            "inbound_bytes": info.get("inbound_bytes", 0),
+            "inbound_mismatched": info.get("inbound_mismatched", 0),
+            "inbound_sha256": _digest(f"{k}={v}" for k, v in info.get("inbound", {}).items())}
 
 
 def healthy(c: Dict[str, Any]) -> bool:
     """Integrity, schema and every stored original matching its intake hash."""
     return (c["integrity"] == "ok" and bool(c["schema_ok"]) and c.get("attachments_mismatched", 0) == 0
-            and c.get("sources_mismatched", 0) == 0)
+            and c.get("sources_mismatched", 0) == 0 and c.get("inbound_mismatched", 0) == 0)
 
 
 def summary(db: Path) -> Dict[str, Any]:
