@@ -1584,12 +1584,57 @@ def _apply_view_facts(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[s
                 dims.setdefault("_evidence", {})[key] = (
                     f"views of this detail disagree: {cv.get('primary_view')} {dims[key]} vs {vname} {vdims[key]} "
                     f"(\"{cand['verbatim']}\")")
+        _keep_conflicting_view_families(dims, vdims, view, vname, cv)
         for p in vinfo.get("problems") or []:
             info["problems"].append(f"{vname}: {p}")
     if cv["conflicts"]:
         info["needs_review"] = True
         info["problems"].append("views of this detail disagree: " + "; ".join(
             f"{c['field']} ({c['view']})" for c in cv["conflicts"]))
+
+
+# role -> (size key, count key or None, cage_params list, family kind)
+_VIEW_FAMILY_KEYS = {"verts": ("vert_bar_size", "vert_count", "vertical_bars", "bar"),
+                     "longs": ("long_bar_size", "long_count", "longitudinal_bars", "bar"),
+                     "rings": ("ring_bar_size", None, "rings", "ring"),
+                     "ties": ("tie_bar_size", None, "ties", "tie")}
+
+
+def _keep_conflicting_view_families(dims: Dict[str, Any], vdims: Dict[str, Any], view: Dict[str, Any],
+                                    vname: str, cv: Dict[str, Any]) -> None:
+    """Two views of one detail that state a DIFFERENT bar family (size or count).
+
+    The engine builds one family per role, from the primary view. Until 2026-11-12 the
+    other view's bars then existed only as a "views disagree" note: the primary's row
+    kept its cut length and the other family was not a row at all ("(4) #6 VERT" on the
+    plan, "(8) #8 VERT" on the section -> 4 #6 cut-ready, no #8). Nobody has said which
+    view governs, so:
+      * the primary's row for that role is withheld (the family guard's UNRESOLVED
+        ambiguity, src/cage_engine FAMILY_NOT_MODELLED_TOKEN), and
+      * the other view's family is kept as its own withheld row with the size and count
+        that view prints and its verbatim callout; no length is generated for it.
+    Nothing is merged, summed or chosen."""
+    from .param_solver_bridge import FAMILY_AMBIGUITY_FIELDS, _family
+    disputed = {c["field"] for c in cv.get("conflicts") or [] if c.get("view") == vname and "other" in c}
+    for role, (size_key, count_key, list_key, kind) in _VIEW_FAMILY_KEYS.items():
+        if not ({size_key, count_key} & disputed):
+            continue
+        size = vdims.get(size_key) or dims.get(size_key)
+        if not size:
+            continue
+        qty = vdims.get(count_key) if count_key else None
+        verbatim = " ; ".join(str(e.get("verbatim") or "") for e in (view.get("cage_params") or {}).get(list_key) or []
+                              if isinstance(e, dict) and e.get("verbatim")) or f"{size}"
+        mine = f"{dims.get(count_key)} {dims.get(size_key)}" if count_key else f"{dims.get(size_key)}"
+        fam = _family(role, kind, str(size), int(qty) if isinstance(qty, (int, float)) else None, f"{vname}: {verbatim}",
+                      f"{vname} states a different bar family for this detail than {cv.get('primary_view')} ({mine}); "
+                      f"the engine runs one family per role and nobody has said which view governs")
+        dims.setdefault("_dropped_families", []).append(fam)
+        dims.setdefault("_ambiguities", []).append({
+            "field": FAMILY_AMBIGUITY_FIELDS[role], "class": "UNRESOLVED", "affects": [role],
+            "why": f"views of this detail disagree on these bars: {cv.get('primary_view')} states {mine}, "
+                   f"{vname} states \"{verbatim}\" — which view governs is not established"})
+        cv.setdefault("families_kept", []).append({"role": role, "view": vname, "bar_size": str(size), "quantity": qty})
 
 
 # A numbered drawing note as printed: "Note 1: ...", "1. TIES SHALL ...", "GEN. NOTE 3 - ...".
