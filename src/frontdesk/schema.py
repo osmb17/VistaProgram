@@ -45,11 +45,32 @@ class FieldProvenance:
 
 
 @dataclass
+class SourceAttachment:
+    """One file that came with an email. The bytes are kept in the store
+    (fd_attachments), not in the draft; this is what a reviewer sees.
+
+    ``read_status``: "read" (its text went into extraction), "not_read" (a
+    file type we read, but no text came out, e.g. a scanned PDF) or
+    "unsupported" (a type we do not read). Nothing is guessed from a file
+    that was not read; it is flagged for the reviewer instead."""
+    index: int
+    filename: Optional[str] = None
+    content_type: Optional[str] = None
+    size_bytes: Optional[int] = None
+    sha256: Optional[str] = None
+    read_status: Optional[str] = None
+    read_note: Optional[str] = None
+    text_chars: Optional[int] = None
+
+
+@dataclass
 class OrderSource:
     kind: SourceKind
     source_ref: Optional[str] = None     # message id, call id, form id (opaque)
     received_at: Optional[str] = None    # ISO-8601
     raw_text: Optional[str] = None       # original content (never logged)
+    subject: Optional[str] = None        # email subject, when the source is an email
+    attachments: List[SourceAttachment] = field(default_factory=list)
 
 
 @dataclass
@@ -141,6 +162,9 @@ class OrderDraft:
             return klass(**data)
 
         src = dict(d.get("source") or {})
+        atts = src.pop("attachments", None) or []
+        if not isinstance(atts, list):
+            raise ValueError("source.attachments must be a list")
         try:
             src["kind"] = SourceKind(src.get("kind"))
         except ValueError:
@@ -165,8 +189,11 @@ class OrderDraft:
         if d.get("items") is not None and not isinstance(d.get("items"), list):
             raise ValueError("items must be a list")
         _check_type("Optional[str]", d.get("special_instructions"), "special_instructions")
+        source = build(OrderSource, src, "source")
+        source.attachments = [build(SourceAttachment, a, f"source.attachments[{i}]")
+                              for i, a in enumerate(atts)]
         return cls(
-            source=build(OrderSource, src, "source"),
+            source=source,
             customer=build(Customer, d.get("customer"), "customer"),
             contact=build(Contact, d.get("contact"), "contact"),
             project=build(Project, d.get("project"), "project"),

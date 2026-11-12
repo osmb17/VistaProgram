@@ -33,7 +33,8 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 from . import pinnacle_mock
 from .parsers import FormOrderAdapter, TextOrderExtractor, now_iso
-from .schema import FieldProvenance, OrderDraft, OrderSource, OrderStatus, SourceKind
+from .schema import (FieldProvenance, OrderDraft, OrderSource, OrderStatus, SourceAttachment,
+                     SourceKind)
 from .validation import Issue, duplicate_order_issues, has_errors, validate_order
 
 log = logging.getLogger("cnstruct.frontdesk")
@@ -134,6 +135,15 @@ class FrontDeskStore:
                     details_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS fd_audit_order ON fd_audit(order_id, seq);
+                CREATE TABLE IF NOT EXISTS fd_attachments (
+                    order_id TEXT NOT NULL,
+                    idx INTEGER NOT NULL,
+                    filename TEXT,
+                    content_type TEXT,
+                    sha256 TEXT NOT NULL,
+                    data BLOB NOT NULL,
+                    PRIMARY KEY (order_id, idx)
+                );
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_update BEFORE UPDATE ON fd_audit
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
@@ -288,6 +298,65 @@ class FrontDeskStore:
             self._audit(c, order_id, actor, "validated", "extracted", "needs_review",
                         {"issue_codes": sorted({i.code for i in issues})})
             return self._out(self._row(c, order_id))
+
+    def intake_email(self, actor: Actor, raw_eml: bytes, *,
+                     today: Optional[date] = None) -> Dict[str, Any]:
+        """A raw .eml upload: body + attachments. The original files are kept
+        (owner-only DB) for the reviewer; the text extractor reads the body
+        and any attachment whose text could be read. Nothing is sent."""
+        from .email_intake import EmailIntakeError, parse_eml
+        actor.require(ROLE_EDITOR, "Intake")
+        try:
+            em = parse_eml(raw_eml)
+        except EmailIntakeError as exc:
+            raise FrontDeskError(str(exc)) from None
+        text = em.extraction_text()
+        if len(text) > MAX_RAW_TEXT:
+            raise FrontDeskError("Order source is too large.")
+        order_id = "fd_" + uuid.uuid4().hex[:16]
+        atts = [SourceAttachment(index=a.index, filename=a.filename, content_type=a.content_type,
+                                 size_bytes=len(a.data), sha256=a.sha256,
+                                 read_status=a.read_status, read_note=a.read_note,
+                                 text_chars=len(a.text) if a.text else 0)
+                for a in em.attachments]
+        source = OrderSource(kind=SourceKind.EMAIL, source_ref=em.message_id,
+                             received_at=now_iso(), raw_text=text, subject=em.subject,
+                             attachments=atts)
+        empty = OrderDraft(source=source).to_dict()
+        with self._conn(write=True) as c:
+            ts = now_iso()
+            c.execute("INSERT INTO fd_orders(order_id,status,version,draft_json,issues_json,created_at,"
+                      "updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                      (order_id, OrderStatus.RECEIVED.value, 1, json.dumps(empty), "[]", ts, ts, actor.user_id))
+            for a in em.attachments:
+                c.execute("INSERT INTO fd_attachments(order_id,idx,filename,content_type,sha256,data) "
+                          "VALUES (?,?,?,?,?,?)",
+                          (order_id, a.index, a.filename, a.content_type, a.sha256, a.data))
+            self._audit(c, order_id, actor, "received", None, "received",
+                        {"source_kind": "email", "source_ref": em.message_id,
+                         "attachments": [{"filename": a.filename, "read_status": a.read_status}
+                                         for a in em.attachments]})
+            draft = TextOrderExtractor().extract(source)
+            self._audit(c, order_id, actor, "extracted", "received", "extracted",
+                        {"extractor": "email", "items": len(draft.items)})
+            issues = self._validate(c, order_id, draft, today)
+            c.execute("UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
+                      "updated_at=? WHERE order_id=? AND version=?",
+                      (OrderStatus.NEEDS_REVIEW.value, json.dumps(draft.to_dict()),
+                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id, 1))
+            self._audit(c, order_id, actor, "validated", "extracted", "needs_review",
+                        {"issue_codes": sorted({i.code for i in issues})})
+            return self._out(self._row(c, order_id))
+
+    def attachment(self, order_id: str, index: int) -> Dict[str, Any]:
+        """The original attachment bytes, for the reviewer to open."""
+        with self._conn() as c:
+            self._row(c, order_id)           # NotFound for an unknown order
+            r = c.execute("SELECT filename, content_type, data FROM fd_attachments "
+                          "WHERE order_id=? AND idx=?", (order_id, int(index))).fetchone()
+        if r is None:
+            raise NotFound("No such attachment.")
+        return {"filename": r["filename"], "content_type": r["content_type"], "data": r["data"]}
 
     # ── human edits ──────────────────────────────────────────────────────────
     EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions")

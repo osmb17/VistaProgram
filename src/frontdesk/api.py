@@ -17,7 +17,8 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .. import pro_auth
@@ -89,6 +90,24 @@ def build_router(store: FrontDeskStore) -> APIRouter:
     def intake(body: IntakeIn, request: Request):
         return call(store.intake, actor_for(request), body.source_kind, text=body.text,
                     form=body.form, source_ref=body.source_ref)
+
+    @r.post("/orders/email")
+    async def intake_email(request: Request, file: UploadFile = File(...)):
+        """A raw .eml file (an email saved from the mail client)."""
+        actor = actor_for(request)
+        from .email_intake import MAX_EML_BYTES
+        raw = await file.read(MAX_EML_BYTES + 1)
+        return call(store.intake_email, actor, raw)
+
+    @r.get("/orders/{order_id}/attachments/{index}")
+    def get_attachment(order_id: str, index: int, request: Request):
+        actor_for(request)
+        a = call(store.attachment, order_id, index)
+        name = (a["filename"] or f"attachment-{index}").replace('"', "")
+        # always a download: never rendered inline in the admin's browser
+        return Response(content=a["data"], media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                 "X-Content-Type-Options": "nosniff"})
 
     @r.get("/orders")
     def list_orders(request: Request, status: Optional[str] = None):

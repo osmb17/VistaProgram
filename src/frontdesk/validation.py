@@ -158,6 +158,22 @@ def validate_order(draft: OrderDraft, today: Optional[date] = None) -> List[Issu
         if _blank(fl.time_window):
             out.append(_r("time_window_missing", "fulfillment.time_window", "No delivery time window."))
     out.extend(validate_items(draft.items))
+    out.extend(attachment_issues(draft))
+    return out
+
+
+def attachment_issues(draft: OrderDraft) -> List[Issue]:
+    """An attachment the system did not read may hold the order (a scanned
+    barlist, a photo): a human has to open it. Review, not error -- the
+    reviewer acknowledges it once they have looked."""
+    out: List[Issue] = []
+    for a in draft.source.attachments:
+        if a.read_status in ("not_read", "unsupported"):
+            name = a.filename or f"attachment #{a.index}"
+            why = f" ({a.read_note})" if a.read_note else ""
+            out.append(_r("attachment_not_read", f"source.attachments[{a.index}]",
+                          f"{name} was not read automatically{why}. Open it and "
+                          f"check for order details."))
     return out
 
 
