@@ -198,3 +198,11 @@ def test_a_reviewer_typed_length_is_the_only_way_the_row_gets_one(api):
     assert r.status_code == 200, r.text
     _, row = _verts(api)
     assert row["Length"] == "4-9" and "2-0" not in [row[f] for f in FAB]
+
+
+def test_token_is_registered_in_the_fabrication_gate_once_it_exists():
+    """PR #32 adds src/fabrication_gate.py, the one restriction list for cage and generic
+    rows. This branch does not carry it. Whichever lands second must register the token under
+    "missing_or_unsupported_geometry"; until then this test is skipped."""
+    gate = pytest.importorskip("src.fabrication_gate")
+    assert LENGTH_REFERENT_TOKEN in gate.RESTRICTION_TOKENS
