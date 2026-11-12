@@ -22,6 +22,9 @@ What it can and cannot do, enforced in code:
   draft, including after a restart or a crash mid-poll (the ledger row and
   the draft are written in one transaction; Gmail id and Message-ID are
   unique keys).
+* **One place per RFQ/order.** A later message in the same Gmail thread is
+  added to that order's Source & Communication History (verbatim, with its
+  attachments) instead of becoming a second draft; the draft is not changed.
 * **Human review.** Drafts land in ``needs_review``. The ingest actor has the
   editor role only and is not a person, so it can never approve
   (``Actor.require``). Nothing is sent to Pinnacle.
@@ -160,11 +163,15 @@ class GmailReadOnly:
         res = self._get("messages", {"q": q, "maxResults": MAX_PER_POLL})
         return [str(m["id"]) for m in res.get("messages", [])]
 
-    def raw(self, msg_id: str) -> bytes:
+    def raw(self, msg_id: str) -> Tuple[bytes, Optional[str]]:
+        """(original .eml bytes, Gmail thread id)."""
         if not re.fullmatch(r"[0-9A-Za-z]+", msg_id):
             raise FrontDeskError("unexpected Gmail message id")
         res = self._get(f"messages/{msg_id}", {"format": "raw"})
-        return base64.urlsafe_b64decode(str(res["raw"]) + "=" * (-len(str(res["raw"])) % 4))
+        tid = str(res.get("threadId") or "") or None
+        if tid and not re.fullmatch(r"[0-9A-Za-z]+", tid):
+            tid = None
+        return base64.urlsafe_b64decode(str(res["raw"]) + "=" * (-len(str(res["raw"])) % 4)), tid
 
 
 def _message_id(raw: bytes) -> Optional[str]:
@@ -178,8 +185,8 @@ def _message_id(raw: bytes) -> Optional[str]:
 
 def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
     """One pass over the inbox. Counts-only report; never raises for one bad message."""
-    rep: Dict[str, Any] = {"status": "ok", "listed": 0, "new_drafts": 0, "duplicates": 0,
-                           "skipped": 0, "failed": 0}
+    rep: Dict[str, Any] = {"status": "ok", "listed": 0, "new_drafts": 0, "added_to_existing": 0,
+                           "duplicates": 0, "skipped": 0, "failed": 0}
     box = client.cfg.address
     if client.mailbox() != box:
         rep["status"] = "refused_wrong_mailbox"
@@ -191,7 +198,7 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
             rep["duplicates"] += 1
             continue
         try:
-            raw = client.raw(mid)
+            raw, thread_id = client.raw(mid)
         except Exception:
             rep["failed"] += 1                   # retried next poll
             continue
@@ -205,9 +212,18 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
                 pass
             rep["duplicates"] += 1
             continue
+        inbound = {"mailbox": box, "provider_id": mid, "thread_id": thread_id}
         try:
-            store.intake_email(INGEST_ACTOR, raw, inbound={"mailbox": box, "provider_id": mid})
-            rep["new_drafts"] += 1
+            existing = store.order_for_thread(box, thread_id)
+            if existing:
+                # A reply in the same Gmail thread belongs to that RFQ/order: it
+                # is added to its Source & Communication History, verbatim. The
+                # draft's fields do not change; the reviewer decides.
+                store.add_source_eml(INGEST_ACTOR, existing, raw, inbound=inbound)
+                rep["added_to_existing"] += 1
+            else:
+                store.intake_email(INGEST_ACTOR, raw, inbound=inbound)
+                rep["new_drafts"] += 1
         except Conflict:
             rep["duplicates"] += 1
         except FrontDeskError:

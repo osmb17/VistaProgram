@@ -32,8 +32,9 @@ def eml(i, *, msg_id=None, attach=True):
 class FakeGmail:
     """Records every request; serves a fixed inbox."""
 
-    def __init__(self, messages, *, scope=gi.READONLY_SCOPE, address=BOX):
+    def __init__(self, messages, *, scope=gi.READONLY_SCOPE, address=BOX, threads=None):
         self.messages = dict(messages)          # gmail id -> raw bytes (newest last)
+        self.threads = dict(threads or {})      # gmail id -> thread id (default: own id)
         self.scope, self.address = scope, address
         self.calls = []
 
@@ -53,7 +54,8 @@ class FakeGmail:
         q = urllib.parse.parse_qs(url.split("?")[1])
         assert q["format"] == ["raw"]
         raw = base64.urlsafe_b64encode(self.messages[mid]).decode().rstrip("=")
-        return 200, json.dumps({"id": mid, "raw": raw}).encode()
+        return 200, json.dumps({"id": mid, "threadId": self.threads.get(mid, "t" + mid),
+                                "raw": raw}).encode()
 
 
 def cfg():
@@ -68,8 +70,8 @@ def store(tmp_path):
 def test_new_messages_become_review_drafts_with_originals(store, tmp_path):
     fake = FakeGmail({"a1": eml(1), "a2": eml(2)})
     rep = gi.poll_once(store, gi.GmailReadOnly(cfg(), fake))
-    assert rep == {"status": "ok", "listed": 2, "new_drafts": 2, "duplicates": 0,
-                   "skipped": 0, "failed": 0}
+    assert rep == {"status": "ok", "listed": 2, "new_drafts": 2, "added_to_existing": 0,
+                   "duplicates": 0, "skipped": 0, "failed": 0}
     with sqlite3.connect(tmp_path / "frontdesk.db") as c:
         statuses = [r[0] for r in c.execute("SELECT status FROM fd_orders")]
         raws = dict(c.execute("SELECT provider_id, raw FROM fd_inbound"))
@@ -196,3 +198,51 @@ def test_only_known_google_urls():
                if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "_http"
                and n.args and isinstance(n.args[0], ast.Constant)}
     assert methods == {"GET", "POST"}
+
+
+def reply_eml(i):
+    m = EmailMessage()
+    m["From"], m["Subject"] = "buyer@example.invalid", f"Re: SYNTHETIC PO {i}"
+    m["Message-ID"] = f"<synthetic-reply-{i}@example.invalid>"
+    m["Date"] = "Fri, 13 Nov 2026 14:02:00 -0800"
+    m.set_content("Make the #4s 12 pieces please. PO to follow.")
+    m.add_attachment(b"rev B", maintype="application", subtype="pdf", filename="revB.pdf")
+    m.set_boundary("synthetic-reply-boundary")
+    return bytes(m)
+
+
+def test_reply_in_same_thread_joins_the_existing_order(store, tmp_path):
+    fake = FakeGmail({"a1": eml(1), "a2": reply_eml(1)}, threads={"a1": "T1", "a2": "T1"})
+    rep = gi.poll_once(store, gi.GmailReadOnly(cfg(), fake))
+    assert (rep["new_drafts"], rep["added_to_existing"]) == (1, 1)
+    with sqlite3.connect(tmp_path / "frontdesk.db") as c:
+        (oid, ver, draft), = c.execute("SELECT order_id, version, draft_json FROM fd_orders").fetchall()
+        ledger = c.execute("SELECT provider_id, thread_id, order_id, outcome FROM fd_inbound ORDER BY rowid").fetchall()
+    srcs = store.sources(oid)
+    assert [s["channel"] for s in srcs] == ["email", "email"]
+    assert srcs[1]["content_kind"] == "verbatim" and "12 pieces" in srcs[1]["body"]
+    assert srcs[1]["occurred_at"] == "2026-11-13T14:02:00-08:00"
+    assert srcs[1]["attachments"][0]["filename"] == "revB.pdf"
+    assert ledger[0][2] == ledger[1][2] == oid and ledger[1][3].startswith("source:src_")
+    assert ver == 2 and "12 pieces" not in draft                   # the draft itself is unchanged
+    rep = gi.poll_once(store, gi.GmailReadOnly(cfg(), fake))      # next poll: nothing new
+    assert (rep["new_drafts"], rep["added_to_existing"], rep["duplicates"]) == (0, 0, 2)
+    assert len(store.sources(oid)) == 2
+
+
+def test_new_thread_is_a_new_draft(store):
+    fake = FakeGmail({"a1": eml(1), "b1": eml(2)}, threads={"a1": "T1", "b1": "T2"})
+    rep = gi.poll_once(store, gi.GmailReadOnly(cfg(), fake))
+    assert (rep["new_drafts"], rep["added_to_existing"]) == (2, 0)
+
+
+def test_reply_ledger_and_source_are_one_transaction(store):
+    oid = store.intake_email(gi.INGEST_ACTOR, eml(7), inbound={"mailbox": BOX, "provider_id": "x1",
+                                                               "thread_id": "T7"})["order_id"]
+    store.add_source_eml(gi.INGEST_ACTOR, oid, reply_eml(7),
+                         inbound={"mailbox": BOX, "provider_id": "x2", "thread_id": "T7"})
+    from src.frontdesk.workflow import Conflict
+    with pytest.raises(Conflict):                                 # same Message-ID again
+        store.add_source_eml(gi.INGEST_ACTOR, oid, reply_eml(7),
+                             inbound={"mailbox": BOX, "provider_id": "x3", "thread_id": "T7"})
+    assert len(store.sources(oid)) == 2                           # rolled back: no orphan source

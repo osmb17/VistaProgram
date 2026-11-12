@@ -163,6 +163,7 @@ class FrontDeskStore:
                     raw_sha256 TEXT NOT NULL,
                     raw BLOB,
                     raw_bytes INTEGER NOT NULL,
+                    thread_id TEXT,
                     order_id TEXT,
                     outcome TEXT NOT NULL,
                     received_at TEXT NOT NULL,
@@ -421,14 +422,7 @@ class FrontDeskStore:
                           "VALUES (?,?,?,?,?,?)",
                           (order_id, a.index, a.filename, a.content_type, a.sha256, a.data))
             if inbound is not None:
-                try:
-                    c.execute("INSERT INTO fd_inbound(mailbox,provider_id,rfc_message_id,raw_sha256,raw,"
-                              "raw_bytes,order_id,outcome,received_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                              (inbound["mailbox"], inbound["provider_id"], em.message_id,
-                               hashlib.sha256(raw_eml).hexdigest(), raw_eml, len(raw_eml),
-                               order_id, "draft", ts))
-                except sqlite3.IntegrityError:
-                    raise Conflict("Duplicate inbound message.") from None
+                self._ledger(c, inbound, raw_eml, em.message_id, order_id, "draft", ts)
             self._audit(c, order_id, actor, "received", None, "received",
                         {"source_kind": "email", "source_ref": em.message_id,
                          "via": "mailbox" if inbound is not None else "upload",
@@ -461,8 +455,13 @@ class FrontDeskStore:
                    body: str = "", summary_by: Optional[str] = None,
                    occurred_at: Optional[str] = None, participants: Optional[str] = None,
                    subject: Optional[str] = None,
-                   files: Sequence[Tuple[Optional[str], str, bytes]] = ()) -> Dict[str, Any]:
+                   files: Sequence[Tuple[Optional[str], str, bytes]] = (),
+                   inbound: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Attach one more customer communication to an order, exactly as given.
+
+        ``inbound`` ({"mailbox", "provider_id", "thread_id", "raw", "rfc_message_id"})
+        marks a mailbox message: its ledger row (duplicate guard + original
+        .eml) is written in the SAME transaction as the source.
 
         Nothing is extracted or changed in the draft: the reviewer reads the
         new source and edits fields (with a reason) if the order changed.
@@ -509,13 +508,38 @@ class FrontDeskStore:
                           "VALUES (?,?,?,?,?,?,?)",
                           (order_id, nxt + i, fname, ctype or "application/octet-stream",
                            hashlib.sha256(data).hexdigest(), data, source_id))
+            if inbound is not None:
+                self._ledger(c, inbound, inbound["raw"], inbound.get("rfc_message_id"), order_id,
+                             "source:" + source_id, ts)
             row = self._row(c, order_id)
             self._audit(c, order_id, actor, "source_added", row["status"], row["status"],
                         {"source_id": source_id, "channel": channel, "content_kind": content_kind,
                          "chars": len(body), "files": len(files)})
         return self.source(order_id, source_id)
 
-    def add_source_eml(self, actor: Actor, order_id: str, raw_eml: bytes) -> Dict[str, Any]:
+    @staticmethod
+    def _ledger(c, inbound: Dict[str, Any], raw: bytes, rfc_id: Optional[str], order_id: Optional[str],
+                outcome: str, ts: str) -> None:
+        try:
+            c.execute("INSERT INTO fd_inbound(mailbox,provider_id,rfc_message_id,raw_sha256,raw,"
+                      "raw_bytes,thread_id,order_id,outcome,received_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (inbound["mailbox"], inbound["provider_id"], rfc_id,
+                       hashlib.sha256(raw).hexdigest(), raw, len(raw), inbound.get("thread_id"),
+                       order_id, outcome, ts))
+        except sqlite3.IntegrityError:
+            raise Conflict("Duplicate inbound message.") from None
+
+    def order_for_thread(self, mailbox: str, thread_id: Optional[str]) -> Optional[str]:
+        """The order an earlier message of this mailbox thread created, if any."""
+        if not thread_id:
+            return None
+        with self._conn() as c:
+            r = c.execute("SELECT order_id FROM fd_inbound WHERE mailbox=? AND thread_id=? AND order_id "
+                          "IS NOT NULL ORDER BY received_at, rowid LIMIT 1", (mailbox, thread_id)).fetchone()
+        return r["order_id"] if r else None
+
+    def add_source_eml(self, actor: Actor, order_id: str, raw_eml: bytes,
+                       inbound: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """A further email (.eml) on this order: its text and attachments,
         verbatim, with sender/recipients and date as the email states them."""
         from email import policy as _policy
@@ -531,7 +555,9 @@ class FrontDeskStore:
         return self.add_source(actor, order_id, channel="email", content_kind="verbatim",
                                body=em.extraction_text(), occurred_at=header_date_iso(em.date),
                                participants=who or None, subject=em.subject,
-                               files=[(a.filename, a.content_type, a.data) for a in em.attachments])
+                               files=[(a.filename, a.content_type, a.data) for a in em.attachments],
+                               inbound=None if inbound is None else
+                               {**inbound, "raw": raw_eml, "rfc_message_id": em.message_id})
 
     @staticmethod
     def _att_meta(rows) -> List[Dict[str, Any]]:
