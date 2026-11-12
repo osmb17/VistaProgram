@@ -185,6 +185,32 @@ class RowOverrideIn(BaseModel):
     note: str = ""
 
 
+class ClearanceDecisionIn(BaseModel):
+    """An engineering clearance approval. There is deliberately NO reviewer field: the
+    reviewer is the authenticated caller, and an unknown field is refused."""
+    model_config = {"extra": "forbid"}
+    structure_key: str
+    family: str
+    field: str
+    value_in: Any = None
+    confirm_value_in: Any = None            # the value typed a second time
+    confirm_structure_ref: str = ""         # the cage the reviewer confirms this is for
+    reason: str = ""
+    calc_fingerprint: str = ""              # the calculation the reviewer was shown
+    expected_head_id: Optional[int] = None  # the latest decision the reviewer was shown
+    request_id: str = ""
+
+
+class ClearanceRevokeIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    structure_key: str
+    family: str
+    field: str
+    reason: str = ""
+    expected_head_id: Optional[int] = None
+    request_id: str = ""
+
+
 class ReprocessIn(BaseModel):
     model: Optional[str] = None
     ocr: Optional[bool] = None
@@ -431,7 +457,7 @@ def _barlist_has_restricted_cut(path: Path) -> bool:
         return False
 
 
-def _gated_barlist_response(path: Path, name: str) -> Any:
+def _gated_barlist_response(path: Path, name: str, patches: Optional[Dict[int, Dict[str, str]]] = None) -> Any:
     import csv as _csv
     import io as _io
     from fastapi.responses import Response
@@ -439,7 +465,11 @@ def _gated_barlist_response(path: Path, name: str) -> Any:
     with path.open(newline="", encoding="utf-8") as f:
         reader = _csv.DictReader(f)
         cols = list(reader.fieldnames or [])
-        rows = [gate_csv_row(r) for r in reader]
+        raw = list(reader)
+    for i, patch in (patches or {}).items():      # engineering clearance approvals in force
+        if 0 <= i < len(raw):
+            raw[i].update({c: v for c, v in patch.items() if c in cols})
+    rows = [gate_csv_row(r) for r in raw]
     buf = _io.StringIO()
     w = _csv.DictWriter(buf, fieldnames=cols)
     w.writeheader()
@@ -489,6 +519,9 @@ def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:
     return df
 
 
+_read_barlist_csv = _load_barlist      # the pipeline's own rows; create_app layers approvals on top
+
+
 # Served at "/" everywhere except explicit open local development. Static: no
 # scripts, no data, no links into the API.
 _PRODUCTION_ROOT_HTML = """<!doctype html>
@@ -518,6 +551,43 @@ def create_app(
     from . import ops_backup as _ops_backup
     _ops_backup.clear_maintenance_marker(db_path)
     store = JobStore(db_path)
+
+    # ── Engineering clearance approvals (src/clearance_approval.py) ───────────
+    # Every reader of the barlist inside this app (rows, XLSX, PDF, CSV download,
+    # chat, diff) goes through _load_barlist below, so an approval in force and a
+    # cut that is still withheld look the same on every output.
+    from . import clearance_approval as _clearance
+
+    def _clearance_items(job: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Pending / approved clearance items, computed from the pipeline's own rows."""
+        try:
+            rows = _read_barlist_csv(job).fillna("").to_dict(orient="records")
+        except FileNotFoundError:
+            rows = []
+        return _clearance.pending_items(job, rows, store.list_clearance_decisions(job["job_id"]),
+                                        store.get_overrides(job["job_id"]))
+
+    def _clearance_patches(job: Dict[str, Any]) -> Dict[int, Dict[str, str]]:
+        if not store.list_clearance_decisions(job["job_id"]):
+            return {}                    # nothing was ever decided: the rows are as written
+        try:
+            return _clearance.row_patches(_clearance_items(job))
+        except Exception:                # never let a recalculation problem release anything
+            _api_logger.exception("clearance approvals could not be applied for %s; rows stay as written",
+                             job.get("job_id"))
+            return {}
+
+    def _load_barlist(job: Dict[str, Any]) -> pd.DataFrame:   # noqa: F811 (shadows the module reader on purpose)
+        df = _read_barlist_csv(job)
+        for i, patch in _clearance_patches(job).items():
+            if not (0 <= i < len(df)):
+                continue
+            for col, val in patch.items():
+                if col in df.columns:
+                    if df[col].dtype != object:
+                        df[col] = df[col].astype(object)
+                    df.at[i, col] = val
+        return df
 
     # Compress old debug dirs on startup (non-blocking; runs in background)
     import threading as _threading
@@ -1128,6 +1198,14 @@ def create_app(
           </div>
         </div>
 
+        <div id="clearancePanel" style="display:none;">
+          <div class="section-label">Engineering Clearance Approval</div>
+          <div id="clearanceNote" class="muted" style="font-size:11px;margin-bottom:8px;"></div>
+          <div id="clearanceItems"></div>
+          <div class="section-label" style="margin-top:10px;">Approval History (append-only)</div>
+          <div id="clearanceHistory" style="font-family:var(--mono);font-size:10px;"></div>
+        </div>
+
         <div>
           <div class="section-label">Revision Compare</div>
           <div class="mini-grid">
@@ -1399,6 +1477,7 @@ def create_app(
           </div>
         `).join('');
         renderProgress(job, art.artifacts || []);
+        loadClearance(jobId);
       } catch (e) {
         meta.innerHTML = `<div class="meta-row"><span class="muted">Error</span><span>${esc(e.message)}</span></div>`;
         artifacts.innerHTML = '<div class="artifact-row"><span class="muted">Artifacts unavailable</span><span></span></div>';
@@ -1440,6 +1519,140 @@ def create_app(
         }
       }
       if (lastJobId) await selectJob(lastJobId);
+    }
+
+    // ── Engineering clearance approval ─────────────────────────────────────
+    // A vertical / longitudinal cut built on an end clearance the drawing does not
+    // state is withheld. This panel is the only place it can be released: an
+    // authorized reviewer enters the actual clearance for one cage, confirms it,
+    // and the server re-runs the engine. ACCEPT ALL above never does this.
+    let clearanceData = null;
+    let clearanceSig = '';
+    const SRC_BADGE = {
+      drawing: ['ON THE DRAWING', 'var(--green)'],
+      company_default: ['COMPANY DEFAULT \u2014 NOT ON THE DRAWING', '#d97706'],
+      unresolved: ['UNRESOLVED', 'var(--red)'],
+      inferred: ['INFERRED', 'var(--dim)'],
+    };
+    function clrBadge(source) {
+      const [label, color] = SRC_BADGE[source] || [String(source || ''), 'var(--dim)'];
+      return `<span style="font-family:var(--mono);font-size:9px;border:1px solid ${color};color:${color};border-radius:4px;padding:1px 5px;">${esc(label)}</span>`;
+    }
+    function clrInches(v) { return (v === null || v === undefined || v === '') ? '\u2014' : `${esc(v)}"`; }
+    function newRequestId() {
+      return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('r' + Date.now() + Math.random().toString(16).slice(2));
+    }
+    async function loadClearance(jobId) {
+      const panel = document.getElementById('clearancePanel');
+      if (!jobId) { panel.style.display = 'none'; return; }
+      let fresh;
+      try {
+        fresh = await api(`/api/v1/jobs/${encodeURIComponent(jobId)}/clearance-approvals`);
+      } catch (e) { panel.style.display = 'none'; return; }
+      // The dashboard refreshes the selected job on a timer. Re-render only when the
+      // server state changed, so a value a reviewer is typing is never wiped.
+      const sig = JSON.stringify(fresh);
+      if (sig === clearanceSig && panel.style.display !== 'none') return;
+      clearanceSig = sig;
+      clearanceData = fresh;
+      if (!clearanceData.items.length && !clearanceData.history.length) { panel.style.display = 'none'; return; }
+      panel.style.display = '';
+      renderClearance();
+    }
+    function renderClearance() {
+      const d = clearanceData;
+      document.getElementById('clearanceNote').textContent = d.can_approve
+        ? `Signed in as ${d.reviewer.id}. Enter the actual clearance for each missing end. Your identity and the time are recorded by the server.`
+        : 'You can see what is withheld, but you are not authorized to approve engineering clearances.';
+      document.getElementById('clearanceItems').innerHTML = d.items.map((it, i) => {
+        const dims = [Object.assign({}, it.extent, {name: 'Cage extent', extent: true})]
+          .concat(it.clearances.map(c => Object.assign({}, c, {name: c.field === 'top_clear_in' ? 'Top clearance' : 'Bottom clearance'})));
+        const dimRows = dims.map(c => `
+          <tr>
+            <td style="padding:3px 8px 3px 0;">${esc(c.name)}</td>
+            <td style="padding:3px 8px;font-family:var(--mono);">${c.extent ? esc(c.value) + ' ft' : clrInches(c.value)}</td>
+            <td style="padding:3px 8px;">${clrBadge(c.source)}</td>
+            <td style="padding:3px 8px;font-size:10px;" class="muted">${c.needs_approval
+              ? (c.state === 'approved' ? `approved ${clrInches(c.approved_value_in)} by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
+                : c.state === 'superseded' ? 'earlier approval no longer applies: the engineering inputs changed'
+                : c.state === 'revoked' ? `approval withdrawn by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
+                : `engine assumed ${clrInches(c.engine_default_in)}; needs approval`)
+              : esc(c.verbatim || c.source_ref || '')}</td>
+          </tr>`).join('');
+        const out = it.outcome;
+        const status = out.released
+          ? `<span style="color:var(--green);font-weight:600;">CUT RELEASED: ${esc(out.cut_length)}</span>`
+          : `<span style="color:#d97706;font-weight:600;">CUT WITHHELD</span> <span class="muted">estimate ${esc(it.estimated_length || '')} \u2014 ESTIMATE / NOT FOR FABRICATION</span>`;
+        const blockers = out.blockers.length ? `<ul style="margin:4px 0 6px 16px;font-size:10px;">${out.blockers.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
+        const forms = !d.can_approve ? '' : it.clearances.filter(c => c.needs_approval).map(c => {
+          const key = `${i}_${c.field}`;
+          const name = c.field === 'top_clear_in' ? 'top clearance' : 'bottom clearance';
+          if (c.state === 'approved') {
+            return `<div style="margin-top:6px;font-size:11px;">
+              ${esc(name)}: approved ${clrInches(c.approved_value_in)}.
+              <input id="clrRevReason_${key}" placeholder="Reason for withdrawing" style="font-size:11px;padding:4px 8px;width:240px;" />
+              <button onclick="revokeClearance(${i}, '${c.field}')" style="font-size:10px;padding:4px 10px;color:var(--red);">WITHDRAW APPROVAL</button>
+            </div>`;
+          }
+          return `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line, #333);font-size:11px;">
+            <div style="margin-bottom:4px;">Approve the <b>${esc(name)}</b> for cage <b>${esc(it.structure_ref || it.structure_label)}</b> (the drawing does not state it):</div>
+            <input id="clrVal_${key}" type="number" step="0.25" min="${d.limits.min_in}" max="${d.limits.max_in}" placeholder="Clearance, inches" style="font-size:11px;padding:4px 8px;width:130px;" />
+            <input id="clrVal2_${key}" type="number" step="0.25" min="${d.limits.min_in}" max="${d.limits.max_in}" placeholder="Enter it again" style="font-size:11px;padding:4px 8px;width:130px;" />
+            <input id="clrReason_${key}" placeholder="Reason / where this value comes from" style="font-size:11px;padding:4px 8px;width:300px;" />
+            <label class="checkbox" style="display:block;margin:6px 0;"><input id="clrOk_${key}" type="checkbox" />
+              I confirm this value is the actual ${esc(name)} for cage ${esc(it.structure_ref || it.structure_label)}, ${esc(it.bar.quantity)} ${esc(it.bar.size)} ${esc(it.family_label.toLowerCase())}.</label>
+            <button onclick="approveClearance(${i}, '${c.field}')" style="font-size:10px;padding:5px 12px;color:var(--green);border-color:rgba(34,197,94,0.35);">APPROVE CLEARANCE</button>
+            <span id="clrMsg_${key}" style="margin-left:8px;color:var(--red);font-size:10px;"></span>
+          </div>`;
+        }).join('');
+        return `<div style="border:1px solid var(--line, #333);border-radius:8px;padding:10px;margin-bottom:10px;">
+          <div style="font-weight:600;">${esc(it.structure_ref || '')} \u2014 ${esc(it.structure_label || '')} <span class="muted" style="font-weight:400;">(page ${esc(it.page_number)})</span></div>
+          <div style="margin:2px 0 6px;">${esc(it.family_label)}: <span style="font-family:var(--mono);">${esc(it.bar.quantity)} \u00d7 ${esc(it.bar.size)}, mark ${esc(it.bar.mark)}</span></div>
+          <div style="margin-bottom:6px;">${status}</div>
+          ${blockers}
+          <table style="border-collapse:collapse;font-size:11px;">${dimRows}</table>
+          <div class="muted" style="font-size:10px;margin-top:6px;">Drawing evidence: ${esc(it.evidence.text || 'none recorded on this row')}</div>
+          ${it.other_restrictions.length ? `<div style="font-size:10px;color:var(--red);margin-top:4px;">Also restricted: ${esc(it.other_restrictions.join(', '))}. Approving a clearance does not resolve this.</div>` : ''}
+          ${forms}
+        </div>`;
+      }).join('') || '<div class="muted" style="font-size:11px;">No bar family on this job is waiting on a clearance.</div>';
+      document.getElementById('clearanceHistory').innerHTML = d.history.length ? d.history.map(h =>
+        `<div>#${esc(h.id)} ${esc(h.decided_at)} \u2014 ${esc(h.action.toUpperCase())} ${esc(h.field)}${h.value_in === null ? '' : ' = ' + esc(h.value_in) + '"'} \u2014 ${esc(h.structure_key)} \u2014 by ${esc(h.reviewer_id)} (${esc(h.reviewer_kind)}) \u2014 ${esc(h.reason)}</div>`
+      ).join('') : '<div class="muted">No decisions recorded.</div>';
+    }
+    async function approveClearance(i, field) {
+      const it = clearanceData.items[i], key = `${i}_${field}`;
+      const msg = document.getElementById(`clrMsg_${key}`);
+      const c = it.clearances.find(x => x.field === field);
+      const num = id => { const v = document.getElementById(id).value; return v === '' ? null : Number(v); };
+      try {
+        clearanceData = await api(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/clearance-approvals`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structure_key: it.structure_key, family: it.family, field,
+            value_in: num(`clrVal_${key}`), confirm_value_in: num(`clrVal2_${key}`),
+            confirm_structure_ref: document.getElementById(`clrOk_${key}`).checked ? (it.structure_ref || it.structure_label) : '',
+            reason: document.getElementById(`clrReason_${key}`).value,
+            calc_fingerprint: it.calc_fingerprint, expected_head_id: c.head_id, request_id: newRequestId(),
+          })
+        });
+        clearanceSig = '';
+        renderClearance();
+      } catch (e) { msg.textContent = e.message; }
+    }
+    async function revokeClearance(i, field) {
+      const it = clearanceData.items[i], key = `${i}_${field}`;
+      const c = it.clearances.find(x => x.field === field);
+      try {
+        clearanceData = await api(`/api/v1/jobs/${encodeURIComponent(selectedJobId)}/clearance-approvals/revoke`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ structure_key: it.structure_key, family: it.family, field,
+            reason: document.getElementById(`clrRevReason_${key}`).value,
+            expected_head_id: c.head_id, request_id: newRequestId() })
+        });
+        clearanceSig = '';
+        renderClearance();
+      } catch (e) { alert(e.message); }
     }
 
     async function runDiff() {
@@ -2025,7 +2238,7 @@ def create_app(
         if name == "barlist.csv":
             # Served through the fabrication gate: a job written before the gate
             # existed cannot hand out a cut length its own reason tokens restrict.
-            return _gated_barlist_response(p, name)
+            return _gated_barlist_response(p, name, _clearance_patches(row))
         if name == "barlist_interactive.html" and _barlist_has_restricted_cut(Path(row["out_dir"]) / "barlist.csv"):
             # The HTML is rendered from the rows as written; a job from before the gate
             # would show a restricted cut there. It cannot be gated after the fact.
@@ -2482,6 +2695,126 @@ def create_app(
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
         return {"job_id": job_id, "engine_review": _engine_review_summary(row)}
+
+    # ── 12a. Engineering clearance approvals ─────────────────────────────────
+    def _clearance_payload(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
+        reviewer = pro_auth.clearance_reviewer(pro_auth.current_principal(request), auth_cfg)
+        return {"job_id": job["job_id"],
+                "items": [_clearance.public_item(it) for it in _clearance_items(job)],
+                "history": store.list_clearance_decisions(job["job_id"]),
+                "can_approve": reviewer is not None,
+                "reviewer": {"id": reviewer["id"], "kind": reviewer["kind"]} if reviewer else None,
+                "limits": {"min_in": _clearance.MIN_CLEAR_IN, "max_in": _clearance.MAX_CLEAR_IN,
+                           "engine_default_in": _clearance.ENGINE_DEFAULT_IN}}
+
+    def _clearance_target(job: Dict[str, Any], structure_key: str, family: str, field: str) -> Dict[str, Any]:
+        item = next((it for it in _clearance_items(job)
+                     if it["structure_key"] == structure_key and it["family"] == family), None)
+        if item is None:
+            raise HTTPException(status_code=404, detail="No bar family on this job is waiting on a clearance "
+                                                        "for that cage.")
+        if field not in [c["field"] for c in item["clearances"] if c["needs_approval"]]:
+            raise HTTPException(status_code=409, detail="That clearance is stated on the drawing for this cage; "
+                                                        "there is nothing to approve.")
+        return item
+
+    def _clearance_reviewer_or_403(request: Request) -> Dict[str, Any]:
+        reviewer = pro_auth.clearance_reviewer(pro_auth.require_user_principal(request), auth_cfg)
+        if reviewer is None:
+            raise HTTPException(status_code=403, detail="You are not authorized to approve engineering clearances.")
+        return reviewer
+
+    def _clearance_append(job: Dict[str, Any], record: Dict[str, Any], expected_head_id: Optional[int]) -> Dict[str, Any]:
+        from .cnstruct_store import ClearanceConflict
+        try:
+            stored, created = store.append_clearance_decision(expected_head_id=expected_head_id, **record)
+        except ClearanceConflict:
+            raise HTTPException(status_code=409, detail="Another decision was recorded for this clearance since "
+                                                        "you loaded it. Reload and review it again.")
+        if not created:
+            same = all(stored[k] == record[k] for k in ("structure_key", "family", "field", "action")) and (
+                stored["value_in"] == record["value_in"]) and stored["reviewer_id"] == record["reviewer_id"]
+            if not same:
+                raise HTTPException(status_code=409, detail="request_id was already used for a different decision.")
+        return {"decision": stored, "created": created}
+
+    @app.get("/api/v1/jobs/{job_id}/clearance-approvals")
+    def get_clearance_approvals(job_id: str, request: Request) -> Dict[str, Any]:
+        """Bar families whose cut is withheld on a clearance the drawing does not state,
+        with their evidence, the state of each missing clearance, and the full history."""
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return _clearance_payload(job, request)
+
+    @app.post("/api/v1/jobs/{job_id}/clearance-approvals")
+    def approve_clearance(job_id: str, payload: ClearanceDecisionIn, request: Request) -> Dict[str, Any]:
+        """Record an authorized reviewer's approval of ONE end clearance for ONE cage.
+
+        The reviewer is the authenticated caller; the time is the server's. The decision
+        is refused unless it was made on the calculation currently stored (fingerprint)
+        and on the latest decision (head id). Recording it does not by itself release a
+        cut: the engine is re-run and every fabrication check must pass.
+        """
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        reviewer = _clearance_reviewer_or_403(request)
+        try:
+            request_id = _clearance.clean_request_id(payload.request_id)
+            item = _clearance_target(job, payload.structure_key, payload.family, payload.field)
+            if item["drawing_revision"] is None:
+                raise _clearance.DecisionError(409, "The job's drawing file is not available; a clearance "
+                                                    "cannot be approved without the drawing it applies to.")
+            if payload.calc_fingerprint != item["calc_fingerprint"]:
+                raise _clearance.DecisionError(409, "This cage's engineering inputs changed since you loaded it. "
+                                                    "Reload and review it again.")
+            value = _clearance.validate_value(payload.value_in)
+            if isinstance(payload.confirm_value_in, bool) or not isinstance(payload.confirm_value_in, (int, float)) \
+                    or float(payload.confirm_value_in) != value:
+                raise _clearance.DecisionError(422, "Confirm the clearance by entering the same value twice.")
+            if payload.confirm_structure_ref.strip() != str(item["structure_ref"] or item["structure_label"] or "").strip() \
+                    or not payload.confirm_structure_ref.strip():
+                raise _clearance.DecisionError(422, "Confirm the cage this clearance applies to.")
+            reason = _clearance.validate_reason(payload.reason)
+        except _clearance.DecisionError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail)
+        out = _clearance_append(job, {
+            "job_id": job_id, "structure_key": item["structure_key"], "family": item["family"],
+            "field": payload.field, "action": "approve", "value_in": value, "reason": reason,
+            "reviewer_id": reviewer["id"], "reviewer_kind": reviewer["kind"], "reviewer_email": reviewer["email"],
+            "decided_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "calc_fingerprint": item["calc_fingerprint"], "drawing_revision": item["drawing_revision"],
+            "request_id": request_id}, payload.expected_head_id)
+        return {**out, **_clearance_payload(job, request)}
+
+    @app.post("/api/v1/jobs/{job_id}/clearance-approvals/revoke")
+    def revoke_clearance(job_id: str, payload: ClearanceRevokeIn, request: Request) -> Dict[str, Any]:
+        """Withdraw the approval in force for one clearance. A new history row; the
+        approval it withdraws stays in the record."""
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        reviewer = _clearance_reviewer_or_403(request)
+        try:
+            request_id = _clearance.clean_request_id(payload.request_id)
+            item = _clearance_target(job, payload.structure_key, payload.family, payload.field)
+            reason = _clearance.validate_reason(payload.reason)
+        except _clearance.DecisionError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail)
+        state = next(c for c in item["clearances"] if c["field"] == payload.field)
+        if state["head_id"] is None or state["state"] == "revoked":
+            dup = [d for d in store.list_clearance_decisions(job_id) if d["request_id"] == request_id]
+            if not dup:
+                raise HTTPException(status_code=409, detail="There is no approval to withdraw for this clearance.")
+        out = _clearance_append(job, {
+            "job_id": job_id, "structure_key": item["structure_key"], "family": item["family"],
+            "field": payload.field, "action": "revoke", "value_in": None, "reason": reason,
+            "reviewer_id": reviewer["id"], "reviewer_kind": reviewer["kind"], "reviewer_email": reviewer["email"],
+            "decided_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "calc_fingerprint": item["calc_fingerprint"], "drawing_revision": item["drawing_revision"] or "unavailable",
+            "request_id": request_id}, payload.expected_head_id)
+        return {**out, **_clearance_payload(job, request)}
 
     # ── 12. Override a barlist row field ──────────────────────────────────────
     @app.patch("/api/v1/jobs/{job_id}/rows/{row_idx}")

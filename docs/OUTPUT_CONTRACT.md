@@ -194,6 +194,9 @@ the person (`reviewer_decisions[structure_ref]["accepted"][top_clear_in | bot_cl
 needs its own. The decision is recorded on the row (`classic_engine_row.provenance.<field>`:
 `accepted_by`, `accepted_at`, `accepted_note`, `value`) and in `NeedsReviewReason`; the class
 stays `COMPANY_STANDARD` and the row stays flagged. A model-written approval is stripped.
+Inside the application the approval is made through `/api/v1/jobs/{job_id}/clearance-approvals`
+(append-only history, bound to the cage's inputs and drawing file); see
+`docs/CLEARANCE_APPROVAL.md`.
 
 Provenance classes: `OBSERVED` (read from the drawing), `INFERRED` (derived from drawing
 facts), `COMPANY_STANDARD` (engine/shop default, drawing silent), `UNRESOLVED` (needed but
