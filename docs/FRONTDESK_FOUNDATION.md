@@ -184,6 +184,39 @@ Each run:
 The report and `offsite_log.jsonl` hold counts, digests and file names only.
 It never deletes a backup. Exit 1 names the failed step.
 
+## Source & Communication History (`fd_sources`)
+
+One place per RFQ/order for everything the customer sent or said, next to the
+extracted fields Dane edits.
+
+| Rule | How |
+|---|---|
+| Originals immutable | `fd_sources` has no-update / no-delete triggers; files are `fd_attachments` rows (write-once), served only as downloads. The order's first message is source #1 (from `draft.source`, no migration). |
+| Verbatim vs summary | Every added source must say `verbatim` or `summary`; a summary names its author (`summary_by`, e.g. "Dane's call notes", "phone system AI"). A transcript pasted at intake shows "not stated". Nothing is generated or filled in. |
+| Draft untouched | Adding a source does not change the draft, its version or its status; Dane edits fields (with a reason) if the order changed. Audit row `source_added` holds counts only. |
+| Backups | `sources`, `sources_mismatched`, `sources_sha256` in every summary; texts re-hashed; off-site compares them. |
+| Channels | email (pasted text or a further .eml with its attachments), phone, text, document (RFQ / drawing file), other. No live phone, mailbox, reply or Pinnacle path. |
+
+**RFQ vs order** (`draft.request_type`): wording cues only (quote / pricing /
+RFQ / bid vs PO / "please deliver" / "place the order"); both or neither ->
+null + review flag. Editable with audit. A CNSTRUCT form with a PO = order.
+Only `order` can be marked ready for order entry.
+
+## Front Desk roadmap (2026-11-12)
+
+1. **Done:** owner-only pilot; scheduled + off-site backups; contact split;
+   straight-bar bend UI; Source & Communication History (manual intake);
+   RFQ-vs-order type.
+2. **Next (pilot with Dane's test emails):** date/method read from inline
+   sentences ("pickup 2026-11-30" inside a sentence is not read today);
+   "what still needs attention" summary per order (open flags + sources added
+   since the last correction).
+3. **Later, each a separate owner decision:** read-only Gmail test inbox
+   (VistaProgram #42, draft); quote-to-order linking for RFQs; phone-system
+   transcripts (import only, never live handling).
+4. **Not planned without explicit authorization:** customer replies, mailbox
+   changes, automatic phone handling, Pinnacle submission.
+
 ## Proposed retention policy (NOT active — needs owner approval)
 
 Nothing deletes or redacts Front Desk data today. The audit log blocks
