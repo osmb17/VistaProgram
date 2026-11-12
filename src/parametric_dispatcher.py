@@ -1352,6 +1352,65 @@ def _anchor_unowned_callout_views(out: List[Any], groups: List[List[int]], assoc
         association[i] = "single_cage_unidentified_detail"
 
 
+def prefetch_cage_params(extracted_data: Optional[Dict[str, Any]], page_map: Optional[Dict[str, Any]],
+                         param_extractor: Optional[Any]) -> Dict[str, Any]:
+    """Give a label-routed cage read its cage_params BEFORE the page's cage reads are collected.
+
+    A structure with no ``cage_params`` whose label matches a cage plan gets one focused schema
+    extraction inside ``apply_parametric_solvers`` (``params_drilled_shaft_cage`` ...) and was
+    then solved on its own. Two such reads of one detail (a plan view and a section, both
+    "Detail B") became two cages: duplicate bar families, and the view that lacked a fact
+    another view printed released a cut the other view withheld (GPT-5.1, UCSB pole base r3,
+    once "NO.6" stopped blocking the plan-view read).
+
+    Here the SAME call, under the SAME conditions as the dispatcher's schema fallback, runs
+    first and its params are attached as the read's ``cage_params``; the page-level cage pass
+    then associates it with the page's other reads of the detail (src/page_cage_pass.py) and
+    solves the cage once. Nothing is inferred: params are the extractor's, verbatim; a read
+    the dispatcher would not have sent to the extractor is untouched."""
+    out = dict(extracted_data or {})
+    if param_extractor is None or not out.get("structures"):
+        return out
+    try:
+        from .parametric_plans import best_label_match
+        from .param_solver_bridge import archetype_for_plan
+    except ImportError:
+        return out
+    hints: List[str] = []
+    if page_map:
+        hints.append(str(page_map.get("page_type") or ""))
+        hints.extend(str(x) for x in (page_map.get("cross_refs") or []))
+    cage_plans = set(_CAGE_ARCHETYPE_PLANS.values())
+    structures = []
+    for s in out["structures"]:
+        if not isinstance(s, dict) or isinstance(s.get("cage_params"), dict) or s.get("view_of"):
+            structures.append(s)
+            continue
+        parts = [str(s.get(f)) for f in ("structure_label", "structure_ref", "element_type", "element_label")
+                 if s.get(f)] + hints
+        label = " ".join(parts).strip()
+        cp = s.get("caltrans_params")
+        if not label or (isinstance(cp, dict) and cp.get("plan_code")) or is_switchboard_pad(s) \
+                or _extract_solver_dims(s.get("structure_dimensions") or s.get("dimensions")):
+            structures.append(s)
+            continue
+        hint = best_label_match(label, min_confidence=0.35)
+        archetype = archetype_for_plan(hint[0]) if hint else None
+        if not hint or hint[0] not in cage_plans or not archetype:
+            structures.append(s)
+            continue
+        px = param_extractor(s, archetype)
+        if not (px and isinstance(px.get("params"), dict)):
+            structures.append(s)
+            continue
+        s = dict(s)
+        s["cage_params"] = {**px["params"], "archetype": archetype}
+        s["cage_params_source"] = {"from": "schema_param_extraction", "plan_hint": hint[0],
+                                   "problems": px.get("problems") or [], "conflicts": px.get("conflicts") or []}
+        structures.append(s)
+    out["structures"] = structures
+    return out
+
 def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Group same-page structures that are reads of the SAME cage detail.
 
