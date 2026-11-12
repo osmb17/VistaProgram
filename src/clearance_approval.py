@@ -205,6 +205,21 @@ def _one(rows: list, family: str, mark: Any) -> Any:
     return hits[0] if len(hits) == 1 else None
 
 
+def _row_signature(r: Any) -> Tuple[Any, ...]:
+    legs = tuple(getattr(r, f"leg_{L}_in", None) for L in "abcdgjko")
+    return (getattr(r, "size", None), getattr(r, "qty", None), getattr(r, "length_in", None),
+            getattr(r, "shape", None), getattr(r, "notes", None), legs)
+
+
+def _other_rows_changed(before: list, after: list, family: str) -> List[str]:
+    """Marks of the cage's OTHER bars whose engine output differs between two runs."""
+    def by_key(rows: list) -> Dict[Tuple[str, str], Tuple[Any, ...]]:
+        return {(str(getattr(r, "source_rule", "")), str(getattr(r, "mark", ""))): _row_signature(r)
+                for r in rows if getattr(r, "source_rule", "") != family}
+    a, b = by_key(before), by_key(after)
+    return sorted({f"{mark or rule}" for (rule, mark) in set(a) | set(b) if a.get((rule, mark)) != b.get((rule, mark))})
+
+
 def defaulted_fields(s: Dict[str, Any]) -> List[str]:
     """End clearances this cage ran on the engine default with no approval in the pipeline."""
     prov = s.get("provenance") or {}
@@ -230,7 +245,8 @@ def recalculate(s: Dict[str, Any], bar: Dict[str, Any], family: str,
     stored = bar.get("row") or {}
     inputs = dict(s.get("inputs") or {})
     try:
-        base = _one(_engine_rows(inputs, family), family, stored.get("mark"))
+        base_rows = _engine_rows(inputs, family)
+        base = _one(base_rows, family, stored.get("mark"))
     except Exception as exc:                      # the engine refuses the stored inputs
         return {"length_in": None, "blockers": [f"the engine no longer accepts the stored inputs ({exc})"]}
     if base is None or stored.get("length_in") is None or \
@@ -254,9 +270,19 @@ def recalculate(s: Dict[str, Any], bar: Dict[str, Any], family: str,
     for f in fields:
         apply_accepted_clearance(f, accepted[f], inputs, provenance, assumptions, (family,))
     try:
-        row = _one(_engine_rows(inputs, family), family, stored.get("mark"))
+        after = _engine_rows(inputs, family)
+        row = _one(after, family, stored.get("mark"))
     except Exception as exc:
         return {"length_in": None, "blockers": [f"the engine refuses the approved value ({exc})"]}
+    # The clearances also set the run the rings / ties / spiral are spaced along. Only this
+    # family's row is re-issued here, so if the approved value changes ANY other bar of the
+    # cage, releasing this cut would ship a cage whose rows disagree with each other.
+    changed = _other_rows_changed(base_rows, after, family)
+    if changed:
+        return {"length_in": None, "blockers": [
+            "the approved clearance also changes other bars of this cage (" + ", ".join(changed) + "), which "
+            "were calculated with the engine default; the job must be re-run with this clearance before any "
+            "of its cuts is released"]}
     if row is None:
         return {"length_in": None, "blockers": ["the engine did not produce this bar with the approved value"]}
     if str(row.size) != str(stored.get("size")) or int(row.qty) != int(stored.get("qty") or -1):

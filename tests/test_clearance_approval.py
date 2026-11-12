@@ -159,6 +159,19 @@ def test_an_approved_clearance_releases_the_recalculated_cut_with_its_provenance
     assert str(v["NeedsReview"]).lower() == "true"                                   # still a flagged row
 
 
+def test_a_value_that_changes_other_bars_of_the_cage_is_recorded_but_not_released(api):
+    """The ring count is spaced along depth less the clearances. Approving a clearance that
+    changes it would release a vertical from one calculation beside rings from another."""
+    seed(api, "J1", _circ())
+    assert approve(api, "J1", value=12.0).status_code == 200
+    it = item(api, "J1")
+    assert clearance(it, "top_clear_in")["state"] == "approved" and not it["outcome"]["released"]
+    assert "also changes other bars of this cage" in it["outcome"]["blockers"][0]
+    assert "re-run" in it["outcome"]["blockers"][0]
+    v = vert(api, "J1")
+    assert withheld(v) and v["EstimatedCutLength"] == "9-6"
+
+
 def test_rings_and_other_rows_are_untouched_by_an_approval(api):
     seed(api, "J1", _circ())
     before = api.get("/api/v1/jobs/J1/rows", headers=bearer(ADMIN)).json()["rows"]
@@ -495,3 +508,16 @@ def test_csv_xlsx_and_pdf_agree_while_withheld_and_after_approval(api):
         "expected_head_id": clearance(it, "top_clear_in")["head_id"], "request_id": str(uuid.uuid4())})
     csv_row, xrow, _pdf = _exports(api, "J1")
     assert not csv_row["CutLengthFinal"] and not (xrow.get("CutLengthFinal") or "")
+
+
+def test_the_static_interactive_html_is_a_snapshot_and_never_shows_an_approved_cut(api):
+    """barlist_interactive.html is rendered once, at extraction. An approval does not rewrite
+    it, so it keeps showing the row as withheld; the web app says so beside a released cut."""
+    out = seed(api, "J1", _circ())
+    snapshot = b"<html><body>S600 #6 6 ESTIMATE / NOT FOR FABRICATION 9-6</body></html>"
+    (out / "barlist_interactive.html").write_bytes(snapshot)
+    disk_csv = (out / "barlist.csv").read_bytes()
+    assert approve(api, "J1").status_code == 200 and vert(api, "J1")["CutLengthFinal"] == "9-6"
+    r = api.get("/api/v1/jobs/J1/download/barlist_interactive.html", headers=bearer(ADMIN))
+    assert r.status_code == 200 and r.content == snapshot
+    assert (out / "barlist.csv").read_bytes() == disk_csv          # files on disk are never rewritten

@@ -69,9 +69,11 @@ authorize nothing.
 3. the engine, re-run with the approved values through its reviewer-decision functions,
    gives the same bar size and quantity and a positive length;
 4. the engine's withholding rule has nothing left on the stored provenance;
-5. the row carries no other fabrication restriction (for example `pdf_comment_pending`,
+5. no OTHER bar of the cage changes with the approved value (the ring / tie / spiral count is
+   spaced along the same run; if it would change, the job must be re-run with that clearance);
+6. the row carries no other fabrication restriction (for example `pdf_comment_pending`,
    `unverified_dimension`, `engineering_conflict`);
-6. the row has no revised length.
+7. the row has no revised length.
 
 If any fails, the approval is still recorded, the cut stays withheld, and `blockers[]` says
 why. A printed length that a markup disputes stays unresolved: neither is chosen.
