@@ -120,3 +120,20 @@ def test_a_label_always_wins_over_a_sentence():
 def test_attachment_text_is_not_read_for_fulfillment():
     d = extract("Customer: X\n\n--- Attachment: terms.txt ---\nWe deliver to all of LA county.\n")
     assert d.fulfillment.method is None
+
+
+@pytest.mark.parametrize("label_line", [
+    "Job: SYNTHETIC PICKUP SENTENCE CHECK",
+    "Job: Pickup truck wash bay",
+    "Address: Delivery dock 4, 123 Example Rd",
+    "Subject: Pick up order",
+])
+def test_label_lines_are_never_read_as_instructions(label_line):
+    """Live finding 2026-11-12: the word PICKUP in a Job label set the method."""
+    d = extract(f"Customer: X\n{label_line}\n10 pcs #4 Gr60 20'-0\" straight\n")
+    assert d.fulfillment.method is None
+    d = extract(f"Customer: X\n{label_line}\nWe'll pick up Friday 11/20/2026 around 7am.\n"
+                "10 pcs #4 Gr60 20'-0\" straight\n")
+    f = d.fulfillment
+    assert (f.method.value, f.requested_date, f.time_window) == ("pickup", "2026-11-20", "7am")
+    assert d.provenance["fulfillment.method"].evidence == "We'll pick up Friday 11/20/2026 around 7am."

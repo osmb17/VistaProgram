@@ -32,6 +32,26 @@ def _ids(name: str) -> set:
     return {v.strip() for v in os.getenv(name, "").split(",") if v.strip()}
 
 
+_SYSTEM_LABELS = {"local-dev": "Local dev", "service": "Service", "gmail-ingest": "Gmail intake"}
+
+
+def actor_label(user_id: Optional[str]) -> str:
+    """What the screen shows for an audit actor. The real id stays in the
+    audit database; the screen never needs it (owner-only pilot: the single
+    approver who is also the PRO admin is "Owner")."""
+    uid = (user_id or "").strip()
+    if uid in _SYSTEM_LABELS:
+        return _SYSTEM_LABELS[uid]
+    approvers = _ids("CNSTRUCT_FRONTDESK_APPROVER_IDS")
+    if uid and uid in approvers and uid in _ids("CNSTRUCT_ADMIN_IDS"):
+        return "Owner"
+    if uid and uid in approvers:
+        return "Approver"
+    if uid and uid in _ids("CNSTRUCT_FRONTDESK_EDITOR_IDS"):
+        return "Editor"
+    return "Staff user"
+
+
 def actor_for(request: Request) -> Actor:
     p = pro_auth.require_user_principal(request)
     if p.kind == "dev":
@@ -146,13 +166,15 @@ def build_router(store: FrontDeskStore) -> APIRouter:
     @r.get("/orders/{order_id}/audit")
     def audit(order_id: str, request: Request):
         actor_for(request)
-        return {"events": call(store.audit, order_id)}
+        return {"events": [{**e, "actor_label": actor_label(e.get("actor"))}
+                           for e in call(store.audit, order_id)]}
 
     # ── Source & Communication History ──────────────────────────────────
     @r.get("/orders/{order_id}/sources")
     def sources(order_id: str, request: Request):
         actor_for(request)
-        return {"sources": call(store.sources, order_id)}
+        return {"sources": [{**s, "added_by_label": actor_label(s.get("added_by"))}
+                            for s in call(store.sources, order_id)]}
 
     @r.post("/orders/{order_id}/sources")
     def add_source(order_id: str, body: SourceIn, request: Request):

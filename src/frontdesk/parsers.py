@@ -365,6 +365,7 @@ _DELIVER_SENT = re.compile(r"\b(please deliver|deliver(?:ed|y)?\s+(?:to|on|by|at
 _DATE_FRAG = re.compile(r"\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s*)?"
                         r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)"
                         r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", re.I)
+_LABEL_PREFIX = re.compile(r"^\s*[A-Za-z][\w #./&()-]{0,30}:\s*\S")
 _ONE_TIME = re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I)
 
 
@@ -520,8 +521,12 @@ class TextOrderExtractor:
     @staticmethod
     def _sentence_fulfillment(draft: OrderDraft, lines: List[str]) -> None:
         """'Can you quote ..., pickup 2026-11-30' / 'please deliver Mon 11/16 7am'."""
-        picks = [ln for ln in lines if _PICKUP_SENT.search(ln) and not _looks_like_item(ln)]
-        dels = [ln for ln in lines if _DELIVER_SENT.search(ln) and not _looks_like_item(ln)]
+        # Free sentences only: a "Label: value" line (Job, Address, Subject,
+        # Notes ...) is never read as an instruction -- "Job: Pickup truck
+        # wash" is not a pickup request.
+        free = [ln for ln in lines if not _LABEL_PREFIX.match(ln) and not _looks_like_item(ln)]
+        picks = [ln for ln in free if _PICKUP_SENT.search(ln)]
+        dels = [ln for ln in free if _DELIVER_SENT.search(ln)]
         if bool(picks) == bool(dels):
             return                                       # none, or both kinds: reviewer decides
         line = (picks or dels)[0]

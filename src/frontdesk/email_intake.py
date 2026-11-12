@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from typing import List, Optional
 
 MAX_EML_BYTES = 30 * 1024 * 1024          # whole message
@@ -50,6 +50,20 @@ class ParsedAttachment:
     read_status: str                 # "read" | "not_read" | "unsupported"
     read_note: Optional[str] = None
     text: Optional[str] = None
+
+
+def header_date_iso(value: Optional[str]) -> Optional[str]:
+    """The Date header as ISO-8601, or None when it is absent, malformed or
+    has no time zone (never guessed or defaulted)."""
+    if not value:
+        return None
+    try:
+        dt = parsedate_to_datetime(str(value))
+    except (TypeError, ValueError, IndexError):
+        return None
+    if dt is None or dt.tzinfo is None:
+        return None
+    return dt.isoformat()
 
 
 @dataclass
