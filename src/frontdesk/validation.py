@@ -96,9 +96,13 @@ def validate_items(items: List[OrderItem]) -> List[Issue]:
             out.append(_e("bend_dims_missing", f"{f}.bend_dims_in",
                           f"Shape {it.shape_code} has no bend dimensions."))
         if it.notes and "bend dims not read" in it.notes:
-            out.append(_r("bend_dims_unread", f"{f}.bend_dims_in",
-                          f"Line {it.line_no}: bend dimensions written without a unit were not read; "
-                          "enter them in inches."))
+            # Clears once the reviewer has entered every letter the line named.
+            named = re.findall(r"\b([A-Ka-k])\s*=", it.notes.split("bend dims not read", 1)[1])
+            left = sorted({k.upper() for k in named} - {str(k).upper() for k in it.bend_dims_in})
+            if left:
+                out.append(_r("bend_dims_unread", f"{f}.bend_dims_in",
+                              f"Line {it.line_no}: bend dimensions {', '.join(left)} were written without "
+                              "a unit and not read; enter them in inches."))
         if it.notes and it.notes.startswith("hedged wording"):
             out.append(_r("item_hedged", f"{f}.raw_text",
                           f"Line {it.line_no} uses approximate wording; confirm exact values."))

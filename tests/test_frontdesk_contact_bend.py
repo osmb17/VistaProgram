@@ -138,3 +138,19 @@ def test_mixed_units_keep_read_dims_and_flag_the_rest():
     item, _ = parse_item_line("4 #5 Gr60 8'-0\" shape 17 A=12\" B=48", 1)
     assert item.bend_dims_in == {"A": 12.0}
     assert item.notes and item.notes.endswith("B=48")
+
+
+def test_unread_flag_clears_once_reviewer_enters_the_dims(tmp_path):
+    store = FrontDeskStore(tmp_path / "fd.db")
+    o = store.intake(EDITOR, "email", text="Customer: X\n3 #4 Gr60 6'-0\" shape 2 A=12 B=48\n", today=TODAY)
+    assert "bend_dims_unread" in {i["code"] for i in o["issues"]}
+    items = o["draft"]["items"]
+    items[0]["bend_dims_in"] = {"A": 12.0}
+    o = store.edit(EDITOR, o["order_id"], o["version"], {"items": items}, reason="t", today=TODAY)
+    msg = [i["message"] for i in o["issues"] if i["code"] == "bend_dims_unread"]
+    assert msg and "dimensions B " in msg[0]                    # A entered, B still open
+    items = o["draft"]["items"]
+    items[0]["bend_dims_in"] = {"A": 12.0, "B": 48.0}
+    o = store.edit(EDITOR, o["order_id"], o["version"], {"items": items}, reason="t", today=TODAY)
+    assert "bend_dims_unread" not in {i["code"] for i in o["issues"]}
+    assert "A=12 B=48" in o["draft"]["items"][0]["notes"]        # original wording still kept
