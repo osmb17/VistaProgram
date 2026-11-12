@@ -180,3 +180,12 @@ def test_views_that_disagree_on_the_ring_size_keep_both_and_release_neither():
                    and (b.bar_shape or "") != "u_bar")
     assert summary["cages"] == 1
     assert ("#3", False, True) in rings and ("#4", False, True) in rings
+
+
+def test_a_tie_callout_misfiled_as_a_vertical_in_one_view_is_not_a_vertical_family():
+    """GPT-5.1 pole base r3 (recorded): a plan read put "(3) #3 REBAR TIES WITHIN TOP 5\\"" in
+    vertical_bars. Ties are not a competing vertical family; no conflict row is made for them."""
+    bars, _, _ = _solve([("Detail B", SECTION, [("#6", "(4) #6 VERT")]),
+                         ("Detail B", PLAN, [("#3", "(3) #3 REBAR TIES WITHIN TOP 5\" OF CONCRETE, SEE NOTE 1.")])])
+    assert all("disagree on the bar family" not in (b.needs_review_reason or "") for b in bars)
+    assert _verts(bars) == [("Detail B", "#6", 4, True, False)]

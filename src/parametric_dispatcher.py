@@ -1527,6 +1527,7 @@ def associate_cage_views(structures: List[Dict[str, Any]]) -> List[Dict[str, Any
 
 
 # (role, size key, count key, entries key): the bar groups whose identity is a family.
+_TRANSVERSE_WORDS_RE = re.compile(r"\b(?:ties|tie\s+@|hoops?|stirrups?|rings?|spirals?)\b", re.I)
 _VIEW_FAMILY_ROLES = (("verts", "vert_bar_size", "vert_count", "vertical_bars"),
                       ("longs", "long_bar_size", "long_count", "longitudinal_bars"),
                       # transverse: the count comes from spacing, so only the size identifies the family
@@ -1551,12 +1552,18 @@ def _view_family_conflicts(dims: Dict[str, Any], vdims: Dict[str, Any], view: Di
     """
     from .param_solver_bridge import FAMILY_AMBIGUITY_FIELDS, _family
 
-    def fams(d: Dict[str, Any], role: str, size_key: str, count_key: Optional[str]) -> List[Tuple[str, Any, str]]:
+    def fams(d: Dict[str, Any], role: str, size_key: str, count_key: Optional[str],
+             main_text: str = "") -> List[Tuple[str, Any, str]]:
         out = []
-        if d.get(size_key):
+        longitudinal = role in ("verts", "longs")
+        # A "vertical" entry whose own words name transverse steel ("(3) #3 REBAR TIES ...")
+        # was misfiled by the read; it is not a competing vertical family (same rule as the
+        # bridge's _extra_bar_families).
+        if d.get(size_key) and not (longitudinal and _TRANSVERSE_WORDS_RE.search(main_text)):
             out.append((str(d[size_key]), d.get(count_key) if count_key else None, ""))
         for f in d.get("_dropped_families") or []:
-            if isinstance(f, dict) and f.get("role") == role and f.get("bar_size"):
+            if isinstance(f, dict) and f.get("role") == role and f.get("bar_size") and \
+                    not (longitudinal and _TRANSVERSE_WORDS_RE.search(str(f.get("evidence") or ""))):
                 out.append((str(f["bar_size"]), f.get("quantity"), str(f.get("evidence") or "")))
         return out
 
@@ -1571,7 +1578,9 @@ def _view_family_conflicts(dims: Dict[str, Any], vdims: Dict[str, Any], view: Di
         return a[0] == b[0] and (ca is None or cb is None or ca == cb)
 
     for role, size_key, count_key, entries_key in _VIEW_FAMILY_ROLES:
-        theirs = fams(vdims, role, size_key, count_key)
+        main_text = next((str(e.get("verbatim") or "") for e in (view["cage_params"].get(entries_key) or [])
+                          if isinstance(e, dict)), "")
+        theirs = fams(vdims, role, size_key, count_key, main_text)
         if not theirs:
             continue
         ours = fams(dims, role, size_key, count_key)
