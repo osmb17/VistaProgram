@@ -1,0 +1,477 @@
+"""Draft store, approval state machine, audit log and authorization.
+
+State machine (no other transitions exist):
+
+    received -> extracted -> needs_review -> approved -> ready_for_entry
+                                  ^              |
+                                  +---- edit ----+   (an edit revokes approval)
+    any non-terminal state -> rejected
+
+* Approval is an explicit human action by a Front Desk approver. It is refused
+  while validation has ``error`` issues, and while ``review`` issues exist
+  unless the approver acknowledges exactly those issue codes.
+* ``ready_for_entry`` additionally needs a clean Pinnacle dry-run mapping.
+  Nothing in this package submits an order anywhere.
+* Every mutation appends to an append-only audit table, in the same SQLite
+  transaction as the change. Edits record field-level before/after values.
+* Optimistic concurrency: mutations carry ``expected_version``.
+* Logs carry order ids and action names only, never customer data.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import threading
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Sequence
+
+from . import pinnacle_mock
+from .parsers import FormOrderAdapter, TextOrderExtractor, now_iso
+from .schema import (FieldProvenance, OrderDraft, OrderSource, OrderStatus, SourceAttachment,
+                     SourceKind)
+from .validation import Issue, duplicate_order_issues, has_errors, validate_order
+
+log = logging.getLogger("cnstruct.frontdesk")
+
+ROLE_EDITOR = "editor"
+ROLE_APPROVER = "approver"
+MAX_RAW_TEXT = 200_000
+LOCK_TIMEOUT_S = 5.0
+
+_OPEN = (OrderStatus.EXTRACTED, OrderStatus.NEEDS_REVIEW)
+_ACTIVE_FOR_DUP = ("extracted", "needs_review", "approved", "ready_for_entry")
+
+
+class FrontDeskError(Exception):
+    status_code = 400
+
+
+class NotFound(FrontDeskError):
+    status_code = 404
+
+
+class Forbidden(FrontDeskError):
+    status_code = 403
+
+
+class Conflict(FrontDeskError):
+    status_code = 409
+
+
+@dataclass(frozen=True)
+class Actor:
+    """An authenticated human (or service) with server-assigned roles."""
+    user_id: str
+    roles: frozenset = field(default_factory=frozenset)
+    is_human: bool = True
+
+    def require(self, role: str, action: str) -> None:
+        if role not in self.roles:
+            raise Forbidden(f"{action} requires the Front Desk {role} role.")
+        if role == ROLE_APPROVER and not self.is_human:
+            raise Forbidden("Approval must be performed by a signed-in person.")
+
+
+def _diff(before: Any, after: Any, path: str = "") -> List[Dict[str, Any]]:
+    if isinstance(before, dict) and isinstance(after, dict):
+        out: List[Dict[str, Any]] = []
+        for k in sorted(set(before) | set(after)):
+            out += _diff(before.get(k), after.get(k), f"{path}.{k}" if path else k)
+        return out
+    if isinstance(before, list) and isinstance(after, list):
+        out = []
+        for i in range(max(len(before), len(after))):
+            b = before[i] if i < len(before) else None
+            a = after[i] if i < len(after) else None
+            out += _diff(b, a, f"{path}[{i}]")
+        return out
+    return [] if before == after else [{"field": path, "before": before, "after": after}]
+
+
+def _secure_file(path: Path) -> None:
+    """Create the DB owner-only (0600) and tighten an existing one: it holds
+    customer contact details and original order text. SQLite gives its
+    journal files the same mode as the database."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    os.close(fd)
+    os.chmod(path, 0o600)
+
+
+class FrontDeskStore:
+    def __init__(self, db_path: Path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        _secure_file(self.db_path)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_orders (
+                    order_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    draft_json TEXT NOT NULL,
+                    issues_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    approved_by TEXT,
+                    approved_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS fd_audit (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id TEXT NOT NULL,
+                    at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    from_status TEXT,
+                    to_status TEXT,
+                    details_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS fd_audit_order ON fd_audit(order_id, seq);
+                CREATE TABLE IF NOT EXISTS fd_attachments (
+                    order_id TEXT NOT NULL,
+                    idx INTEGER NOT NULL,
+                    filename TEXT,
+                    content_type TEXT,
+                    sha256 TEXT NOT NULL,
+                    data BLOB NOT NULL,
+                    PRIMARY KEY (order_id, idx)
+                );
+                -- the original files are evidence: written once at intake,
+                -- never changed (deletion is left to the retention runbook)
+                CREATE TRIGGER IF NOT EXISTS fd_attachments_no_update BEFORE UPDATE ON fd_attachments
+                    BEGIN SELECT RAISE(ABORT, 'attachments are read-only'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_audit_no_update BEFORE UPDATE ON fd_audit
+                    BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
+                    BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+            """)
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _conn(self, write: bool = False) -> Iterator[sqlite3.Connection]:
+        """One transaction. Writes take SQLite's write lock up front
+        (BEGIN IMMEDIATE), so the version check, re-validation and update of a
+        mutation are atomic across threads AND processes (several API workers
+        share one file). A writer that cannot get the lock in time is refused
+        with 409 instead of acting on a stale read."""
+        with self._lock:
+            conn = sqlite3.connect(self.db_path, timeout=LOCK_TIMEOUT_S, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            try:
+                try:
+                    conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                except sqlite3.OperationalError:
+                    raise Conflict("Order store is busy; retry.") from None
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+                conn.execute("COMMIT")
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _update(c: sqlite3.Connection, sql: str, params: tuple, order_id: str, version: int) -> None:
+        """Version-guarded UPDATE: ``sql`` must end with ``WHERE order_id=? AND version=?``."""
+        cur = c.execute(sql, (*params, order_id, version))
+        if cur.rowcount != 1:
+            raise Conflict("Order changed since it was loaded; reload and retry.")
+
+    # ── reads ────────────────────────────────────────────────────────────────
+    def _row(self, c: sqlite3.Connection, order_id: str) -> sqlite3.Row:
+        row = c.execute("SELECT * FROM fd_orders WHERE order_id=?", (order_id,)).fetchone()
+        if row is None:
+            raise NotFound("Order not found")
+        return row
+
+    @staticmethod
+    def _out(row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "order_id": row["order_id"], "status": row["status"], "version": row["version"],
+            "draft": json.loads(row["draft_json"]), "issues": json.loads(row["issues_json"]),
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "created_by": row["created_by"], "approved_by": row["approved_by"],
+            "approved_at": row["approved_at"],
+        }
+
+    def get(self, order_id: str) -> Dict[str, Any]:
+        with self._conn() as c:
+            return self._out(self._row(c, order_id))
+
+    def list(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._conn() as c:
+            q = "SELECT order_id,status,version,draft_json,issues_json,updated_at FROM fd_orders"
+            rows = (c.execute(q + " WHERE status=? ORDER BY updated_at DESC", (status,))
+                    if status else c.execute(q + " ORDER BY updated_at DESC")).fetchall()
+        out = []
+        for r in rows:
+            d = json.loads(r["draft_json"])
+            issues = json.loads(r["issues_json"])
+            out.append({"order_id": r["order_id"], "status": r["status"], "version": r["version"],
+                        "customer": (d.get("customer") or {}).get("name"),
+                        "job": (d.get("project") or {}).get("job_name"),
+                        "items": len(d.get("items") or []),
+                        "errors": sum(i["severity"] == "error" for i in issues),
+                        "reviews": sum(i["severity"] == "review" for i in issues),
+                        "updated_at": r["updated_at"]})
+        return out
+
+    def audit(self, order_id: str) -> List[Dict[str, Any]]:
+        with self._conn() as c:
+            self._row(c, order_id)
+            rows = c.execute("SELECT * FROM fd_audit WHERE order_id=? ORDER BY seq", (order_id,)).fetchall()
+        return [{"seq": r["seq"], "at": r["at"], "actor": r["actor"], "action": r["action"],
+                 "from_status": r["from_status"], "to_status": r["to_status"],
+                 "details": json.loads(r["details_json"])} for r in rows]
+
+    # ── helpers ──────────────────────────────────────────────────────────────
+    @staticmethod
+    def _audit(c, order_id, actor: Actor, action, frm, to, details) -> None:
+        c.execute("INSERT INTO fd_audit(order_id,at,actor,action,from_status,to_status,details_json)"
+                  " VALUES (?,?,?,?,?,?,?)",
+                  (order_id, now_iso(), actor.user_id, action, frm, to, json.dumps(details, default=str)))
+        log.info("frontdesk action=%s order=%s %s->%s", action, order_id, frm, to)
+
+    def _validate(self, c, order_id: str, draft: OrderDraft, today: Optional[date]) -> List[Issue]:
+        others = []
+        for r in c.execute("SELECT order_id, draft_json FROM fd_orders WHERE order_id<>? AND status IN "
+                           f"({','.join('?' * len(_ACTIVE_FOR_DUP))})", (order_id, *_ACTIVE_FOR_DUP)):
+            try:
+                others.append((r["order_id"], OrderDraft.from_dict(json.loads(r["draft_json"]))))
+            except ValueError:
+                continue
+        return validate_order(draft, today) + duplicate_order_issues(draft, others)
+
+    @staticmethod
+    def _check_version(row, expected_version: int) -> None:
+        if expected_version != row["version"]:
+            raise Conflict("Order changed since it was loaded; reload and retry.")
+
+    # ── intake (received -> extracted -> needs_review) ───────────────────────
+    def intake(self, actor: Actor, kind: str, *, text: Optional[str] = None,
+               form: Optional[Dict[str, Any]] = None, source_ref: Optional[str] = None,
+               today: Optional[date] = None) -> Dict[str, Any]:
+        actor.require(ROLE_EDITOR, "Intake")
+        try:
+            sk = SourceKind(kind)
+        except ValueError:
+            raise FrontDeskError("Unknown source kind.") from None
+        if sk == SourceKind.CNSTRUCT_FORM:
+            if not isinstance(form, dict) or text:
+                raise FrontDeskError("A CNStruct form intake needs a form object only.")
+            raw = json.dumps(form, sort_keys=True)
+        else:
+            if not isinstance(text, str) or not text.strip() or form is not None:
+                raise FrontDeskError("A text intake needs non-empty text only.")
+            raw = text
+        if len(raw) > MAX_RAW_TEXT:
+            raise FrontDeskError("Order source is too large.")
+        order_id = "fd_" + uuid.uuid4().hex[:16]
+        source = OrderSource(kind=sk, source_ref=source_ref, received_at=now_iso(), raw_text=raw)
+        empty = OrderDraft(source=source).to_dict()
+        with self._conn(write=True) as c:
+            ts = now_iso()
+            c.execute("INSERT INTO fd_orders(order_id,status,version,draft_json,issues_json,created_at,"
+                      "updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                      (order_id, OrderStatus.RECEIVED.value, 1, json.dumps(empty), "[]", ts, ts, actor.user_id))
+            self._audit(c, order_id, actor, "received", None, "received",
+                        {"source_kind": sk.value, "source_ref": source_ref})
+            try:
+                draft = (FormOrderAdapter().extract(source, form) if sk == SourceKind.CNSTRUCT_FORM  # type: ignore[arg-type]
+                         else TextOrderExtractor().extract(source))
+            except ValueError as exc:
+                raise FrontDeskError(f"Malformed order: {exc}") from None
+            self._audit(c, order_id, actor, "extracted", "received", "extracted",
+                        {"extractor": "form" if form is not None else "text",
+                         "items": len(draft.items)})
+            issues = self._validate(c, order_id, draft, today)
+            c.execute("UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
+                      "updated_at=? WHERE order_id=? AND version=?",
+                      (OrderStatus.NEEDS_REVIEW.value, json.dumps(draft.to_dict()),
+                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id, 1))
+            self._audit(c, order_id, actor, "validated", "extracted", "needs_review",
+                        {"issue_codes": sorted({i.code for i in issues})})
+            return self._out(self._row(c, order_id))
+
+    def intake_email(self, actor: Actor, raw_eml: bytes, *,
+                     today: Optional[date] = None) -> Dict[str, Any]:
+        """A raw .eml upload: body + attachments. The original files are kept
+        (owner-only DB) for the reviewer; the text extractor reads the body
+        and any attachment whose text could be read. Nothing is sent."""
+        from .email_intake import EmailIntakeError, parse_eml
+        actor.require(ROLE_EDITOR, "Intake")
+        try:
+            em = parse_eml(raw_eml)
+        except EmailIntakeError as exc:
+            raise FrontDeskError(str(exc)) from None
+        text = em.extraction_text()
+        if len(text) > MAX_RAW_TEXT:
+            raise FrontDeskError("Order source is too large.")
+        order_id = "fd_" + uuid.uuid4().hex[:16]
+        atts = [SourceAttachment(index=a.index, filename=a.filename, content_type=a.content_type,
+                                 size_bytes=len(a.data), sha256=a.sha256,
+                                 read_status=a.read_status, read_note=a.read_note,
+                                 text_chars=len(a.text) if a.text else 0)
+                for a in em.attachments]
+        source = OrderSource(kind=SourceKind.EMAIL, source_ref=em.message_id,
+                             received_at=now_iso(), raw_text=text, subject=em.subject,
+                             attachments=atts)
+        empty = OrderDraft(source=source).to_dict()
+        with self._conn(write=True) as c:
+            ts = now_iso()
+            c.execute("INSERT INTO fd_orders(order_id,status,version,draft_json,issues_json,created_at,"
+                      "updated_at,created_by) VALUES (?,?,?,?,?,?,?,?)",
+                      (order_id, OrderStatus.RECEIVED.value, 1, json.dumps(empty), "[]", ts, ts, actor.user_id))
+            for a in em.attachments:
+                c.execute("INSERT INTO fd_attachments(order_id,idx,filename,content_type,sha256,data) "
+                          "VALUES (?,?,?,?,?,?)",
+                          (order_id, a.index, a.filename, a.content_type, a.sha256, a.data))
+            self._audit(c, order_id, actor, "received", None, "received",
+                        {"source_kind": "email", "source_ref": em.message_id,
+                         "attachments": [{"filename": a.filename, "read_status": a.read_status}
+                                         for a in em.attachments]})
+            draft = TextOrderExtractor().extract(source)
+            self._audit(c, order_id, actor, "extracted", "received", "extracted",
+                        {"extractor": "email", "items": len(draft.items)})
+            issues = self._validate(c, order_id, draft, today)
+            c.execute("UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
+                      "updated_at=? WHERE order_id=? AND version=?",
+                      (OrderStatus.NEEDS_REVIEW.value, json.dumps(draft.to_dict()),
+                       json.dumps([i.to_dict() for i in issues]), now_iso(), order_id, 1))
+            self._audit(c, order_id, actor, "validated", "extracted", "needs_review",
+                        {"issue_codes": sorted({i.code for i in issues})})
+            return self._out(self._row(c, order_id))
+
+    def attachment(self, order_id: str, index: int) -> Dict[str, Any]:
+        """The original attachment bytes, for the reviewer to open."""
+        with self._conn() as c:
+            self._row(c, order_id)           # NotFound for an unknown order
+            r = c.execute("SELECT filename, content_type, data FROM fd_attachments "
+                          "WHERE order_id=? AND idx=?", (order_id, int(index))).fetchone()
+        if r is None:
+            raise NotFound("No such attachment.")
+        return {"filename": r["filename"], "content_type": r["content_type"], "data": r["data"]}
+
+    # ── human edits ──────────────────────────────────────────────────────────
+    EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions")
+
+    def edit(self, actor: Actor, order_id: str, expected_version: int, changes: Dict[str, Any],
+             reason: Optional[str] = None, today: Optional[date] = None) -> Dict[str, Any]:
+        actor.require(ROLE_EDITOR, "Editing")
+        if not isinstance(changes, dict) or not changes:
+            raise FrontDeskError("No changes supplied.")
+        bad = set(changes) - set(self.EDITABLE)
+        if bad:
+            raise FrontDeskError(f"Not editable: {sorted(bad)}")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            self._check_version(row, expected_version)
+            status = OrderStatus(row["status"])
+            if status not in (*_OPEN, OrderStatus.APPROVED):
+                raise Conflict(f"An order in status {status.value} cannot be edited.")
+            before = json.loads(row["draft_json"])
+            merged = dict(before)
+            for k, v in changes.items():
+                if k in ("items", "special_instructions"):
+                    merged[k] = v
+                else:
+                    if not isinstance(v, dict):
+                        raise FrontDeskError(f"{k} must be an object.")
+                    merged[k] = {**(before.get(k) or {}), **v}
+            try:
+                draft = OrderDraft.from_dict(merged)
+            except (ValueError, TypeError) as exc:
+                raise FrontDeskError(f"Malformed edit: {exc}") from None
+            after = draft.to_dict()
+            diffs = [d for d in _diff({k: before.get(k) for k in self.EDITABLE},
+                                      {k: after.get(k) for k in self.EDITABLE})]
+            if not diffs:
+                raise FrontDeskError("Edit does not change anything.")
+            for d in diffs:
+                draft.provenance[d["field"]] = FieldProvenance(method="human", actor=actor.user_id, confidence=None)
+            issues = self._validate(c, order_id, draft, today)
+            revoked = status == OrderStatus.APPROVED
+            new_status = OrderStatus.NEEDS_REVIEW
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, draft_json=?, issues_json=?, "
+                         "updated_at=?, approved_by=NULL, approved_at=NULL WHERE order_id=? AND version=?",
+                         (new_status.value, json.dumps(draft.to_dict()),
+                          json.dumps([i.to_dict() for i in issues]), now_iso()), order_id, expected_version)
+            self._audit(c, order_id, actor, "edited", status.value, new_status.value,
+                        {"changes": diffs, "reason": reason, "approval_revoked": revoked,
+                         "issue_codes": sorted({i.code for i in issues})})
+            return self._out(self._row(c, order_id))
+
+    # ── approval ─────────────────────────────────────────────────────────────
+    def approve(self, actor: Actor, order_id: str, expected_version: int,
+                acknowledged: Sequence[str] = (), note: Optional[str] = None,
+                today: Optional[date] = None) -> Dict[str, Any]:
+        actor.require(ROLE_APPROVER, "Approval")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            self._check_version(row, expected_version)
+            if row["status"] != OrderStatus.NEEDS_REVIEW.value:
+                raise Conflict(f"Only orders in needs_review can be approved (is {row['status']}).")
+            draft = OrderDraft.from_dict(json.loads(row["draft_json"]))
+            issues = self._validate(c, order_id, draft, today)  # re-check at approval time
+            if has_errors(issues):
+                raise Conflict("Order has blocking validation errors: "
+                               + ", ".join(sorted({i.code for i in issues if i.severity == "error"})))
+            review = {i.code for i in issues if i.severity == "review"}
+            missing = review - set(acknowledged)
+            if missing:
+                raise Conflict("Acknowledge review flags before approving: " + ", ".join(sorted(missing)))
+            ts = now_iso()
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, issues_json=?, updated_at=?, "
+                         "approved_by=?, approved_at=? WHERE order_id=? AND version=?",
+                         (OrderStatus.APPROVED.value, json.dumps([i.to_dict() for i in issues]), ts,
+                          actor.user_id, ts), order_id, expected_version)
+            self._audit(c, order_id, actor, "approved", row["status"], "approved",
+                        {"acknowledged": sorted(review), "note": note})
+            return self._out(self._row(c, order_id))
+
+    def reject(self, actor: Actor, order_id: str, expected_version: int, reason: str) -> Dict[str, Any]:
+        actor.require(ROLE_APPROVER, "Rejection")
+        if not isinstance(reason, str) or not reason.strip():
+            raise FrontDeskError("A rejection reason is required.")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            self._check_version(row, expected_version)
+            if row["status"] in (OrderStatus.REJECTED.value, OrderStatus.READY_FOR_ENTRY.value):
+                raise Conflict(f"An order in status {row['status']} cannot be rejected.")
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, updated_at=?, approved_by=NULL, "
+                         "approved_at=NULL WHERE order_id=? AND version=?",
+                         (OrderStatus.REJECTED.value, now_iso()), order_id, expected_version)
+            self._audit(c, order_id, actor, "rejected", row["status"], "rejected", {"reason": reason.strip()})
+            return self._out(self._row(c, order_id))
+
+    def dry_run(self, order_id: str) -> Dict[str, Any]:
+        rec = self.get(order_id)
+        return pinnacle_mock.dry_run(rec).to_dict()
+
+    def mark_ready(self, actor: Actor, order_id: str, expected_version: int) -> Dict[str, Any]:
+        actor.require(ROLE_APPROVER, "Marking ready for entry")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            self._check_version(row, expected_version)
+            if row["status"] != OrderStatus.APPROVED.value:
+                raise Conflict("Only approved orders can be marked ready for entry.")
+            report = pinnacle_mock.dry_run(self._out(row))
+            if not report.ok:
+                raise Conflict("Pinnacle dry run has blocking gaps: " + "; ".join(report.blocking))
+            self._update(c, "UPDATE fd_orders SET status=?, version=version+1, updated_at=? "
+                         "WHERE order_id=? AND version=?",
+                         (OrderStatus.READY_FOR_ENTRY.value, now_iso()), order_id, expected_version)
+            self._audit(c, order_id, actor, "ready_for_entry", "approved", "ready_for_entry",
+                        {"dry_run_lines": len(report.entry.get("lines", [])),
+                         "unsupported_fields": report.unsupported_fields, "submitted": False})
+            return self._out(self._row(c, order_id))

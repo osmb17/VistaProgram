@@ -1,0 +1,154 @@
+"""Front Desk HTTP routes, mounted under ``/api/v1/admin/frontdesk``.
+
+Authorization is layered:
+1. The app-wide PRO authorizer (src/pro_auth.py) treats every
+   ``/api/v1/admin/*`` route as admin-only (server-side allowlist), so a
+   non-staff user never reaches these handlers.
+2. Inside, Front Desk roles come from server env only:
+   ``CNSTRUCT_FRONTDESK_APPROVER_IDS`` (approve / reject / ready) and
+   ``CNSTRUCT_FRONTDESK_EDITOR_IDS`` (intake / edit). Approvers can also edit.
+   Service-key callers may intake/edit but can never approve. In local dev
+   (no Clerk), the implicit dev principal gets both roles.
+There is no route that submits an order anywhere.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from .. import pro_auth
+from .workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, FrontDeskError,
+                       FrontDeskStore)
+
+PREFIX = "/api/v1/admin/frontdesk"
+
+
+def _ids(name: str) -> set:
+    return {v.strip() for v in os.getenv(name, "").split(",") if v.strip()}
+
+
+def actor_for(request: Request) -> Actor:
+    p = pro_auth.require_user_principal(request)
+    if p.kind == "dev":
+        return Actor("local-dev", frozenset({ROLE_EDITOR, ROLE_APPROVER}), is_human=True)
+    if p.kind == "service":
+        return Actor("service", frozenset({ROLE_EDITOR}), is_human=False)
+    uid = p.user_id or ""
+    roles = set()
+    if uid in _ids("CNSTRUCT_FRONTDESK_APPROVER_IDS"):
+        roles |= {ROLE_APPROVER, ROLE_EDITOR}
+    if uid in _ids("CNSTRUCT_FRONTDESK_EDITOR_IDS"):
+        roles.add(ROLE_EDITOR)
+    if not roles:
+        raise HTTPException(status_code=403, detail="Front Desk access is not enabled for this account.")
+    return Actor(uid, frozenset(roles), is_human=True)
+
+
+class IntakeIn(BaseModel):
+    source_kind: str
+    source_ref: Optional[str] = Field(default=None, max_length=200)
+    text: Optional[str] = None
+    form: Optional[Dict[str, Any]] = None
+
+
+class EditIn(BaseModel):
+    expected_version: int
+    changes: Dict[str, Any]
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class ApproveIn(BaseModel):
+    expected_version: int
+    acknowledged: List[str] = Field(default_factory=list)
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class RejectIn(BaseModel):
+    expected_version: int
+    reason: str = Field(max_length=1000)
+
+
+class VersionIn(BaseModel):
+    expected_version: int
+
+
+def build_router(store: FrontDeskStore) -> APIRouter:
+    r = APIRouter(prefix=PREFIX)
+
+    def call(fn, *a, **k):
+        try:
+            return fn(*a, **k)
+        except FrontDeskError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+    @r.post("/orders")
+    def intake(body: IntakeIn, request: Request):
+        return call(store.intake, actor_for(request), body.source_kind, text=body.text,
+                    form=body.form, source_ref=body.source_ref)
+
+    @r.post("/orders/email")
+    async def intake_email(request: Request, file: UploadFile = File(...)):
+        """A raw .eml file (an email saved from the mail client)."""
+        actor = actor_for(request)
+        from .email_intake import MAX_EML_BYTES
+        raw = await file.read(MAX_EML_BYTES + 1)
+        return call(store.intake_email, actor, raw)
+
+    @r.get("/orders/{order_id}/attachments/{index}")
+    def get_attachment(order_id: str, index: int, request: Request):
+        actor_for(request)
+        a = call(store.attachment, order_id, index)
+        name = (a["filename"] or f"attachment-{index}").replace('"', "")
+        # always a download: never rendered inline in the admin's browser
+        return Response(content=a["data"], media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @r.get("/orders")
+    def list_orders(request: Request, status: Optional[str] = None):
+        actor_for(request)
+        return {"orders": store.list(status)}
+
+    @r.get("/orders/{order_id}")
+    def get_order(order_id: str, request: Request):
+        actor_for(request)
+        return call(store.get, order_id)
+
+    @r.patch("/orders/{order_id}")
+    def edit(order_id: str, body: EditIn, request: Request):
+        return call(store.edit, actor_for(request), order_id, body.expected_version,
+                    body.changes, body.reason)
+
+    @r.post("/orders/{order_id}/approve")
+    def approve(order_id: str, body: ApproveIn, request: Request):
+        return call(store.approve, actor_for(request), order_id, body.expected_version,
+                    body.acknowledged, body.note)
+
+    @r.post("/orders/{order_id}/reject")
+    def reject(order_id: str, body: RejectIn, request: Request):
+        return call(store.reject, actor_for(request), order_id, body.expected_version, body.reason)
+
+    @r.get("/orders/{order_id}/audit")
+    def audit(order_id: str, request: Request):
+        actor_for(request)
+        return {"events": call(store.audit, order_id)}
+
+    @r.get("/orders/{order_id}/pinnacle-dry-run")
+    def dry_run(order_id: str, request: Request):
+        actor_for(request)
+        return call(store.dry_run, order_id)
+
+    @r.post("/orders/{order_id}/ready")
+    def ready(order_id: str, body: VersionIn, request: Request):
+        return call(store.mark_ready, actor_for(request), order_id, body.expected_version)
+
+    return r
+
+
+def default_db_path(main_db: Path) -> Path:
+    return Path(main_db).parent / "frontdesk.db"
