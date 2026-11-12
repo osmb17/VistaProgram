@@ -161,3 +161,25 @@ def test_a_different_bar_size_is_kept():
     rows = [_rec("Detail B", "#6", 4, text, bbox=(1093, 1161, 379, 68), classic=True)]
     kept, absorbed = absorb_solved_cage_duplicates([_cage()], [gen], rows)
     assert kept == [gen] and absorbed == []
+
+
+def test_a_same_size_second_group_the_cage_does_not_build_is_kept():
+    """Release blocker (integration review 2026-11-12): the engine builds the first vertical
+    group only and flags a later group only when its size differs. A later SAME-size group
+    ("(2) #6 ADDITIONAL VERT AT CONDUIT") is not in the cage's rows, so the generic row that
+    carries those bars is the only place they exist: it stays in the barlist."""
+    extra_text = "(2) #6 ADDITIONAL VERT AT CONDUIT"
+    structs = _fixture()
+    structs[2]["cage_params"]["vertical_bars"].append(
+        {"bar_size": "#6", "spacing": None, "verbatim": extra_text, "evidence_view": "section"})
+    extra = {"bar_size": "#6", "quantity": 2, "spacing": None, "bar_type": "fixed_qty", "location": "vertical",
+             "shape_type": "straight", "evidence_text": extra_text}
+    g = _generic_read(callouts=copy.deepcopy(structs[5]["rebar_callouts"]) + [extra])
+    bars, _, summary = _run([[s] for s in structs] + [[g]])
+    kept = [b for b in bars if b["structure_ref"] == _GENERIC_REF]
+    assert [(b["bar_size"], str(b["quantity"])) for b in kept] == [("#6", "2")], kept
+    # the true duplicates of the cage's own groups are still absorbed
+    assert sorted((b["bar_size"], str(b["quantity"])) for b in bars if b.get("classic_engine_row")) == \
+        [("#3", "7"), ("#4", "2"), ("#6", "4")]
+    assert {r["consumed_verbatim"] for r in summary["cross_view_rows"]} and \
+        extra_text not in {r["consumed_verbatim"] for r in summary["cross_view_rows"]}

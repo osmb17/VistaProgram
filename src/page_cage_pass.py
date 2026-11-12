@@ -197,7 +197,40 @@ def _consumed_callouts(struct: Dict[str, Any]) -> List[Tuple[str, str, str, str]
         for c in v.get("model_callouts") or []:
             if isinstance(c, dict):
                 add(c.get("evidence_text"), c.get("bar_size"), name)
-    return out
+    unbuilt = _unbuilt_group_texts(struct)
+    return [o for o in out if o[0] not in unbuilt]
+
+
+_MAIN_GROUPS = ("vertical_bars", "longitudinal_bars")
+
+
+def _unbuilt_group_texts(struct: Dict[str, Any]) -> set:
+    """Normalised texts of bar groups the cage quoted but does not build.
+
+    The engine runs the FIRST vertical / longitudinal group; a later group of a different
+    size becomes its own (withheld) family row (src/param_solver_bridge._extra_bar_families),
+    but a later group of the SAME size with different text is neither built nor flagged
+    ("(4) #8 CORNER" beside "(8) #8 VERT"). Its bars exist only in a generic row, so that
+    row is not a duplicate and must never be absorbed. A text some view lists first is built."""
+    from .engine_review import _norm
+    from .param_solver_bridge import _bar_size
+    first_texts, later = set(), set()
+    params = [struct.get("cage_params")] + [v.get("cage_params") for v in
+                                            ((struct.get("cage_views") or {}).get("views") or [])]
+    for cp in params:
+        if not isinstance(cp, dict):
+            continue
+        for key in _MAIN_GROUPS:
+            entries = [e for e in cp.get(key) or [] if isinstance(e, dict) and e.get("verbatim")]
+            if not entries:
+                continue
+            first = entries[0]
+            first_texts.add(_norm(first["verbatim"]))
+            size = _bar_size(first.get("bar_size")) or _bar_size(first.get("verbatim"))
+            for e in entries[1:]:
+                if (_bar_size(e.get("bar_size")) or _bar_size(e.get("verbatim"))) == size:
+                    later.add(_norm(e["verbatim"]))
+    return later - first_texts
 
 
 def _cage_keys(struct: Dict[str, Any]) -> set:
