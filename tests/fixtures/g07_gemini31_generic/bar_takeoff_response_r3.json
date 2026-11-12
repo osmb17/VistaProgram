@@ -1,0 +1,77 @@
+{
+  "structures": [
+    {
+      "structure_ref": "A",
+      "structure_label": "Pier",
+      "element_type": "pier",
+      "plan_view_ref": "A",
+      "governing_detail_ref": null,
+      "section_ref": "A",
+      "source_details": null,
+      "dimensions": {
+        "length": "2-6",
+        "width": "2-6",
+        "thickness": "5-3",
+        "footing_extension": null
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": "vertical",
+          "location": "pier ties",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "rectangular_hoop",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Plus (2) additional within top 5\" of pier",
+          "evidence_text": "#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\" OF PIER",
+          "evidence_source": "PRINTED",
+          "row_bbox": [
+            739,
+            148,
+            225,
+            25
+          ]
+        },
+        {
+          "bar_size": "#6",
+          "quantity": 12,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "pier vertical",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Equally spaced around pier",
+          "evidence_text": "#6 VERT, TYP OF (12) EQUALLY SPACED AROUND PIER",
+          "evidence_source": "PRINTED",
+          "row_bbox": [
+            739,
+            191,
+            145,
+            37
+          ]
+        }
+      ]
+    }
+  ]
+}

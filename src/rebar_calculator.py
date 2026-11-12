@@ -1665,6 +1665,7 @@ def generate_bar_list_entry(
         return entry
     entry = _apply_drawing_evidence(entry, callout)
     entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
+    entry = _check_length_referent(entry, callout, dimensions)
     entry = _check_bend_and_tie_geometry(entry, callout, dimensions,
                                          f"{structure_label or ''} {structure_ref or ''}")
     return _withhold_markup_evidence(entry, callout)
@@ -2070,6 +2071,72 @@ def _open_unsupported_lengths(entry: Dict[str, Any], callout: Dict[str, Any],
     return entry
 
 
+LENGTH_REFERENT_TOKEN = "length_referent_unsupported"
+_VERTICAL_BAR_RE = re.compile(r"\bvert(?:icals?|s)?\b(?!\.?\s*spac)", re.I)
+_OTHER_RUN_RE = re.compile(r"\bhoriz|\beach\s+way\b|\bE\.?\s?W\b\.?|\blongitudinal|\bties?\b|\bhoops?\b|\bstirrups?\b"
+                           r"|\brings?\b|\bspirals?\b", re.I)
+# Words that make a printed dimension a requirement on something, not a bar length.
+_REQUIREMENT_CLAUSE_RE = re.compile(r"\bembed|\bcl(?:ea)?r\b\.?|\bclearance\b|\bcover\b", re.I)
+
+
+def _check_length_referent(entry: Dict[str, Any], callout: Dict[str, Any],
+                           dimensions: Dict[str, Any]) -> Dict[str, Any]:
+    """A bar's length must come from a dimension that measures that bar.
+
+    Two ways a dimension that measures something else became a cut-ready length
+    (recorded Gemini reads of a square pier, 2026-11-11: 12 #6 verticals released
+    at 2'-0" = the pier's 2'-6" plan width less clearance, beside a 5'-3" height):
+
+    1. A VERTICAL bar whose calculated run is a plan dimension (length / width)
+       less the standard clearance while the structure's height is a different
+       value. The plan size is a cross-section, not the bar's run. The height
+       less clearance is not substituted either: nothing on the callout says
+       where the bar ends (embedment, hook, lap), so the length stays open.
+    2. A DRAWN length whose value the callout's own text states only as an
+       embedment / clearance / cover requirement ("24\" MIN EMBED"). A printed
+       length beside such a note ("x 2'-0\" LONG, 6\" MIN EMBED") is untouched.
+
+    Size, quantity, shape and evidence stay on the row; the unused value is kept
+    in field_provenance.length (same shape as every other withheld length)."""
+    if callout.get("parametric_plan"):
+        return entry
+    bars = [b for b in entry.get("bars") or [] if not b.get("classic_engine_row")]
+    if not bars:
+        return entry
+    from .cage_dimension_referent import read_dimensions
+    own = " ".join(str(callout.get(k) or "") for k in ("location", "evidence_text"))
+    dims = dimensions or {}
+    plan = [(k, _dim_in(dims.get(k))) for k in ("length", "width")]
+    height_keys = [k for k in dims if str(k).lower() in ("height", "wall_height", "structure_height")]
+    height_key = next((k for k in height_keys if _dim_in(dims.get(k)) > 0), None) or "thickness"
+    height = _dim_in(dims.get(height_key))
+    vertical_only = len(bars) == 1 and bool(_VERTICAL_BAR_RE.search(own)) and not _OTHER_RUN_RE.search(own)
+    printed = read_dimensions(" ; ".join(str(callout.get(k) or "") for k in ("evidence_text", "notes")))
+    for bar in bars:
+        run = _length_text_to_inches(bar.get("length"))
+        if not run:
+            continue
+        src = ((bar.get("field_provenance") or {}).get("length") or {}).get("source", "calculated")
+        if src == "drawn":
+            same = [r for r in printed if abs(r["value_in"] - run) < 0.01]
+            stated_long = any(re.search(re.escape(r["verbatim"]) + r"\s*(?:LONG|LG)\b", r["clause"], re.I) for r in same)
+            if same and not stated_long and all(_REQUIREMENT_CLAUSE_RE.search(r["clause"]) for r in same):
+                _open_length(bar, LENGTH_REFERENT_TOKEN,
+                             f"the callout states {same[0]['verbatim']} as a requirement (\"{same[0]['clause']}\"), "
+                             f"not as this bar's length", stated_as=same[0]["clause"])
+            continue
+        if src != "calculated" or not vertical_only or height <= 0:
+            continue
+        used = next(((k, v) for k, v in plan if v > 0 and abs(v - STANDARD_CLEARANCE - run) < 0.51), None)
+        if used and abs(height - STANDARD_CLEARANCE - run) >= 0.51:
+            _open_length(bar, LENGTH_REFERENT_TOKEN,
+                         f"a vertical bar runs along the height ({dims.get(height_key)}); the calculated "
+                         f"{bar.get('length')} is the plan {used[0]} {dims.get(used[0])} less clearance, a "
+                         f"cross-section size, and the callout does not state the bar's length or end condition",
+                         calculated_from=used[0], runs_along=height_key, runs_along_value=dims.get(height_key))
+    return entry
+
+
 def _unprinted_count_with_drawn_length(callout: Dict[str, Any]) -> bool:
     if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
         return False
@@ -2134,7 +2201,10 @@ def _extract_length_hint_inches(notes: Optional[str]) -> int:
     """
     if not notes:
         return 0
-    txt = str(notes)
+    # An embedment / clearance / cover dimension is a requirement, never a bar length.
+    txt = " ; ".join(c for c in re.split(r"[;,()\n]", str(notes)) if not _REQUIREMENT_CLAUSE_RE.search(c))
+    if not txt.strip():
+        return 0
 
     # Prefer feet-inches pattern near common notations.
     m_dash = re.search(r"\b(\d+)\s*-\s*(\d+(?:\.\d+)?)\b", txt)
