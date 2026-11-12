@@ -354,9 +354,10 @@ class FrontDeskStore:
                                  read_status=a.read_status, read_note=a.read_note,
                                  text_chars=len(a.text) if a.text else 0)
                 for a in em.attachments]
+        from .email_intake import header_date_iso
         source = OrderSource(kind=SourceKind.EMAIL, source_ref=em.message_id,
                              received_at=now_iso(), raw_text=text, subject=em.subject,
-                             attachments=atts)
+                             attachments=atts, sent_at=header_date_iso(em.date))
         empty = OrderDraft(source=source).to_dict()
         with self._conn(write=True) as c:
             ts = now_iso()
@@ -458,7 +459,7 @@ class FrontDeskStore:
         from email import policy as _policy
         from email.parser import BytesHeaderParser
 
-        from .email_intake import EmailIntakeError, parse_eml
+        from .email_intake import EmailIntakeError, header_date_iso, parse_eml
         try:
             em = parse_eml(raw_eml)
         except EmailIntakeError as exc:
@@ -466,7 +467,7 @@ class FrontDeskStore:
         h = BytesHeaderParser(policy=_policy.default).parsebytes(raw_eml)
         who = "; ".join(f"{k}: {h.get(k)}" for k in ("From", "To", "Cc") if h.get(k))
         return self.add_source(actor, order_id, channel="email", content_kind="verbatim",
-                               body=em.extraction_text(), occurred_at=str(h.get("Date") or "") or None,
+                               body=em.extraction_text(), occurred_at=header_date_iso(em.date),
                                participants=who or None, subject=em.subject,
                                files=[(a.filename, a.content_type, a.data) for a in em.attachments])
 
@@ -491,7 +492,8 @@ class FrontDeskStore:
                 # an email / text / form is the customer's own text; a pasted
                 # call transcript at intake did not say whether it is verbatim
                 "content_kind": "verbatim" if kind in ("email", "message", "cnstruct_form") else "not_stated",
-                "summary_by": None, "occurred_at": None, "participants": None,
+                # the email's own Date header when it parsed at intake; else none
+                "summary_by": None, "occurred_at": src.get("sent_at"), "participants": None,
                 "subject": src.get("subject"), "body": src.get("raw_text") or "",
                 "added_at": src.get("received_at") or row["created_at"], "added_by": row["created_by"],
                 "attachments": self._att_meta(first_atts)}]

@@ -73,6 +73,7 @@ class OrderSource:
     received_at: Optional[str] = None    # ISO-8601
     raw_text: Optional[str] = None       # original content (never logged)
     subject: Optional[str] = None        # email subject, when the source is an email
+    sent_at: Optional[str] = None        # the email's own Date header (ISO), only when it parses
     attachments: List[SourceAttachment] = field(default_factory=list)
 
 

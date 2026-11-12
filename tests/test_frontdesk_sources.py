@@ -159,7 +159,7 @@ def test_document_and_eml_sources_keep_files_byte_for_byte(store):
     m.add_attachment(b"rev B sketch", maintype="image", subtype="png", filename="sketch.png")
     e = store.add_source_eml(EDITOR, oid, bytes(m))
     assert e["channel"] == "email" and e["content_kind"] == "verbatim" and "12 pieces" in e["body"]
-    assert "From: Jo" in e["participants"] and e["occurred_at"].startswith("Wed, 02 Jan 2030")
+    assert "From: Jo" in e["participants"] and e["occurred_at"] == "2030-01-02T10:00:00-08:00"
     assert store.attachment(oid, e["attachments"][0]["index"])["data"] == b"rev B sketch"
     idx = [a["index"] for x in store.sources(oid) for a in x["attachments"]]
     assert len(idx) == len(set(idx)) == 2                        # no index collision
@@ -202,3 +202,64 @@ def test_http_sources_owner_only(monkeypatch, tmp_path):
         assert [s["channel"] for s in r.json()["sources"]] == ["email", "phone", "document"]
         assert c.post(f"{base}/{oid}/sources", json={**body, "channel": "fax"},
                       headers=bearer("admin_d")).status_code == 400
+
+
+# ── actor labels + email Date (2026-11-12 follow-up) ─────────────────────────
+
+def test_email_date_header_on_the_timeline_only_when_it_parses(store):
+    def eml(date_hdr):
+        m = EmailMessage()
+        m["From"], m["Subject"] = "Jo <jo@example.invalid>", "SYNTHETIC"
+        if date_hdr is not None:
+            m["Date"] = date_hdr
+        m.set_content("Customer: X\nPO: P-1\n10 pcs #4 Gr60 20'-0\" straight\n")
+        return bytes(m)
+    o = store.intake_email(EDITOR, eml("Fri, 13 Nov 2026 08:05:00 -0800"), today=TODAY)
+    assert o["draft"]["source"]["sent_at"] == "2026-11-13T08:05:00-08:00"
+    assert store.sources(o["order_id"])[0]["occurred_at"] == "2026-11-13T08:05:00-08:00"
+    for bad in ("sometime last week", "Fri, 13 Nov 2026 08:05:00", None):     # junk / no zone / absent
+        o = store.intake_email(EDITOR, eml(bad), today=TODAY)
+        assert o["draft"]["source"]["sent_at"] is None
+        assert store.sources(o["order_id"])[0]["occurred_at"] is None
+    o = store.intake(EDITOR, "email", text=ORDER_TEXT, today=TODAY)            # pasted text: no header
+    assert store.sources(o["order_id"])[0]["occurred_at"] is None
+
+
+def test_older_drafts_without_sent_at_still_list_sources(store, tmp_path):
+    o = new_order(store)
+    with sqlite3.connect(tmp_path / "frontdesk.db") as c:
+        d = json.loads(c.execute("SELECT draft_json FROM fd_orders").fetchone()[0])
+        d["source"].pop("sent_at", None)
+        c.execute("UPDATE fd_orders SET draft_json=?", (json.dumps(d),))
+    assert store.sources(o["order_id"])[0]["occurred_at"] is None
+
+
+@pytest.mark.parametrize("uid, env, label", [
+    ("user_owner", {"CNSTRUCT_FRONTDESK_APPROVER_IDS": "user_owner", "CNSTRUCT_ADMIN_IDS": "user_owner"}, "Owner"),
+    ("user_ap", {"CNSTRUCT_FRONTDESK_APPROVER_IDS": "user_ap", "CNSTRUCT_ADMIN_IDS": "user_owner"}, "Approver"),
+    ("user_ed", {"CNSTRUCT_FRONTDESK_EDITOR_IDS": "user_ed"}, "Editor"),
+    ("gmail-ingest", {}, "Gmail intake"),
+    ("local-dev", {}, "Local dev"),
+    ("user_unknown", {}, "Staff user"),
+])
+def test_actor_label(monkeypatch, uid, env, label):
+    from src.frontdesk.api import actor_label
+    for k in ("CNSTRUCT_FRONTDESK_APPROVER_IDS", "CNSTRUCT_ADMIN_IDS", "CNSTRUCT_FRONTDESK_EDITOR_IDS"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    assert actor_label(uid) == label
+
+
+def test_http_history_shows_labels_and_keeps_ids_in_the_db(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    base = "/api/v1/admin/frontdesk/orders"
+    with secured_client(monkeypatch, tmp_path, CNSTRUCT_FRONTDESK_ENABLED="1",
+                        CNSTRUCT_ADMIN_IDS="admin_d", CNSTRUCT_FRONTDESK_APPROVER_IDS="admin_d") as c:
+        oid = c.post(base, json={"source_kind": "email", "text": ORDER_TEXT}, headers=bearer("admin_d")).json()["order_id"]
+        c.post(f"{base}/{oid}/sources", json={"channel": "text", "content_kind": "verbatim", "body": "ok"},
+               headers=bearer("admin_d"))
+        ev = c.get(f"{base}/{oid}/audit", headers=bearer("admin_d")).json()["events"]
+        assert {e["actor_label"] for e in ev} == {"Owner"} and {e["actor"] for e in ev} == {"admin_d"}
+        src = c.get(f"{base}/{oid}/sources", headers=bearer("admin_d")).json()["sources"]
+        assert src[1]["added_by_label"] == "Owner" and src[1]["added_by"] == "admin_d"
