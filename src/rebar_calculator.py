@@ -1666,6 +1666,7 @@ def generate_bar_list_entry(
     entry = _apply_drawing_evidence(entry, callout)
     entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
     entry = _check_length_referent(entry, callout, dimensions)
+    entry = _check_tie_zone_count(entry, callout)
     entry = _check_bend_and_tie_geometry(entry, callout, dimensions,
                                          f"{structure_label or ''} {structure_ref or ''}")
     return _withhold_markup_evidence(entry, callout)
@@ -2149,6 +2150,40 @@ def _check_length_referent(entry: Dict[str, Any], callout: Dict[str, Any],
                          f"{bar.get('length')} is the plan {used[0]} {dims.get(used[0])} less clearance, a "
                          f"cross-section size, and the callout does not state the bar's length or end condition",
                          calculated_from=used[0], runs_along=height_key, runs_along_value=dims.get(height_key))
+    return entry
+
+
+TIE_ZONE_COUNT_TOKEN = "tie_zone_count_not_applied"
+# A printed count of extra ties in a zone beside a spacing run: "@ 12\" O.C. & (2) WITHIN TOP 5\"".
+_ZONE_COUNT_RE = re.compile(r"\(?\b(\d{1,2})\)?\s*(?:#\s*\d+\s*)?(?:(?:extra|additional|more)\s+)?(?:ties?|hoops?|stirrups?|rings?)?\s*"
+                            r"(?:within|in|at)\s+(?:the\s+)?(?:top|bottom|first|last)\b", re.I)
+
+
+def _check_tie_zone_count(entry: Dict[str, Any], callout: Dict[str, Any]) -> Dict[str, Any]:
+    """A tie callout that prints a spacing run AND a count of ties in a zone
+    ("#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\"") is two statements. The
+    calculator counts one spacing over one length; when a zone length is found in the
+    notes it counts over that zone only (recorded 2026-11-11: 12\" spacing over the 5\"
+    zone = 1 tie for a 5'-3\" pier). Neither count is the callout's, so the quantity
+    is left open: the printed text stays as evidence and the unused count is kept."""
+    if callout.get("parametric_plan") or str(callout.get("bar_type") or "").strip().lower() != "grid":
+        return entry
+    printed = str(callout.get("evidence_text") or "")
+    m = _ZONE_COUNT_RE.search(printed)
+    if not m or "@" not in printed or not _CLOSED_TIE_LOC_RE.search(f"{printed} {callout.get('location') or ''}"):
+        return entry
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row") or bar.get("quantity") is None:
+            continue
+        prov = bar.setdefault("field_provenance", {})
+        if (prov.get("quantity") or {}).get("source") not in (None, "calculated_from_spacing"):
+            continue                                   # a printed / observed count stands
+        prov["quantity"] = {"source": "not_established", "unused_calculation": bar.get("quantity"),
+                            "spacing": callout.get("spacing"), "zone_clause": m.group(0).strip(),
+                            "why": "the callout gives a spacing run and a separate count of ties in a zone; "
+                                   "the calculated count applies one spacing to one length"}
+        bar["quantity"] = None
+        _flag(bar, TIE_ZONE_COUNT_TOKEN)
     return entry
 
 

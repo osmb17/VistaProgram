@@ -233,6 +233,27 @@ def test_a_closed_tie_with_a_printed_length_is_untouched():
     assert bar["length"] == "9-4" and "tie_end_hooks_not_detailed" not in (bar.get("evidence_review_tokens") or [])
 
 
+# ── a spacing run plus a zone count is not one count ────────────────────────
+
+@pytest.mark.parametrize("run,unused", [("r2", 6), ("r3", 1)])
+def test_recorded_stirrup_count_is_left_open_not_presented_as_calculated(run, unused, tmp_path):
+    """"#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\" OF PIER": r3 counted the 12\" spacing
+    over the 5\" zone (1 tie for a 5'-3\" pier); r2 summed two plan directions (6)."""
+    recs = convert_barlist_to_records(generate_full_barlist(_recorded(run)), "t", 1)
+    export_all([], tmp_path, bar_records=recs, engine_review=[])
+    tie = next(r for r in csv.DictReader((tmp_path / "barlist.csv").open()) if r["BarSize"] == "#4")
+    assert tie["Quantity"] in ("", "0") and "tie_zone_count_not_applied" in tie["NeedsReviewReason"]
+    q = json.loads(tie["FieldProvenanceJson"])["quantity"]
+    assert q["source"] == "not_established" and q["unused_calculation"] == unused and "WITHIN TOP" in q["zone_clause"]
+    assert "(2) WITHIN TOP 5" in tie["EvidenceText"]
+
+
+@pytest.mark.parametrize("evidence", ["#4 CLOSED TIES @ 12\" O.C.", "#4 TIES @ 3\" O.C. WITHIN TOP 12\""])
+def test_a_tie_callout_with_one_spacing_statement_keeps_its_calculated_count(evidence):
+    (bar,) = _bars(_tie(evidence_text=evidence))
+    assert bar["quantity"] and "tie_zone_count_not_applied" not in (bar.get("evidence_review_tokens") or [])
+
+
 def test_token_is_registered_in_the_fabrication_gate_once_it_exists():
     """PR #32 adds src/fabrication_gate.py, the one restriction list for cage and generic
     rows. This branch does not carry it. Whichever lands second must register the token under
