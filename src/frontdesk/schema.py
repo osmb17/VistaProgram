@@ -22,6 +22,9 @@ class SourceKind(str, Enum):
     CNSTRUCT_FORM = "cnstruct_form"
 
 
+REQUEST_TYPES = (None, "rfq", "order")
+
+
 class FulfillmentMethod(str, Enum):
     DELIVERY = "delivery"
     PICKUP = "pickup"
@@ -129,6 +132,8 @@ class OrderDraft:
     items: List[OrderItem] = field(default_factory=list)
     special_instructions: Optional[str] = None
     provenance: Dict[str, FieldProvenance] = field(default_factory=dict)
+    # "rfq" (a request for a quote) | "order" (a purchase) | None (not clear yet)
+    request_type: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         def enc(v: Any) -> Any:
@@ -182,7 +187,9 @@ class OrderDraft:
         prov = {k: build(FieldProvenance, v, f"provenance[{k}]")
                 for k, v in (d.get("provenance") or {}).items()}
         top = {"source", "customer", "contact", "project", "fulfillment", "items",
-               "special_instructions", "provenance"}
+               "special_instructions", "provenance", "request_type"}
+        if d.get("request_type") not in REQUEST_TYPES:
+            raise ValueError("request_type must be rfq, order or null")
         extra = set(d) - top
         if extra:
             raise ValueError(f"unknown field(s) in order: {sorted(extra)}")
@@ -201,6 +208,7 @@ class OrderDraft:
             items=items,
             special_instructions=d.get("special_instructions"),
             provenance=prov,
+            request_type=d.get("request_type"),
         )
 
 

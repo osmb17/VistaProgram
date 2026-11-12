@@ -19,6 +19,7 @@ State machine (no other transitions exist):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -29,7 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from . import pinnacle_mock
 from .parsers import FormOrderAdapter, TextOrderExtractor, now_iso
@@ -39,6 +40,10 @@ from .validation import Issue, duplicate_order_issues, has_errors, validate_orde
 
 log = logging.getLogger("cnstruct.frontdesk")
 
+SOURCE_CHANNELS = ("email", "phone", "text", "document", "other")
+CONTENT_KINDS = ("verbatim", "summary")
+_FIRST_CHANNEL = {"email": "email", "message": "text", "phone_transcript": "phone",
+                  "cnstruct_form": "form"}
 ROLE_EDITOR = "editor"
 ROLE_APPROVER = "approver"
 MAX_RAW_TEXT = 200_000
@@ -152,7 +157,33 @@ class FrontDeskStore:
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+                -- Source & Communication History: every further customer
+                -- communication on this order (call transcripts, texts, more
+                -- emails, RFQ documents/drawings), exactly as supplied.
+                -- Append-only: never edited or deleted here.
+                CREATE TABLE IF NOT EXISTS fd_sources (
+                    source_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    added_by TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    content_kind TEXT NOT NULL,
+                    summary_by TEXT,
+                    occurred_at TEXT,
+                    participants TEXT,
+                    subject TEXT,
+                    body TEXT NOT NULL,
+                    body_sha256 TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS fd_sources_order ON fd_sources(order_id, added_at);
+                CREATE TRIGGER IF NOT EXISTS fd_sources_no_update BEFORE UPDATE ON fd_sources
+                    BEGIN SELECT RAISE(ABORT, 'sources are read-only'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_sources_no_delete BEFORE DELETE ON fd_sources
+                    BEGIN SELECT RAISE(ABORT, 'sources are read-only'); END;
             """)
+            # attachments of added sources: additive, NULL = the order's first source
+            if "source_id" not in {r[1] for r in conn.execute("PRAGMA table_info(fd_attachments)")}:
+                conn.execute("ALTER TABLE fd_attachments ADD COLUMN source_id TEXT")
         finally:
             conn.close()
 
@@ -362,8 +393,129 @@ class FrontDeskStore:
             raise NotFound("No such attachment.")
         return {"filename": r["filename"], "content_type": r["content_type"], "data": r["data"]}
 
+    # ── Source & Communication History ───────────────────────────────────────
+    def add_source(self, actor: Actor, order_id: str, *, channel: str, content_kind: str,
+                   body: str = "", summary_by: Optional[str] = None,
+                   occurred_at: Optional[str] = None, participants: Optional[str] = None,
+                   subject: Optional[str] = None,
+                   files: Sequence[Tuple[Optional[str], str, bytes]] = ()) -> Dict[str, Any]:
+        """Attach one more customer communication to an order, exactly as given.
+
+        Nothing is extracted or changed in the draft: the reviewer reads the
+        new source and edits fields (with a reason) if the order changed.
+        ``content_kind`` must be stated: ``verbatim`` (the customer's own
+        words) or ``summary`` (someone's account of them, ``summary_by``
+        names who or what wrote it). Nothing is ever generated here."""
+        actor.require(ROLE_EDITOR, "Adding a source")
+        if channel not in SOURCE_CHANNELS:
+            raise FrontDeskError("channel must be one of " + ", ".join(SOURCE_CHANNELS))
+        if content_kind not in CONTENT_KINDS:
+            raise FrontDeskError("Say whether this is the verbatim text or a summary.")
+        summary_by = (summary_by or "").strip() or None
+        if content_kind == "summary" and not summary_by:
+            raise FrontDeskError("A summary needs who or what wrote it (e.g. 'Dane's call notes').")
+        if content_kind == "verbatim" and summary_by:
+            raise FrontDeskError("Verbatim text has no summary author.")
+        body = body if isinstance(body, str) else ""
+        if not body.strip() and not files:
+            raise FrontDeskError("Paste the text or attach the file.")
+        if len(body) > MAX_RAW_TEXT:
+            raise FrontDeskError("Source text is too large.")
+        for name, v, limit in (("occurred_at", occurred_at, 100), ("participants", participants, 500),
+                               ("subject", subject, 300), ("summary_by", summary_by, 200)):
+            if v is not None and len(v) > limit:
+                raise FrontDeskError(f"{name} is too long.")
+        from .email_intake import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS
+        if len(files) > MAX_ATTACHMENTS or any(len(d) > MAX_ATTACHMENT_BYTES for _, _, d in files):
+            raise FrontDeskError("Too many or too large files.")
+        source_id = "src_" + uuid.uuid4().hex[:16]
+        with self._conn(write=True) as c:
+            self._row(c, order_id)                                  # NotFound
+            ts = now_iso()
+            c.execute("INSERT INTO fd_sources(source_id,order_id,added_at,added_by,channel,content_kind,"
+                      "summary_by,occurred_at,participants,subject,body,body_sha256) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (source_id, order_id, ts, actor.user_id, channel, content_kind, summary_by,
+                       (occurred_at or "").strip() or None, (participants or "").strip() or None,
+                       (subject or "").strip() or None, body,
+                       hashlib.sha256(body.encode("utf-8")).hexdigest()))
+            nxt = c.execute("SELECT COALESCE(MAX(idx), -1) + 1 FROM fd_attachments WHERE order_id=?",
+                            (order_id,)).fetchone()[0]
+            for i, (fname, ctype, data) in enumerate(files):
+                c.execute("INSERT INTO fd_attachments(order_id,idx,filename,content_type,sha256,data,source_id) "
+                          "VALUES (?,?,?,?,?,?,?)",
+                          (order_id, nxt + i, fname, ctype or "application/octet-stream",
+                           hashlib.sha256(data).hexdigest(), data, source_id))
+            row = self._row(c, order_id)
+            self._audit(c, order_id, actor, "source_added", row["status"], row["status"],
+                        {"source_id": source_id, "channel": channel, "content_kind": content_kind,
+                         "chars": len(body), "files": len(files)})
+        return self.source(order_id, source_id)
+
+    def add_source_eml(self, actor: Actor, order_id: str, raw_eml: bytes) -> Dict[str, Any]:
+        """A further email (.eml) on this order: its text and attachments,
+        verbatim, with sender/recipients and date as the email states them."""
+        from email import policy as _policy
+        from email.parser import BytesHeaderParser
+
+        from .email_intake import EmailIntakeError, parse_eml
+        try:
+            em = parse_eml(raw_eml)
+        except EmailIntakeError as exc:
+            raise FrontDeskError(str(exc)) from None
+        h = BytesHeaderParser(policy=_policy.default).parsebytes(raw_eml)
+        who = "; ".join(f"{k}: {h.get(k)}" for k in ("From", "To", "Cc") if h.get(k))
+        return self.add_source(actor, order_id, channel="email", content_kind="verbatim",
+                               body=em.extraction_text(), occurred_at=str(h.get("Date") or "") or None,
+                               participants=who or None, subject=em.subject,
+                               files=[(a.filename, a.content_type, a.data) for a in em.attachments])
+
+    @staticmethod
+    def _att_meta(rows) -> List[Dict[str, Any]]:
+        return [{"index": r["idx"], "filename": r["filename"], "content_type": r["content_type"],
+                 "size_bytes": r["n"], "sha256": r["sha256"]} for r in rows]
+
+    def sources(self, order_id: str) -> List[Dict[str, Any]]:
+        """The order's first source, then every added one, oldest first."""
+        with self._conn() as c:
+            row = self._row(c, order_id)
+            d = json.loads(row["draft_json"])
+            src = d.get("source") or {}
+            kind = src.get("kind")
+            first_atts = c.execute("SELECT idx, filename, content_type, sha256, length(data) AS n "
+                                   "FROM fd_attachments WHERE order_id=? AND source_id IS NULL ORDER BY idx",
+                                   (order_id,)).fetchall()
+            out: List[Dict[str, Any]] = [{
+                "source_id": "first", "first": True,
+                "channel": _FIRST_CHANNEL.get(str(kind), "other"),
+                # an email / text / form is the customer's own text; a pasted
+                # call transcript at intake did not say whether it is verbatim
+                "content_kind": "verbatim" if kind in ("email", "message", "cnstruct_form") else "not_stated",
+                "summary_by": None, "occurred_at": None, "participants": None,
+                "subject": src.get("subject"), "body": src.get("raw_text") or "",
+                "added_at": src.get("received_at") or row["created_at"], "added_by": row["created_by"],
+                "attachments": self._att_meta(first_atts)}]
+            for r in c.execute("SELECT * FROM fd_sources WHERE order_id=? ORDER BY added_at, rowid",
+                               (order_id,)).fetchall():
+                atts = c.execute("SELECT idx, filename, content_type, sha256, length(data) AS n "
+                                 "FROM fd_attachments WHERE order_id=? AND source_id=? ORDER BY idx",
+                                 (order_id, r["source_id"])).fetchall()
+                out.append({"source_id": r["source_id"], "first": False, "channel": r["channel"],
+                            "content_kind": r["content_kind"], "summary_by": r["summary_by"],
+                            "occurred_at": r["occurred_at"], "participants": r["participants"],
+                            "subject": r["subject"], "body": r["body"], "added_at": r["added_at"],
+                            "added_by": r["added_by"], "attachments": self._att_meta(atts)})
+        return out
+
+    def source(self, order_id: str, source_id: str) -> Dict[str, Any]:
+        for s_ in self.sources(order_id):
+            if s_["source_id"] == source_id:
+                return s_
+        raise NotFound("No such source.")
+
     # ── human edits ──────────────────────────────────────────────────────────
-    EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions")
+    EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions",
+                "request_type")
 
     def edit(self, actor: Actor, order_id: str, expected_version: int, changes: Dict[str, Any],
              reason: Optional[str] = None, today: Optional[date] = None) -> Dict[str, Any]:
@@ -382,7 +534,7 @@ class FrontDeskStore:
             before = json.loads(row["draft_json"])
             merged = dict(before)
             for k, v in changes.items():
-                if k in ("items", "special_instructions"):
+                if k in ("items", "special_instructions", "request_type"):
                     merged[k] = v
                 else:
                     if not isinstance(v, dict):
@@ -465,6 +617,9 @@ class FrontDeskStore:
             self._check_version(row, expected_version)
             if row["status"] != OrderStatus.APPROVED.value:
                 raise Conflict("Only approved orders can be marked ready for entry.")
+            if json.loads(row["draft_json"]).get("request_type") != "order":
+                raise Conflict("Only a confirmed order (not an RFQ or an unclassified request) "
+                               "can be marked ready for order entry.")
             report = pinnacle_mock.dry_run(self._out(row))
             if not report.ok:
                 raise Conflict("Pinnacle dry run has blocking gaps: " + "; ".join(report.blocking))
