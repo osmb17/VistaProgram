@@ -306,6 +306,61 @@ def _set_prf(pred: Set[str], exp: Set[str]) -> Tuple[int, int, int, float, float
     return tp, pred_total, exp_total, precision, recall, f1
 
 
+def score_barlist(barlist_csv: Path, expected: Path) -> Dict[str, Any]:
+    """Score one predicted barlist.csv against a gold artifact (PDF or .gold.csv).
+
+    Same signature extraction and P/R/F1 as run_regression's per-case block, for
+    callers (the model benchmark) that run the pipeline themselves. Additive:
+    run_regression does not call this, so its numbers cannot drift through here.
+    """
+    pred_counter, pred_marks, pred_rows = _extract_pred_signatures(barlist_csv)
+    exp_counter, exp_marks = _extract_expected_signatures(expected)
+    _, pred_items, exp_items, qty_prec, qty_rec, qty_f1 = _counter_prf(pred_counter, exp_counter)
+    _, pred_mark_count, exp_mark_count, mark_prec, mark_rec, mark_f1 = _set_prf(pred_marks, exp_marks)
+    return {
+        "pred_rows": pred_rows,
+        "pred_qty_size_items": pred_items,
+        "exp_qty_size_items": exp_items,
+        "qty_size_precision": round(qty_prec, 4),
+        "qty_size_recall": round(qty_rec, 4),
+        "qty_size_f1": round(qty_f1, 4),
+        "pred_marks": pred_mark_count,
+        "exp_marks": exp_mark_count,
+        "mark_precision": round(mark_prec, 4),
+        "mark_recall": round(mark_rec, 4),
+        "mark_f1": round(mark_f1, 4),
+        "has_gold_signatures": bool(exp_items > 0 or exp_mark_count > 0),
+    }
+
+
+def aggregate_scores(scored: List[Dict[str, Any]]) -> Dict[str, float]:
+    """macro/micro qty-size and macro mark F1 over already-scoreable case rows.
+
+    Mirrors run_regression's summary math: micro TP is recovered as
+    recall * expected items, and mark F1 averages only cases where either side
+    has marks.
+    """
+    def _mean(vals: List[float]) -> float:
+        return round(sum(vals) / len(vals), 4) if vals else 0.0
+
+    tp = sum(float(r["qty_size_recall"]) * int(r["exp_qty_size_items"]) for r in scored)
+    pred = sum(int(r["pred_qty_size_items"]) for r in scored)
+    exp = sum(int(r["exp_qty_size_items"]) for r in scored)
+    mp = tp / pred if pred else 0.0
+    mr = tp / exp if exp else 0.0
+    mf = (2 * mp * mr / (mp + mr)) if (mp + mr) else 0.0
+    marked = [r for r in scored if int(r["pred_marks"]) > 0 or int(r["exp_marks"]) > 0]
+    return {
+        "macro_qty_size_precision": _mean([float(r["qty_size_precision"]) for r in scored]),
+        "macro_qty_size_recall": _mean([float(r["qty_size_recall"]) for r in scored]),
+        "macro_qty_size_f1": _mean([float(r["qty_size_f1"]) for r in scored]),
+        "macro_mark_f1": _mean([float(r["mark_f1"]) for r in marked]),
+        "micro_qty_size_precision": round(mp, 4),
+        "micro_qty_size_recall": round(mr, 4),
+        "micro_qty_size_f1": round(mf, 4),
+    }
+
+
 def _load_manifest_pairs(manifest_csv: Path, include_statuses: Optional[Set[str]] = None) -> List[Pair]:
     """
     Load manifest pairs filtered by pair_status.
