@@ -404,6 +404,10 @@ def _blank_restricted_cut_lengths(df: Any, restricted: List[bool]) -> None:
     """Export view: a fabrication-restricted row prints no cut length, even one an
     older barlist.csv still carries (src/fabrication_gate.py)."""
     from .fabrication_gate import FABRICATION_COLUMNS
+    if any(restricted):
+        for c in (*FABRICATION_COLUMNS, "DimB"):
+            if c in df.columns:
+                df[c] = df[c].astype(object)      # a numeric column cannot hold the blank
     for i, flag in zip(df.index, restricted):
         if not flag:
             continue
