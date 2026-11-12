@@ -12,6 +12,7 @@ fields and its raw text) so validation flags it instead of dropping it.
 """
 from __future__ import annotations
 
+import csv
 import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Protocol, Tuple
@@ -238,6 +239,135 @@ def classify_request(text: str) -> Tuple[Optional[str], Optional[str]]:
     return None, (" | ".join(x for x in (rfq, order) if x) or None)
 
 
+# ── Barlist tables (CSV / TSV pasted or attached) ──────────────────────────────
+# A header row with a quantity and a size column starts a table; each following
+# row with the same delimiter is one item, read by column name. A bare number
+# in a length / bend-dim column is used only when the HEADER names the unit
+# ("Length (in)", "A (ft)"); otherwise it is kept as written and flagged.
+_COLS = {
+    "quantity": {"qty", "quantity", "pcs", "pieces", "count", "no. of bars", "number of bars"},
+    "bar_size": {"size", "bar size", "bar", "bar_size", "bar no", "bar no."},
+    "grade": {"grade", "gr", "gr."},
+    "length": {"length", "cut length", "len", "total length", "bar length"},
+    "mark": {"mark", "bar mark", "mk"},
+    "shape": {"shape", "type", "bend", "bend type", "shape code", "bend #", "bend no"},
+    "notes": {"notes", "note", "remarks", "comments"},
+}
+_UNIT_HINT = re.compile(r"[\(\[]\s*(in|inch|inches|ft|feet)\s*[\)\]]|\b(in|inches|ft|feet)$", re.I)
+_DELIMS = (",", "\t", ";", "|")
+_ATTACH_DIVIDER = re.compile(r"^--- Attachment: (.*) ---$")
+
+
+def _split_row(line: str) -> Tuple[Optional[str], List[str]]:
+    """csv rules: a quoted cell may hold the delimiter; a bare '"' inside a
+    cell is an inch mark and is kept (12" stays 12")."""
+    best: Tuple[Optional[str], List[str]] = (None, [line])
+    for d in _DELIMS:
+        if d not in line:
+            continue
+        try:
+            cells = [c.strip() for c in next(csv.reader([line], delimiter=d, skipinitialspace=True))]
+        except (csv.Error, StopIteration):
+            continue
+        if len(cells) >= 2 and len(cells) > len(best[1]):
+            best = (d, cells)
+    return best
+
+
+def _header_map(cells: List[str]) -> Optional[Dict[int, Tuple[str, Optional[str]]]]:
+    """Column index -> (field, unit hint). None unless qty AND size columns exist."""
+    out: Dict[int, Tuple[str, Optional[str]]] = {}
+    for i, raw in enumerate(cells):
+        um = _UNIT_HINT.search(raw)
+        unit = None
+        if um:
+            u = (um.group(1) or um.group(2)).lower()
+            unit = "in" if u.startswith("in") else "ft"
+        name = _UNIT_HINT.sub("", raw).strip().lower()
+        if re.fullmatch(r"[a-k]", name):
+            out[i] = (f"dim:{name.upper()}", unit)
+            continue
+        for field_name, names in _COLS.items():
+            if name in names:
+                out[i] = (field_name, unit)
+                break
+    fields_ = {f for f, _ in out.values()}
+    return out if {"quantity", "bar_size"} <= fields_ else None
+
+
+def _cell_length(cell: str, unit: Optional[str]) -> Optional[float]:
+    v = parse_length_in(cell)
+    if v is not None:
+        return v
+    if unit and re.fullmatch(r"\d+(?:\.\d+)?", cell):
+        return float(cell) * (12.0 if unit == "ft" else 1.0)
+    return None                                     # no unit anywhere: not guessed
+
+
+def parse_table_row(cells: List[str], cols: Dict[int, Tuple[str, Optional[str]]], line: str,
+                    line_no: int, where: str) -> Tuple[OrderItem, Dict[str, FieldProvenance]]:
+    item = OrderItem(line_no=line_no, raw_text=line.strip())
+    prov: Dict[str, FieldProvenance] = {}
+    p = f"items[{line_no - 1}]"
+    unread: List[str] = []
+
+    def note(name: str, ev: str) -> None:
+        prov[f"{p}.{name}"] = FieldProvenance("parsed", f"{where}: {ev}".strip(), 0.8)
+
+    for i, (fld, unit) in cols.items():
+        cell = cells[i] if i < len(cells) else ""
+        if not cell:
+            continue
+        if fld == "quantity" and re.fullmatch(r"\d+", cell):
+            item.quantity = int(cell); note("quantity", cell)
+        elif fld == "bar_size":
+            m = re.fullmatch(r"(?:#|no\.?\s*)?\s*(\d{1,2})", cell, re.I)
+            if m:
+                item.bar_size = f"#{int(m.group(1))}"; note("bar_size", cell)
+        elif fld == "grade":
+            m = re.search(r"(\d{2,3})", cell)
+            if m:
+                item.grade = m.group(1); note("grade", cell)
+        elif fld == "length":
+            item.length_text = cell
+            v = _cell_length(cell, unit)
+            if v is not None:
+                item.length_in = v; note("length_in", cell)
+        elif fld == "mark":
+            item.mark = cell; note("mark", cell)
+        elif fld == "shape":
+            if _STRAIGHT.fullmatch(cell) or cell.lower() in {"str", "straight", "s"}:
+                item.straight = True; note("straight", cell)
+            else:
+                item.shape_code = cell.upper(); item.straight = False; note("shape_code", cell)
+        elif fld == "notes":
+            item.notes = cell
+        elif fld.startswith("dim:"):
+            k = fld[4:]
+            v = _cell_length(cell, unit)
+            if v is not None:
+                item.bend_dims_in[k] = v; note(f"bend_dims_in.{k}", f"{k}={cell}")
+            else:
+                unread.append(f"{k}={cell}")
+    if item.bend_dims_in and item.straight is None and not item.shape_code:
+        item.straight = False
+    if unread:
+        item.notes = "; ".join(x for x in (item.notes, f"{UNREAD_DIMS_NOTE}: {' '.join(unread)}") if x)
+    return item, prov
+
+
+# ── Fulfillment written in a sentence ─────────────────────────────────────────
+# Used only when no "Delivery:" / "Pickup:" label was found. Clear wording of
+# one kind only; both kinds -> left for the reviewer. Dates only when explicit.
+_PICKUP_SENT = re.compile(r"\b(pick(?:ing|ed)?[\s-]?up|will[\s-]call|we(?:'ll| will) (?:come )?(?:get|grab) (?:it|them))\b", re.I)
+_DELIVER_SENT = re.compile(r"\b(please deliver|deliver(?:ed|y)?\s+(?:to|on|by|at|this|next|mon|tue|wed|thu|fri|sat|sun|\d)"
+                           r"|for delivery|ship(?:ped)? to|drop(?:ped)?(?: it| them)? off)", re.I)
+_DATE_FRAG = re.compile(r"\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s*)?"
+                        r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)"
+                        r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", re.I)
+_ONE_TIME = re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I)
+
+
 def split_contact(value: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """'Test Person, t@x.com, 805-555-1212' -> (name, email, phone).
 
@@ -277,10 +407,34 @@ class TextOrderExtractor:
         draft = OrderDraft(source=source)
         prov = draft.provenance
         notes: List[str] = []
+        table: Optional[Tuple[Optional[str], Dict[int, Tuple[str, Optional[str]]]]] = None
+        where = "body"
+        body_lines: List[str] = []
+        labeled_method = False
         for raw in text.splitlines():
             line = raw.strip().lstrip(">").strip()
-            if not line:
+            dv = _ATTACH_DIVIDER.match(line)
+            if dv:
+                where, table = f"attachment {dv.group(1)}", None
                 continue
+            if not line:
+                table = None                                   # a blank line ends a table
+                continue
+            if where == "body":
+                body_lines.append(line)
+            delim, cells = _split_row(line)
+            if table is not None:
+                if delim == table[0] and len(cells) >= 2:
+                    item, iprov = parse_table_row(cells, table[1], line, len(draft.items) + 1, where)
+                    draft.items.append(item)
+                    prov.update(iprov)
+                    continue
+                table = None
+            if delim is not None:
+                cols = _header_map(cells)
+                if cols is not None:
+                    table = (delim, cols)
+                    continue
             fm = _FROM.match(line)
             if fm and source.kind == SourceKind.EMAIL:
                 name, addr = fm.group(1), fm.group(2) or fm.group(3)
@@ -298,13 +452,25 @@ class TextOrderExtractor:
                 continue
             mm = _METHOD.match(line)
             if mm:
+                labeled_method = True
                 word = mm.group(1).lower()
                 draft.fulfillment.method = (FulfillmentMethod.DELIVERY if word.startswith("deliver")
                                             else FulfillmentMethod.PICKUP)
-                prov["fulfillment.method"] = FieldProvenance("parsed", line, 0.9)
                 rest = mm.group(2).strip()
-                if rest:
+                labeled = line[mm.end(1):].lstrip().lower().lstrip("date").lstrip().startswith(":")
+                prov["fulfillment.method"] = FieldProvenance("parsed", line, 0.9 if labeled else 0.6)
+                if rest and labeled:
                     self._date(draft, rest, line)
+                elif rest:
+                    # "Pickup Monday 11/16 please, 7am": a sentence, not a label;
+                    # take only an explicit date/day and a time from it.
+                    dm = _DATE_FRAG.search(rest)
+                    if dm:
+                        self._date(draft, dm.group(0).strip(" ,"), line)
+                    tm = _WINDOW.search(rest) or _ONE_TIME.search(rest)
+                    if tm and not draft.fulfillment.time_window:
+                        draft.fulfillment.time_window = tm.group(0)
+                        prov["fulfillment.time_window"] = FieldProvenance("parsed", line, 0.6)
                 continue
             dm = _DATE_LABEL.match(line)
             if dm:
@@ -325,6 +491,8 @@ class TextOrderExtractor:
                     break
         if notes:
             draft.special_instructions = "\n".join(notes)
+        if not labeled_method and draft.fulfillment.method is None:
+            self._sentence_fulfillment(draft, body_lines)
         rtype, ev = classify_request(text)
         draft.request_type = rtype
         if ev:
@@ -348,6 +516,31 @@ class TextOrderExtractor:
         if phone and draft.contact.phone is None:
             draft.contact.phone = phone
             prov["contact.phone"] = FieldProvenance("parsed", line, 0.8)
+
+    @staticmethod
+    def _sentence_fulfillment(draft: OrderDraft, lines: List[str]) -> None:
+        """'Can you quote ..., pickup 2026-11-30' / 'please deliver Mon 11/16 7am'."""
+        picks = [ln for ln in lines if _PICKUP_SENT.search(ln) and not _looks_like_item(ln)]
+        dels = [ln for ln in lines if _DELIVER_SENT.search(ln) and not _looks_like_item(ln)]
+        if bool(picks) == bool(dels):
+            return                                       # none, or both kinds: reviewer decides
+        line = (picks or dels)[0]
+        prov = draft.provenance
+        draft.fulfillment.method = FulfillmentMethod.PICKUP if picks else FulfillmentMethod.DELIVERY
+        prov["fulfillment.method"] = FieldProvenance("parsed", line, 0.6)
+        if draft.fulfillment.requested_date is None and not draft.fulfillment.requested_date_text:
+            dm = _DATE_FRAG.search(line)
+            if dm:
+                draft.fulfillment.requested_date_text = dm.group(0).strip(" ,")
+                iso = parse_date(dm.group(0))
+                draft.fulfillment.requested_date = iso
+                if iso:
+                    prov["fulfillment.requested_date"] = FieldProvenance("parsed", line, 0.7)
+        if not draft.fulfillment.time_window:
+            tm = _WINDOW.search(line) or _ONE_TIME.search(line)
+            if tm:
+                draft.fulfillment.time_window = tm.group(0)
+                prov["fulfillment.time_window"] = FieldProvenance("parsed", line, 0.6)
 
     @staticmethod
     def _date(draft: OrderDraft, text: str, line: str) -> None:
