@@ -291,6 +291,36 @@ def _hooked_tie_note(params: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     return fallback
 
 
+_NOTE_NUMBER_RE = re.compile(r"\s*(?:(?:gen(?:eral|\.)?\s+)?note\s*#?\s*)?(\d{1,2})\s*[:.)-]", re.I)
+
+
+def _unread_tie_note(params: Dict[str, Any]) -> Optional[str]:
+    """Evidence text when a tie callout cites a note ("SEE NOTE 1") that no read
+    of this detail captured, else None.
+
+    The citation puts the tie ends in that note, so the end type is stated by
+    reference, not silent: plain lapped ring and 135° hooked tie are both
+    possible, and the engine's default must not be presented as the shop's
+    answer. Only printed notes count as read (a numbered note in ``notes``); a
+    read's narrative about the note (``rings[].notes``, "Note 1 is cropped")
+    never does."""
+    cited: Dict[str, str] = {}
+    for e in params.get("rings") or []:
+        if isinstance(e, dict):
+            text = str(e.get("verbatim") or "").strip()
+            for n in _SEE_NOTE_RE.findall(text):
+                cited.setdefault(n, text)
+    if not cited:
+        return None
+    read = {m.group(1) for m in (_NOTE_NUMBER_RE.match(str(n or "")) for n in params.get("notes") or []) if m}
+    missing = sorted(set(cited) - read, key=int)
+    if not missing:
+        return None
+    n = missing[0]
+    return (f'tie callout "{cited[n]}" puts the tie ends in Note {n}, but Note {n} was not read on any view '
+            f"of this detail; plain lapped ring vs 135° hooked tie not established — read Note {n}")
+
+
 def _turns_value(tok: str) -> Optional[float]:
     tok = tok.strip()
     try:
@@ -590,6 +620,13 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             out["transverse_type"] = "T13 Rings"
             prov["transverse_type"] = hooked[0]
             out.setdefault("_evidence", {})["transverse_type"] = hooked[1]
+        else:
+            unread = _unread_tie_note(params)
+            if unread:
+                # The callout states the end type by reference; nobody read it.
+                # No value is set: the engine's default shape runs UNRESOLVED.
+                prov["transverse_type"] = "UNRESOLVED"
+                out.setdefault("_evidence", {})["transverse_type"] = unread
     if out.get("transverse_type") != "Spiral":
         # Real tie/ring notes → the Classic engine's ring_schedule (one reader,
         # shared with Classic). Ambiguities are carried, never resolved here.

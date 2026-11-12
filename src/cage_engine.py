@@ -557,7 +557,10 @@ def _cut_geometry(row: Any) -> Dict[str, Tuple[str, ...]]:
         ring = ("hole_diameter_ft", "cover_in", "cage_depth_ft", "top_clear_in", "bot_clear_in",
                 "ring_spacing_in", "spiral_end_turns")
     else:
-        ring = ("hole_diameter_ft", "cover_in")
+        # The end type sets the hooks a ring's length includes (T3 none, T13
+        # two). It withholds only when UNRESOLVED (a cited note nobody read);
+        # the shop default for a drawing that is silent only flags.
+        ring = ("hole_diameter_ft", "cover_in", "transverse_type")
     return {_VERTS: ("cage_depth_ft", "top_clear_in", "bot_clear_in"), _RINGS: ring}
 
 
