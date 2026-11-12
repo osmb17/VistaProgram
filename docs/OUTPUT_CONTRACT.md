@@ -182,6 +182,19 @@ the same bar size say so in `NeedsReviewReason` (`cross_view_duplicate: …`).
 computed from the engine's own length, which for an unmodelled bend is a LOWER BOUND on
 the fabricated bar; it is never extrapolated into a fabrication-ready weight.
 
+**Default end clearances (2026-11-12).** A circular cage vertical or a rectangular cage
+longitudinal is cut at `extent - top clearance - bottom clearance`. When the drawing states no
+clearance the engine runs its 3" default (`COMPANY_STANDARD`). That row now carries
+`shop_default_not_on_drawing`: `CutLength`, `CutLengthFinal` and `FabricatorCutLength` are blank,
+`EstimatedCutLength` holds the engine length, and bar size, quantity, shape and evidence are
+unchanged. Rings, ties and spirals are not affected by this rule. "Accept flagged" does not
+release the cut. It is released only by a reviewer decision that names the clearance value and
+the person (`reviewer_decisions[structure_ref]["accepted"][top_clear_in | bot_clear_in] =
+{"value": inches, "accepted_by": name, "note": ..., "accepted_at": ...}`); each silent clearance
+needs its own. The decision is recorded on the row (`classic_engine_row.provenance.<field>`:
+`accepted_by`, `accepted_at`, `accepted_note`, `value`) and in `NeedsReviewReason`; the class
+stays `COMPANY_STANDARD` and the row stays flagged. A model-written approval is stripped.
+
 Provenance classes: `OBSERVED` (read from the drawing), `INFERRED` (derived from drawing
 facts), `COMPANY_STANDARD` (engine/shop default, drawing silent), `UNRESOLVED` (needed but
 not determinable; default used). Any bar depending on a COMPANY_STANDARD or UNRESOLVED

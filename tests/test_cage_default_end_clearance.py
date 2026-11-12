@@ -87,3 +87,83 @@ def test_rectangular_longs_follow_the_same_rule():
     assert _vert(_rows(_rect()))["cut"] == "4-9"
     v = _vert(_rows(_rect(top_clear="")))
     assert (v["cut"], v["est"]) == ("", "4-9") and "shop_default_not_on_drawing" in v["reason"]
+
+
+# ── release needs an explicit approval of the clearance VALUE, not Accept ───
+
+from src.derived_recalc import fabrication_restricted                        # noqa: E402
+
+_OK = {"value": 3.0, "accepted_by": "detailer W.M.", "note": "shop practice for drilled piers",
+       "accepted_at": "2026-11-12"}
+
+
+def _rows_with(struct, decisions):
+    ex = apply_parametric_solvers({"structures": [copy.deepcopy(struct)]}, None,
+                                  reviewer_decisions={struct["structure_ref"]: {"accepted": decisions}})
+    bars = convert_barlist_to_records(generate_full_barlist(ex), "t", 1)
+    return bars
+
+
+def _v(bars):
+    return next(b for b in bars if b.bar_size == "#6" and b.bar_shape == "straight")
+
+
+def test_accepting_the_row_does_not_release_the_cut():
+    v = _vert(_rows(_circ(top_clear="")))
+    # "Accept flagged" clears NeedsReview only; the withholding token stays, so the row stays restricted
+    accepted_row = {"NeedsReview": "False", "NeedsReviewReason": v["reason"], "CutLengthFinal": "",
+                    "EstimatedCutLength": v["est"], "BarShape": "straight"}
+    assert fabrication_restricted(accepted_row)
+
+
+def test_an_approved_clearance_value_releases_the_cut_and_records_who_approved_what():
+    v = _v(_rows_with(_circ(top_clear=""), {"top_clear_in": _OK}))
+    assert v.cut_length_final == "9-6"
+    prov = v.classic_engine_row["provenance"]["top_clear_in"]
+    assert (prov["class"], prov["value"], prov["accepted_by"], prov["accepted_at"], prov["accepted_note"]) == (
+        "COMPANY_STANDARD", 3.0, "detailer W.M.", "2026-11-12", "shop practice for drilled piers")
+    assert v.needs_review and "3\" accepted by detailer W.M. on 2026-11-12" in v.needs_review_reason
+    assert "shop_default_not_on_drawing" not in v.needs_review_reason
+
+
+def test_the_approved_value_is_the_value_that_runs():
+    v = _v(_rows_with(_circ(top_clear=""), {"top_clear_in": {**_OK, "value": 6.0}}))
+    assert v.cut_length_final == "9-3"                      # 10'-0" - 6" approved - 3" stated
+
+
+def test_each_silent_clearance_needs_its_own_approval():
+    v = _v(_rows_with(_circ(top_clear="", bottom_clear=""), {"top_clear_in": _OK}))
+    assert not v.cut_length_final and "bottom clearance not stated" in v.needs_review_reason
+    v = _v(_rows_with(_circ(top_clear="", bottom_clear=""), {"top_clear_in": _OK, "bot_clear_in": _OK}))
+    assert v.cut_length_final == "9-6"
+
+
+@pytest.mark.parametrize("bad", [{"accepted_by": "detailer W.M."},                    # no value named
+                                 {"value": 3.0},                                       # nobody named
+                                 {"value": 3.0, "accepted_by": "  "},
+                                 {"value": "3", "accepted_by": "detailer W.M."},       # not a number
+                                 {"value": True, "accepted_by": "detailer W.M."}])
+def test_an_approval_without_a_value_or_a_name_releases_nothing(bad):
+    v = _v(_rows_with(_circ(top_clear=""), {"top_clear_in": bad}))
+    assert not v.cut_length_final and "shop_default_not_on_drawing" in v.needs_review_reason
+
+
+def test_an_approval_written_by_the_model_is_ignored():
+    struct = _circ(top_clear="")
+    struct["cage_params"]["_accepted"] = {"top_clear_in": _OK}
+    struct["cage_params"]["accepted"] = {"top_clear_in": _OK}
+    v = _vert(_rows(struct))
+    assert v["cut"] == "" and "shop_default_not_on_drawing" in v["reason"]
+
+
+def test_rectangular_longs_release_the_same_way():
+    v = _v(_rows_with(_rect(top_clear=""), {"top_clear_in": _OK}))
+    assert v.cut_length_final == "4-9"
+    assert v.classic_engine_row["provenance"]["top_clear_in"]["accepted_by"] == "detailer W.M."
+
+
+def test_spirals_are_not_changed_by_this_rule():
+    rows = _rows(_circ(top_clear="", rings=[{"bar_size": "#3", "spacing": "6\" PITCH",
+                                             "verbatim": "#3 SPIRAL @ 6\" PITCH", "evidence_view": "SECTION"}]))
+    spiral = [r for r in rows if r["shape"] not in ("straight", "u_bar")]
+    assert spiral and all("clearance not stated on the drawing; the bar length" not in r["reason"] for r in spiral)

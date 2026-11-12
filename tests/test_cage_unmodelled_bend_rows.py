@@ -65,7 +65,9 @@ def _verticals(hook_text: str | None):
     """Contract + payload for the cage verticals, with or without the printed hook."""
     dims = {"cage_depth_ft": 6.0, "hole_diameter_ft": 2.0, "vert_bar_size": "#5",
             "vert_count": 4, "ring_bar_size": "#3", "ring_spacing_in": 12.0,
-            "ring_lap_in": 12.0, "_provenance": {"ring_lap_in": "OBSERVED"}}
+            "ring_lap_in": 12.0, "_provenance": {"ring_lap_in": "OBSERVED"},
+            # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+            "top_clear_in": 3.0, "bot_clear_in": 3.0}
     if hook_text:
         dims["_ambiguities"] = [{"field": "vertical_end_hook", "class": "UNRESOLVED",
                                  "affects": ["verts"], "why": hook_text}]

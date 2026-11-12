@@ -91,14 +91,17 @@ def test_fully_stated_g06_is_unchanged():
     assert _withheld(rows["SPI"]).get("token") != TOKEN
 
 
-def test_an_unstated_clear_is_a_company_standard_and_only_flags():
-    """Same as rectangular: no stated clear, no deferral -> default, flagged, cut kept."""
+def test_an_unstated_clear_is_a_company_standard_and_withholds_the_vertical_cut():
+    """Was `..._and_only_flags` (default, flagged, cut kept at 9-6).
+    2026-11-12 policy (owner-approved): the default clearance is a direct term of the vertical's
+    length and is neither a drawing fact nor a verified shop rule, so the cut is withheld under
+    shop_default_not_on_drawing until a reviewer approves the clearance value. Same as rectangular."""
     def no_clears(cp):
         cp.pop("top_clear"); cp.pop("bottom_clear")
         cp["cover_notes"] = [n for n in cp.get("cover_notes") or [] if "clear" not in n.lower() and "min" not in n.lower()]
     v = _g06(no_clears)["Str"]
-    assert _withheld(v) == {}
-    assert v.cut_length_final == "9-6"                                 # 10'-0" - 3" - 3"
+    assert _withheld(v)["token"] == "shop_default_not_on_drawing"
+    assert not v.cut_length_final and v.estimated_cut_length == "9-6"  # 10'-0" - 3" - 3", estimate only
     assert "company_standard: top_clear_in" in v.needs_review_reason
 
 

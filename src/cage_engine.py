@@ -260,6 +260,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     # set each dimension, and whether it may govern. CONFLICT values are
     # dropped here (a required one refuses); provisional markups run flagged.
     from src.dimension_authority import apply_authority
+    accepted_clear = accepted_end_clearances(dims)
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     has_conf = bool(dims.pop("has_confinement_zone", False))
 
@@ -304,6 +305,10 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                 "affects": list(affects),
                                 "why": f"{field}={pv['value']!r} supplied as {pv['class']}"
                                        + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
+            continue
+        if field not in inputs and field in accepted_clear and field not in governing \
+                and str(prov_in.get(field) or "").upper() != UNRESOLVED:
+            apply_accepted_clearance(field, accepted_clear[field], inputs, provenance, assumptions, affects)
             continue
         if field not in inputs:
             if str(prov_in.get(field) or "").upper() == UNRESOLVED and field not in governing:
@@ -540,6 +545,46 @@ _END_CLEARANCE_ROWS = ("rule_cage_verticals", "rule_rect_cage_longs")
 _END_CLEARANCES = ("top_clear_in", "bot_clear_in")
 _END_CLEARANCE_NAMES = {"top_clear_in": "top clearance", "bot_clear_in": "bottom clearance"}
 
+
+def accepted_end_clearances(dims: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Reviewer acceptances of an end clearance the drawing does not state.
+
+    Read from ``dims["_accepted"]`` (a reviewer decision: the dispatcher strips the key
+    from anything a model produced and injects it only from ``reviewer_decisions``).
+    An acceptance counts only when it names the VALUE and WHO accepted it:
+    ``{"top_clear_in": {"value": 3.0, "accepted_by": "...", "note": "...", "accepted_at": "..."}}``.
+    Accepting the row in the review screen is not this; nothing here is inferred.
+    Must be called before ``apply_authority`` (which consumes ``_accepted``).
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for f in _END_CLEARANCES:
+        rec = (dims.get("_accepted") or {}).get(f)
+        if dims.get(f) not in (None, "") or not isinstance(rec, dict):
+            continue                    # a stated clearance goes through dimension authority, as before
+        who, value = str(rec.get("accepted_by") or "").strip(), rec.get("value")
+        if not who or isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            continue                    # no named value or no named person: not an approval
+        out[f] = {"value": float(value), "accepted_by": who, "note": str(rec.get("note") or "").strip() or None,
+                  "accepted_at": str(rec.get("accepted_at") or "").strip() or None}
+    return out
+
+
+def apply_accepted_clearance(field: str, rec: Dict[str, Any], inputs: Dict[str, Any],
+                             provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]],
+                             affects: Tuple[str, ...]) -> None:
+    """Run the accepted value and record who accepted what. The class stays
+    COMPANY_STANDARD (it is still not a drawing fact) and the row stays flagged;
+    only the cut-length withholding is lifted (``fabrication_withheld``)."""
+    inputs[field] = rec["value"]
+    provenance[field] = {"class": COMPANY_STANDARD, "value": rec["value"], "evidence": None, "assumed": False,
+                         "accepted_by": rec["accepted_by"], "accepted_note": rec["note"],
+                         "accepted_at": rec["accepted_at"], "acceptance": "explicit_value"}
+    when = f" on {rec['accepted_at']}" if rec["accepted_at"] else ""
+    note = f" ({rec['note']})" if rec["note"] else ""
+    assumptions.append({"field": field, "value": rec["value"], "class": COMPANY_STANDARD, "affects": list(affects),
+                        "why": f"{_END_CLEARANCE_NAMES[field]} not stated on the drawing; {rec['value']:g}\" "
+                               f"accepted by {rec['accepted_by']}{when}{note}"})
+
 # Ambiguity fields (see src/param_solver_bridge.py) that say the DRAWING prints
 # a bend or hook on this bar which the engine's shape does not include. That is
 # not a defaulted dimension: the engine's straight length is structurally short
@@ -665,14 +710,15 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
             if stronger:
                 return stronger
         defaulted = [f for f in _END_CLEARANCES
-                     if (provenance.get(f) or {}).get("class") == COMPANY_STANDARD]
+                     if (provenance.get(f) or {}).get("class") == COMPANY_STANDARD
+                     and not (provenance.get(f) or {}).get("accepted_by")]
         if defaulted:
             names = " and ".join(_END_CLEARANCE_NAMES[f] for f in defaulted)
             return {"token": SHOP_DEFAULT_TOKEN, "field": defaulted[0], "fields": defaulted,
                     "why": f"{names} not stated on the drawing; the bar length (extent less the end "
                            f"clearances) runs on the engine default 3\" — cut length withheld until the "
-                           f"clearance is read from the drawing or an estimator accepts the shop practice "
-                           f"for this job"}
+                           f"clearance is read from the drawing or a reviewer approves the clearance value "
+                           f"itself (value and name recorded); accepting the row does not release it"}
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
