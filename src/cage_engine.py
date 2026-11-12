@@ -530,6 +530,16 @@ _SHOP_DEFAULT_ROWS = {
 }
 SHOP_DEFAULT_TOKEN = "shop_default_not_on_drawing"
 
+# Straight bars whose cut length is the extent less the two end clearances (circular
+# verticals, rectangular longitudinals). A clearance the drawing does not state runs on
+# the engine's 3" default (COMPANY_STANDARD): a direct term of the cut length that is
+# neither a drawing fact nor a verified shop rule. Until 2026-11-12 it only flagged and
+# the cut was released; recorded reads printed 9-6 and 10-6 where the verified bar is
+# 9-7. Rings and ties are not here: no end clearance enters their length.
+_END_CLEARANCE_ROWS = ("rule_cage_verticals", "rule_rect_cage_longs")
+_END_CLEARANCES = ("top_clear_in", "bot_clear_in")
+_END_CLEARANCE_NAMES = {"top_clear_in": "top clearance", "bot_clear_in": "bottom clearance"}
+
 # Ambiguity fields (see src/param_solver_bridge.py) that say the DRAWING prints
 # a bend or hook on this bar which the engine's shape does not include. That is
 # not a defaulted dimension: the engine's straight length is structurally short
@@ -649,6 +659,20 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
         unverified = _unverified_dimensions(rule, provenance)   # PR #23: derived depth / edited diameter / printed length
     if unverified:
         return unverified
+    if rule in _END_CLEARANCE_ROWS:
+        if rule != _VERTS:              # rectangular longs: their own unverified-dimension rule speaks first
+            stronger = unverified_geometry(rule, provenance)
+            if stronger:
+                return stronger
+        defaulted = [f for f in _END_CLEARANCES
+                     if (provenance.get(f) or {}).get("class") == COMPANY_STANDARD]
+        if defaulted:
+            names = " and ".join(_END_CLEARANCE_NAMES[f] for f in defaulted)
+            return {"token": SHOP_DEFAULT_TOKEN, "field": defaulted[0], "fields": defaulted,
+                    "why": f"{names} not stated on the drawing; the bar length (extent less the end "
+                           f"clearances) runs on the engine default 3\" — cut length withheld until the "
+                           f"clearance is read from the drawing or an estimator accepts the shop practice "
+                           f"for this job"}
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
