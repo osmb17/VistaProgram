@@ -400,6 +400,54 @@ def _engine_review_summary(job: Dict[str, Any]) -> List[Dict[str, Any]]:
     } for it in unique_items(_load_engine_review(job))]
 
 
+def _blank_restricted_cut_lengths(df: Any, restricted: List[bool]) -> None:
+    """Export view: a fabrication-restricted row prints no cut length, even one an
+    older barlist.csv still carries (src/fabrication_gate.py)."""
+    from .fabrication_gate import FABRICATION_COLUMNS
+    if any(restricted):
+        for c in (*FABRICATION_COLUMNS, "DimB"):
+            if c in df.columns:
+                df[c] = df[c].astype(object)      # a numeric column cannot hold the blank
+    for i, flag in zip(df.index, restricted):
+        if not flag:
+            continue
+        for c in FABRICATION_COLUMNS:
+            if c in df.columns:
+                df.at[i, c] = ""
+        if "DimB" in df.columns and str(df.at[i, "BarShape"] if "BarShape" in df.columns else "").strip().lower() \
+                in ("", "straight", "str"):
+            df.at[i, "DimB"] = ""
+
+
+def _barlist_has_restricted_cut(path: Path) -> bool:
+    """True when barlist.csv holds a cut length on a row the fabrication gate restricts
+    (a job written before the gate). Unreadable or missing: False, nothing to compare."""
+    import csv as _csv
+    from .fabrication_gate import gate_csv_row
+    try:
+        with path.open(newline="", encoding="utf-8") as f:
+            return any(gate_csv_row(r) != r for r in _csv.DictReader(f))
+    except (OSError, ValueError):
+        return False
+
+
+def _gated_barlist_response(path: Path, name: str) -> Any:
+    import csv as _csv
+    import io as _io
+    from fastapi.responses import Response
+    from .fabrication_gate import gate_csv_row
+    with path.open(newline="", encoding="utf-8") as f:
+        reader = _csv.DictReader(f)
+        cols = list(reader.fieldnames or [])
+        rows = [gate_csv_row(r) for r in reader]
+    buf = _io.StringIO()
+    w = _csv.DictWriter(buf, fieldnames=cols)
+    w.writeheader()
+    w.writerows(rows)
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 def _barlist_missing(job: Dict[str, Any]) -> HTTPException:
     """No barlist.csv: say why. A job whose cages were all withheld is not 'not yet generated'."""
     items = _load_engine_review(job)
@@ -1974,6 +2022,17 @@ def create_app(
         p = Path(row["out_dir"]) / name
         if not p.exists():
             raise HTTPException(status_code=404, detail="Artifact not found")
+        if name == "barlist.csv":
+            # Served through the fabrication gate: a job written before the gate
+            # existed cannot hand out a cut length its own reason tokens restrict.
+            return _gated_barlist_response(p, name)
+        if name == "barlist_interactive.html" and _barlist_has_restricted_cut(Path(row["out_dir"]) / "barlist.csv"):
+            # The HTML is rendered from the rows as written; a job from before the gate
+            # would show a restricted cut there. It cannot be gated after the fact.
+            raise HTTPException(status_code=409, detail=(
+                "This job's interactive barlist was generated before the fabrication gate and shows "
+                "cut lengths that are now restricted. Re-run the job, or use barlist.csv, the XLSX or "
+                "the PDF export, which are gated."))
         return FileResponse(str(p), filename=name)
 
     # ── Rendered page image (for the evidence-linked review view) ────────────
@@ -2362,6 +2421,8 @@ def create_app(
             r["_row_idx"] = i
             # Fabrication approval, a separate state from review: Accept flagged
             # clears NeedsReview, never this.
+            from .fabrication_gate import gate_csv_row
+            r.update(gate_csv_row(r))           # a cut length on a restricted row is never served
             restricted = fabrication_restricted(r)
             r["_fabrication"] = {
                 "status": "restricted" if restricted else "unrestricted",
@@ -2871,6 +2932,7 @@ def create_app(
                 df.at[ridx, field] = new_val
         from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
         restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
+        _blank_restricted_cut_lengths(df, restricted)
 
         wb = openpyxl.Workbook()
 
@@ -2999,6 +3061,7 @@ def create_app(
                 df.at[ridx, field] = new_val
         from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
         restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
+        _blank_restricted_cut_lengths(df, restricted)
 
         # Columns to include (subset — wide tables would overflow landscape)
         # CutLengthFinal: a withheld cut length prints blank, never a guess.
