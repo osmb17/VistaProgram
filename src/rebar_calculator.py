@@ -1924,6 +1924,21 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
                 lap = float(callout.get("lap_length_in") or 0)
             except (TypeError, ValueError):
                 lap = 0.0
+            if (not round_sec and no_leg and calc_in >= p_min - 0.5 and calc_in <= p_max + 0.5
+                    and ((bar.get("field_provenance") or {}).get("length") or {}).get("source", "calculated") == "calculated"):
+                # A closed rectangular tie no longer than the concrete it wraps has no hook, ear
+                # or lap in it: the calculated value is a bare perimeter, not the bar (recorded
+                # 2026-11-11: "#4 CLOSED STIRRUPS @ 12\"" released as one straight 8'-0").
+                _open_length(bar, "tie_end_hooks_not_detailed",
+                             f"calculated {calc_in:.0f}\" is no more than the perimeter of the {a:.0f}\" x {b:.0f}\" "
+                             f"section, so it holds no hook, ear or lap"
+                             + (f" (the stated {lap:g}\" lap is not in it)" if lap > 0
+                                else "; the tie's end condition is not stated"),
+                             section_in=[a, b], end_treatment=f"lap {lap:g} in, not applied" if lap > 0 else "not stated")
+                if str(callout.get("shape_type") or "").strip().lower() == "rectangular_hoop" \
+                        and str(bar.get("bar_shape") or "").strip().lower() == "straight":
+                    bar["bar_shape"] = "closed_tie"        # the read saw a closed tie; never list it as straight
+                continue
             allowance = max(lap, 48.0 * db) + 2.0 * max(12.0 * db, 6.0)
             hi, lo = p_max + allowance, p_min
             if calc_in > hi + 0.5 or calc_in < lo - 0.5:

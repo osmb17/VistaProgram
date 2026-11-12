@@ -200,6 +200,39 @@ def test_a_reviewer_typed_length_is_the_only_way_the_row_gets_one(api):
     assert row["Length"] == "4-9" and "2-0" not in [row[f] for f in FAB]
 
 
+# ── a closed rectangular tie with no end allowance ──────────────────────────
+
+def test_recorded_closed_stirrup_is_not_released_as_one_straight_bar(tmp_path):
+    """Gemini G07 r3: "#4 CLOSED STIRRUPS @ 12\" O.C." (rectangular_hoop, spaced vertically)
+    came out as 1 #4 straight, cut 8'-0" = the bare perimeter inside default cover."""
+    recs = convert_barlist_to_records(generate_full_barlist(_recorded("r3")), "t", 1)
+    export_all([], tmp_path, bar_records=recs, engine_review=[])
+    tie = next(r for r in csv.DictReader((tmp_path / "barlist.csv").open()) if r["BarSize"] == "#4")
+    assert tie["Length"] == "" and not any(tie[f] for f in FAB) and tie["BarShape"] != "straight"
+    assert "tie_end_hooks_not_detailed" in tie["NeedsReviewReason"]
+    assert tie["EvidenceText"].startswith("#4 CLOSED STIRRUPS @ 12")
+    prov = json.loads(tie["FieldProvenanceJson"])["length"]
+    assert prov["unused_calculation"] == "8-0" and prov["end_treatment"] == "not stated"
+
+
+def _tie(**kw):
+    return _callout(**{"bar_size": "#4", "quantity": None, "spacing": "12in", "spacing_direction": "vertical",
+                       "location": "pier ties", "bar_type": "grid", "shape_type": "rectangular_hoop",
+                       "evidence_text": "#4 CLOSED TIES @ 12\" O.C.", **kw})
+
+
+def test_a_closed_tie_at_the_bare_perimeter_is_withheld_even_with_a_stated_lap():
+    (bar,) = _bars(_tie(lap_length_in=24))
+    assert bar["length"] == "" and "tie_end_hooks_not_detailed" in bar["evidence_review_tokens"]
+    assert bar["field_provenance"]["length"]["end_treatment"] == "lap 24 in, not applied"
+    assert bar["quantity"] == 6 and bar["bar_shape"] == "closed_tie"
+
+
+def test_a_closed_tie_with_a_printed_length_is_untouched():
+    (bar,) = _bars(_tie(dim_b="9-4", evidence_text="#4 TIES 9'-4\" LONG"))
+    assert bar["length"] == "9-4" and "tie_end_hooks_not_detailed" not in (bar.get("evidence_review_tokens") or [])
+
+
 def test_token_is_registered_in_the_fabrication_gate_once_it_exists():
     """PR #32 adds src/fabrication_gate.py, the one restriction list for cage and generic
     rows. This branch does not carry it. Whichever lands second must register the token under
