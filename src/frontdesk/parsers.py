@@ -86,6 +86,9 @@ _QTY = re.compile(r"\s*(?:[-*\u2022]\s*)?(?:\d+\s*[).:]\s+)?(?:qty\s*:?\s*)?(\d+
 _GRADE = re.compile(r"\b(?:gr(?:ade)?\.?\s*|a615\s*-?\s*|a706\s*-?\s*)(\d{2,3})\b", re.I)
 _SHAPE = re.compile(r"\b(?:shape|type|bend)\s*(?:#|no\.?)?\s*([A-Za-z]?\d{1,3}[A-Za-z]?)\b", re.I)
 _DIM = re.compile(rf"\b([A-K])\s*=\s*({_LEN_TOKEN})", re.I)
+# Any "A=..." assignment, to find the ones _DIM could not read (no unit).
+_DIM_ANY = re.compile(r"\b([A-K])\s*=\s*([^\s,;]+)", re.I)
+UNREAD_DIMS_NOTE = "bend dims not read (no unit; inches or feet?)"
 _MARK = re.compile(r"\bmark\s*:?\s*([A-Za-z0-9\-]{1,12})\b", re.I)
 _STRAIGHT = re.compile(r"\b(straight|str\.?|stock)\b", re.I)
 _BENT = re.compile(r"\b(bent|bend|hook(?:ed)?|stirrups?|ties?|l-?bars?|u-?bars?)\b", re.I)
@@ -122,6 +125,11 @@ def parse_item_line(line: str, line_no: int) -> Tuple[OrderItem, Dict[str, Field
         if v is not None:
             item.bend_dims_in[dm.group(1).upper()] = v
             note(f"bend_dims_in.{dm.group(1).upper()}", dm.group(0))
+    unread = [dm.group(0) for dm in _DIM_ANY.finditer(line)
+              if dm.group(1).upper() not in item.bend_dims_in]
+    if unread:
+        # kept for the reviewer, never guessed as inches or feet
+        item.notes = f"{UNREAD_DIMS_NOTE}: {' '.join(unread)}"
     lm = _LENGTH_FIELD.search(no_dims[m.end():] if m else no_dims)
     if lm:
         item.length_text = lm.group(1).strip()
@@ -131,8 +139,13 @@ def parse_item_line(line: str, line_no: int) -> Tuple[OrderItem, Dict[str, Field
     sm = _SHAPE.search(no_dims)
     if sm:
         item.shape_code = sm.group(1).upper()
-        item.straight = False
+        # "straight" written next to a shape is a conflict for the reviewer,
+        # not something to resolve silently in favour of the shape.
+        st = _STRAIGHT.search(line)
+        item.straight = True if st else False
         note("shape_code", sm.group(0))
+        if st:
+            note("straight", st.group(0), 0.4)
     elif _STRAIGHT.search(line):
         item.straight = True
         note("straight", _STRAIGHT.search(line).group(0))  # type: ignore[union-attr]
@@ -141,7 +154,7 @@ def parse_item_line(line: str, line_no: int) -> Tuple[OrderItem, Dict[str, Field
         note("straight", _BENT.search(line).group(0))  # type: ignore[union-attr]
     hm = _HEDGE.search(line)
     if hm:
-        item.notes = f"hedged wording: {hm.group(0)!r}"
+        item.notes = "; ".join(x for x in (f"hedged wording: {hm.group(0)!r}", item.notes) if x)
         for k in list(prov):
             prov[k].confidence = 0.4
     mm = _MARK.search(line)
@@ -172,6 +185,10 @@ _DATE_LABEL = re.compile(r"^\s*(?:need(?:ed)? by|date|requested date)\s*:\s*(.+)
 _ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _US = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _FROM = re.compile(r"^\s*from\s*:\s*(?:(.*?)\s*<([^>]+)>|(\S+@\S+))\s*$", re.I)
+# An email address / phone number written inside a "Contact:" line.
+_CONTACT_EMAIL = re.compile(r"<?\b([A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b>?")
+_CONTACT_PHONE = re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}"
+                            r"(?:\s*(?:x|ext\.?)\s*\d+)?(?!\d)", re.I)
 _WINDOW = re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*-\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I)
 
 
@@ -193,6 +210,33 @@ def _set(draft: OrderDraft, path: str, value: str) -> None:
     obj_name, _, attr = path.rpartition(".")
     target = getattr(draft, obj_name) if obj_name else draft
     setattr(target, attr or path, value)
+
+
+def split_contact(value: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """'Test Person, t@x.com, 805-555-1212' -> (name, email, phone).
+
+    Only an unmistakable email address or 10-digit phone number is lifted
+    out; whatever is left (minus separators) is the name. Nothing is
+    guessed: a part that is not clearly one of these stays in the name, and
+    the original line is kept as provenance evidence."""
+    rest = value
+    email = phone = None
+    em = _CONTACT_EMAIL.search(rest)
+    if em:
+        email = em.group(1)
+        rest = rest[:em.start()] + " " + rest[em.end():]
+    pm = _CONTACT_PHONE.search(rest)
+    if pm:
+        phone = pm.group(0).strip()
+        rest = rest[:pm.start()] + " " + rest[pm.end():]
+    name = re.sub(r"\s+", " ", re.sub(r"[,;|/()<>]+", " ", rest))
+    name = re.sub(r"(?i)\b(?:e-?mail|phone|tel|cell)\s*:?\s*$", "", name.strip(" -:")).strip(" -:")
+    return (name or None), email, phone
+
+
+def _from_header(prov: Dict[str, FieldProvenance], path: str) -> bool:
+    p = prov.get(path)
+    return p is not None and (p.evidence or "").lower().startswith("from")
 
 
 def _looks_like_item(line: str) -> bool:
@@ -246,6 +290,9 @@ class TextOrderExtractor:
                     val = lm.group(1).strip()
                     if path == "special_instructions":
                         notes.append(val)
+                    elif path == "contact.name":
+                        self._contact(draft, val, line)
+                        break
                     else:
                         _set(draft, path, val)
                     prov[path] = FieldProvenance("parsed", line, 0.9)
@@ -253,6 +300,24 @@ class TextOrderExtractor:
         if notes:
             draft.special_instructions = "\n".join(notes)
         return draft
+
+    @staticmethod
+    def _contact(draft: OrderDraft, value: str, line: str) -> None:
+        """A "Contact:" line may carry the email / phone too. Each part goes
+        to its own field with the whole line as evidence. An explicit
+        "Email:" / "Phone:" line is never overwritten; the From header's
+        address is (the named contact is more specific than the sender)."""
+        prov = draft.provenance
+        name, email, phone = split_contact(value)
+        if name:
+            draft.contact.name = name
+            prov["contact.name"] = FieldProvenance("parsed", line, 0.9 if not (email or phone) else 0.8)
+        if email and (draft.contact.email is None or _from_header(prov, "contact.email")):
+            draft.contact.email = email
+            prov["contact.email"] = FieldProvenance("parsed", line, 0.9)
+        if phone and draft.contact.phone is None:
+            draft.contact.phone = phone
+            prov["contact.phone"] = FieldProvenance("parsed", line, 0.8)
 
     @staticmethod
     def _date(draft: OrderDraft, text: str, line: str) -> None:

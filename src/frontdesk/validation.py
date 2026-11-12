@@ -79,7 +79,15 @@ def validate_items(items: List[OrderItem]) -> List[Issue]:
             out.append(_e("length_invalid", f"{f}.length_in", "Length must be positive."))
         elif it.length_in > MAX_STOCK_LENGTH_IN:
             out.append(_r("length_over_stock", f"{f}.length_in", "Length exceeds 60 ft stock; confirm splice/length."))
-        if it.straight is None and _blank(it.shape_code):
+        if it.straight is True and (not _blank(it.shape_code) or it.bend_dims_in):
+            # Straight bars have no bend geometry. The values are kept (never
+            # dropped silently): the reviewer decides which is right.
+            what = " and ".join(x for x in (
+                f"shape {it.shape_code}" if not _blank(it.shape_code) else "",
+                "bend dimensions " + ", ".join(sorted(map(str, it.bend_dims_in))) if it.bend_dims_in else "") if x)
+            out.append(_e("bend_conflict", f"{f}.bend_dims_in" if _blank(it.shape_code) else f"{f}.shape_code",
+                          f"Marked straight but has {what}; clear them or mark the bar bent."))
+        elif it.straight is None and _blank(it.shape_code):
             out.append(_e("bend_unspecified", f"{f}.shape_code",
                           "Not stated whether the bar is straight or bent."))
         elif it.straight is False and _blank(it.shape_code):
@@ -87,13 +95,18 @@ def validate_items(items: List[OrderItem]) -> List[Issue]:
         elif not _blank(it.shape_code) and not it.bend_dims_in:
             out.append(_e("bend_dims_missing", f"{f}.bend_dims_in",
                           f"Shape {it.shape_code} has no bend dimensions."))
-        elif it.straight is True and (it.shape_code or it.bend_dims_in):
-            out.append(_e("bend_conflict", f"{f}.shape_code", "Marked straight but has a bend shape."))
+        if it.notes and "bend dims not read" in it.notes:
+            out.append(_r("bend_dims_unread", f"{f}.bend_dims_in",
+                          f"Line {it.line_no}: bend dimensions written without a unit were not read; "
+                          "enter them in inches."))
         if it.notes and it.notes.startswith("hedged wording"):
             out.append(_r("item_hedged", f"{f}.raw_text",
                           f"Line {it.line_no} uses approximate wording; confirm exact values."))
         for k, v in it.bend_dims_in.items():
-            if not isinstance(v, (int, float)) or v <= 0:
+            if not (isinstance(k, str) and len(k) == 1 and k.isalpha() and k.isupper()):
+                out.append(_e("bend_dim_invalid", f"{f}.bend_dims_in.{k}",
+                              f"Bend dimension name {k!r} must be one letter A-Z."))
+            elif isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v != v:
                 out.append(_e("bend_dim_invalid", f"{f}.bend_dims_in.{k}", f"Bend dimension {k} must be positive."))
 
     # Duplicate / conflicting lines.
