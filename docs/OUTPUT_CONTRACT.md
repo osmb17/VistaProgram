@@ -169,6 +169,14 @@ position, `pdf_comment` with author/date/position, `model_read` verbatims). Evid
 an instruction and never a value applied to a bar; a typed diameter is used only as an
 UNKNOWN-authority candidate when no cage read has a usable one, and every cut built on it is
 withheld. Refused cages in `engine_review.json` carry `investigation_questions`.
+`cross_view_rows` (added 2026-11-11, additive, present only when non-empty): generic rows
+moved OUT of `barlist.csv` because they are a SOLVED cage's own printed callouts, listed by
+another, unlinked read of the page (identical normalised callout text that exactly one solved
+cage consumed, same bar size, no other detail named, and the same place on the sheet or a
+second shared callout from that read). Each entry keeps the full row summary (`bar_size`,
+`quantity`, `cut_length`, `structure_ref`, `evidence_text`, `bbox_xywh`, `source_evidence_json`,
+…) plus `consumed_verbatim`, `consumed_from_view`, `absorbed_by` and `basis`; the cage rows of
+the same bar size say so in `NeedsReviewReason` (`cross_view_duplicate: …`).
 `total_weight_lb` keeps its v1.1 meaning (every engine row) and now equals
 `fabrication_ready_weight_lb + withheld_weight_lb`. A withheld row's `weight_lb` is
 computed from the engine's own length, which for an unmodelled bend is a LOWER BOUND on
