@@ -161,6 +161,29 @@ thread, no folder and no file.
 Fly's daily volume snapshots still cover the whole volume, backup folder
 included.
 
+### Off-site copy (`scripts/frontdesk_offsite_backup.py`)
+
+The scheduled backups and the snapshots share the PRO volume. The off-site
+copy doesn't depend on that volume, that machine or Fly. Run it from the
+owner's machine (encrypted disk, FileVault on), before each pilot session and
+at least weekly:
+
+```bash
+python scripts/frontdesk_offsite_backup.py --dest ~/VistaSteel/_private_backups/frontdesk
+```
+
+Each run:
+1. Takes a fresh verified backup on the server.
+2. Copies it with `fly ssh sftp get` (folder 0700, files 0600).
+3. Checks the SHA-256 on both ends.
+4. Re-verifies the copy: integrity, schema, attachment hashes, and counts and
+   digests equal to the server's.
+5. Runs a restore drill with the real `restore` command into a throwaway
+   folder, which must match exactly.
+
+The report and `offsite_log.jsonl` hold counts, digests and file names only.
+It never deletes a backup. Exit 1 names the failed step.
+
 ## Proposed retention policy (NOT active — needs owner approval)
 
 Nothing deletes or redacts Front Desk data today. The audit log blocks
