@@ -1,0 +1,202 @@
+"""Normalized Front Desk order schema.
+
+Rules:
+* Unknown means ``None``. Nothing is defaulted (no default grade, no default
+  delivery method, no assumed straight bar).
+* Lengths and bend dimensions are stored in inches, alongside the original
+  text they were parsed from, so a reviewer can always see the source.
+* ``provenance`` maps a dotted field path (``customer.name``,
+  ``items[2].length_in``) to where the value came from and how sure we are.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, fields
+from enum import Enum
+from typing import Any, Dict, List, Optional
+
+
+class SourceKind(str, Enum):
+    EMAIL = "email"
+    MESSAGE = "message"
+    PHONE_TRANSCRIPT = "phone_transcript"
+    CNSTRUCT_FORM = "cnstruct_form"
+
+
+class FulfillmentMethod(str, Enum):
+    DELIVERY = "delivery"
+    PICKUP = "pickup"
+
+
+class OrderStatus(str, Enum):
+    RECEIVED = "received"
+    EXTRACTED = "extracted"
+    NEEDS_REVIEW = "needs_review"
+    APPROVED = "approved"
+    READY_FOR_ENTRY = "ready_for_entry"
+    REJECTED = "rejected"
+
+
+@dataclass
+class FieldProvenance:
+    method: str                      # "parsed" | "form" | "human" | "ai" (future)
+    evidence: Optional[str] = None   # source text span the value came from
+    confidence: Optional[float] = None  # 0..1; None when not meaningful
+    actor: Optional[str] = None      # set for human edits
+
+
+@dataclass
+class OrderSource:
+    kind: SourceKind
+    source_ref: Optional[str] = None     # message id, call id, form id (opaque)
+    received_at: Optional[str] = None    # ISO-8601
+    raw_text: Optional[str] = None       # original content (never logged)
+
+
+@dataclass
+class Customer:
+    name: Optional[str] = None
+    account_number: Optional[str] = None
+
+
+@dataclass
+class Contact:
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+
+
+@dataclass
+class Project:
+    job_name: Optional[str] = None
+    job_number: Optional[str] = None
+    po_number: Optional[str] = None
+
+
+@dataclass
+class Fulfillment:
+    method: Optional[FulfillmentMethod] = None
+    requested_date: Optional[str] = None     # ISO date when parseable
+    requested_date_text: Optional[str] = None  # original wording
+    time_window: Optional[str] = None
+    address: Optional[str] = None
+    site_contact: Optional[str] = None
+
+
+@dataclass
+class OrderItem:
+    line_no: int
+    quantity: Optional[int] = None
+    bar_size: Optional[str] = None          # normalized "#5"
+    grade: Optional[str] = None             # "60", "75", ... never defaulted
+    length_in: Optional[float] = None
+    length_text: Optional[str] = None
+    straight: Optional[bool] = None         # True = explicitly straight
+    shape_code: Optional[str] = None        # bend shape id as written
+    bend_dims_in: Dict[str, float] = field(default_factory=dict)  # {"A": 12.0}
+    mark: Optional[str] = None
+    notes: Optional[str] = None
+    raw_text: Optional[str] = None
+
+
+@dataclass
+class OrderDraft:
+    source: OrderSource
+    customer: Customer = field(default_factory=Customer)
+    contact: Contact = field(default_factory=Contact)
+    project: Project = field(default_factory=Project)
+    fulfillment: Fulfillment = field(default_factory=Fulfillment)
+    items: List[OrderItem] = field(default_factory=list)
+    special_instructions: Optional[str] = None
+    provenance: Dict[str, FieldProvenance] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        def enc(v: Any) -> Any:
+            if isinstance(v, Enum):
+                return v.value
+            if isinstance(v, dict):
+                return {k: enc(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [enc(x) for x in v]
+            return v
+        return enc(asdict(self))
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "OrderDraft":
+        """Strict rebuild: unknown keys raise ``ValueError`` (no silent drops)."""
+        if not isinstance(d, dict):
+            raise ValueError("order draft must be an object")
+
+        def build(klass, data, path):
+            if data is None:
+                return klass()
+            if not isinstance(data, dict):
+                raise ValueError(f"{path} must be an object")
+            names = {f.name for f in fields(klass)}
+            extra = set(data) - names
+            if extra:
+                raise ValueError(f"unknown field(s) in {path}: {sorted(extra)}")
+            for f in fields(klass):
+                if f.name in data:
+                    _check_type(str(f.type), data[f.name], f"{path}.{f.name}")
+            return klass(**data)
+
+        src = dict(d.get("source") or {})
+        try:
+            src["kind"] = SourceKind(src.get("kind"))
+        except ValueError:
+            raise ValueError("source.kind must be one of "
+                             + ", ".join(k.value for k in SourceKind)) from None
+        ful = dict(d.get("fulfillment") or {})
+        if ful.get("method") is not None:
+            try:
+                ful["method"] = FulfillmentMethod(ful["method"])
+            except ValueError:
+                raise ValueError("fulfillment.method must be delivery or pickup") from None
+        items = []
+        for i, it in enumerate(d.get("items") or []):
+            items.append(build(OrderItem, it, f"items[{i}]"))
+        prov = {k: build(FieldProvenance, v, f"provenance[{k}]")
+                for k, v in (d.get("provenance") or {}).items()}
+        top = {"source", "customer", "contact", "project", "fulfillment", "items",
+               "special_instructions", "provenance"}
+        extra = set(d) - top
+        if extra:
+            raise ValueError(f"unknown field(s) in order: {sorted(extra)}")
+        if d.get("items") is not None and not isinstance(d.get("items"), list):
+            raise ValueError("items must be a list")
+        _check_type("Optional[str]", d.get("special_instructions"), "special_instructions")
+        return cls(
+            source=build(OrderSource, src, "source"),
+            customer=build(Customer, d.get("customer"), "customer"),
+            contact=build(Contact, d.get("contact"), "contact"),
+            project=build(Project, d.get("project"), "project"),
+            fulfillment=build(Fulfillment, ful, "fulfillment"),
+            items=items,
+            special_instructions=d.get("special_instructions"),
+            provenance=prov,
+        )
+
+
+def _check_type(ann: str, v: Any, path: str) -> None:
+    """Enforce the dataclass annotation on untrusted input (edits, stored JSON)
+    so a wrong-typed value is refused as a 400 instead of being stored."""
+    if v is None:
+        if ann.startswith("Optional[") or ann.startswith("Dict["):
+            return
+        raise ValueError(f"{path} is required")
+    base = ann[9:-1] if ann.startswith("Optional[") else ann
+    ok = {
+        "str": lambda x: isinstance(x, str),
+        "int": lambda x: isinstance(x, int) and not isinstance(x, bool),
+        "float": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool),
+        "bool": lambda x: isinstance(x, bool),
+        "Dict[str, float]": lambda x: isinstance(x, dict) and all(
+            isinstance(k, str) and isinstance(y, (int, float)) and not isinstance(y, bool)
+            for k, y in x.items()),
+    }.get(base)
+    if ok is not None and not ok(v):
+        raise ValueError(f"{path} has the wrong type")
+
+
+VALID_BAR_SIZES = tuple(f"#{n}" for n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18))
+KNOWN_GRADES = ("40", "60", "75", "80", "100")

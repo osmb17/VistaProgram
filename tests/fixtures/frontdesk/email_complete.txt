@@ -1,0 +1,18 @@
+From: Dana Example <dana@example-builders.test>
+Subject: Rebar order - Maple St Retaining Wall (SYNTHETIC)
+
+Customer: Example Builders Inc
+Account #: EB-1001
+Job: Maple St Retaining Wall
+Job #: 24-117
+PO: PO-5531
+Phone: 555-010-0199
+Delivery: 2030-11-12 7am-9am
+Address: 123 Example Rd, Testville CA
+Site contact: Sam (555-010-0100)
+
+Items:
+1) 40 pcs #5 Gr60 20'-0" straight
+2) 24 pcs #4 Gr60 6'-6" shape 17 A=12" B=4'-0"
+
+Notes: Bundle and tag by wall.
