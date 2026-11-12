@@ -1665,6 +1665,8 @@ def generate_bar_list_entry(
         return entry
     entry = _apply_drawing_evidence(entry, callout)
     entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
+    entry = _check_length_referent(entry, callout, dimensions)
+    entry = _check_tie_zone_count(entry, callout)
     entry = _check_bend_and_tie_geometry(entry, callout, dimensions,
                                          f"{structure_label or ''} {structure_ref or ''}")
     return _withhold_markup_evidence(entry, callout)
@@ -1950,6 +1952,21 @@ def _check_bend_and_tie_geometry(entry: Dict[str, Any], callout: Dict[str, Any],
                 lap = float(callout.get("lap_length_in") or 0)
             except (TypeError, ValueError):
                 lap = 0.0
+            if (not round_sec and no_leg and calc_in >= p_min - 0.5 and calc_in <= p_max + 0.5
+                    and ((bar.get("field_provenance") or {}).get("length") or {}).get("source", "calculated") == "calculated"):
+                # A closed rectangular tie no longer than the concrete it wraps has no hook, ear
+                # or lap in it: the calculated value is a bare perimeter, not the bar (recorded
+                # 2026-11-11: "#4 CLOSED STIRRUPS @ 12\"" released as one straight 8'-0").
+                _open_length(bar, "tie_end_hooks_not_detailed",
+                             f"calculated {calc_in:.0f}\" is no more than the perimeter of the {a:.0f}\" x {b:.0f}\" "
+                             f"section, so it holds no hook, ear or lap"
+                             + (f" (the stated {lap:g}\" lap is not in it)" if lap > 0
+                                else "; the tie's end condition is not stated"),
+                             section_in=[a, b], end_treatment=f"lap {lap:g} in, not applied" if lap > 0 else "not stated")
+                if str(callout.get("shape_type") or "").strip().lower() == "rectangular_hoop" \
+                        and str(bar.get("bar_shape") or "").strip().lower() == "straight":
+                    bar["bar_shape"] = "closed_tie"        # the read saw a closed tie; never list it as straight
+                continue
             allowance = max(lap, 48.0 * db) + 2.0 * max(12.0 * db, 6.0)
             hi, lo = p_max + allowance, p_min
             if calc_in > hi + 0.5 or calc_in < lo - 0.5:
@@ -2097,6 +2114,106 @@ def _open_unsupported_lengths(entry: Dict[str, Any], callout: Dict[str, Any],
     return entry
 
 
+LENGTH_REFERENT_TOKEN = "length_referent_unsupported"
+_VERTICAL_BAR_RE = re.compile(r"\bvert(?:icals?|s)?\b(?!\.?\s*spac)", re.I)
+_OTHER_RUN_RE = re.compile(r"\bhoriz|\beach\s+way\b|\bE\.?\s?W\b\.?|\blongitudinal|\bties?\b|\bhoops?\b|\bstirrups?\b"
+                           r"|\brings?\b|\bspirals?\b", re.I)
+# Words that make a printed dimension a requirement on something, not a bar length.
+_REQUIREMENT_CLAUSE_RE = re.compile(r"\bembed|\bcl(?:ea)?r\b\.?|\bclearance\b|\bcover\b", re.I)
+
+
+def _check_length_referent(entry: Dict[str, Any], callout: Dict[str, Any],
+                           dimensions: Dict[str, Any]) -> Dict[str, Any]:
+    """A bar's length must come from a dimension that measures that bar.
+
+    Two ways a dimension that measures something else became a cut-ready length
+    (recorded Gemini reads of a square pier, 2026-11-11: 12 #6 verticals released
+    at 2'-0" = the pier's 2'-6" plan width less clearance, beside a 5'-3" height):
+
+    1. A VERTICAL bar whose calculated run is a plan dimension (length / width)
+       less the standard clearance while the structure's height is a different
+       value. The plan size is a cross-section, not the bar's run. The height
+       less clearance is not substituted either: nothing on the callout says
+       where the bar ends (embedment, hook, lap), so the length stays open.
+    2. A DRAWN length whose value the callout's own text states only as an
+       embedment / clearance / cover requirement ("24\" MIN EMBED"). A printed
+       length beside such a note ("x 2'-0\" LONG, 6\" MIN EMBED") is untouched.
+
+    Size, quantity, shape and evidence stay on the row; the unused value is kept
+    in field_provenance.length (same shape as every other withheld length)."""
+    if callout.get("parametric_plan"):
+        return entry
+    bars = [b for b in entry.get("bars") or [] if not b.get("classic_engine_row")]
+    if not bars:
+        return entry
+    from .cage_dimension_referent import read_dimensions
+    own = " ".join(str(callout.get(k) or "") for k in ("location", "evidence_text"))
+    dims = dimensions or {}
+    plan = [(k, _dim_in(dims.get(k))) for k in ("length", "width")]
+    height_keys = [k for k in dims if str(k).lower() in ("height", "wall_height", "structure_height")]
+    height_key = next((k for k in height_keys if _dim_in(dims.get(k)) > 0), None) or "thickness"
+    height = _dim_in(dims.get(height_key))
+    vertical_only = len(bars) == 1 and bool(_VERTICAL_BAR_RE.search(own)) and not _OTHER_RUN_RE.search(own)
+    printed = read_dimensions(" ; ".join(str(callout.get(k) or "") for k in ("evidence_text", "notes")))
+    for bar in bars:
+        run = _length_text_to_inches(bar.get("length"))
+        if not run:
+            continue
+        src = ((bar.get("field_provenance") or {}).get("length") or {}).get("source", "calculated")
+        if src == "drawn":
+            same = [r for r in printed if abs(r["value_in"] - run) < 0.01]
+            stated_long = any(re.search(re.escape(r["verbatim"]) + r"\s*(?:LONG|LG)\b", r["clause"], re.I) for r in same)
+            if same and not stated_long and all(_REQUIREMENT_CLAUSE_RE.search(r["clause"]) for r in same):
+                _open_length(bar, LENGTH_REFERENT_TOKEN,
+                             f"the callout states {same[0]['verbatim']} as a requirement (\"{same[0]['clause']}\"), "
+                             f"not as this bar's length", stated_as=same[0]["clause"])
+            continue
+        if src != "calculated" or not vertical_only or height <= 0:
+            continue
+        used = next(((k, v) for k, v in plan if v > 0 and abs(v - STANDARD_CLEARANCE - run) < 0.51), None)
+        if used and abs(height - STANDARD_CLEARANCE - run) >= 0.51:
+            _open_length(bar, LENGTH_REFERENT_TOKEN,
+                         f"a vertical bar runs along the height ({dims.get(height_key)}); the calculated "
+                         f"{bar.get('length')} is the plan {used[0]} {dims.get(used[0])} less clearance, a "
+                         f"cross-section size, and the callout does not state the bar's length or end condition",
+                         calculated_from=used[0], runs_along=height_key, runs_along_value=dims.get(height_key))
+    return entry
+
+
+TIE_ZONE_COUNT_TOKEN = "tie_zone_count_not_applied"
+# A printed count of extra ties in a zone beside a spacing run: "@ 12\" O.C. & (2) WITHIN TOP 5\"".
+_ZONE_COUNT_RE = re.compile(r"\(?\b(\d{1,2})\)?\s*(?:#\s*\d+\s*)?(?:(?:extra|additional|more)\s+)?(?:ties?|hoops?|stirrups?|rings?)?\s*"
+                            r"(?:within|in|at)\s+(?:the\s+)?(?:top|bottom|first|last)\b", re.I)
+
+
+def _check_tie_zone_count(entry: Dict[str, Any], callout: Dict[str, Any]) -> Dict[str, Any]:
+    """A tie callout that prints a spacing run AND a count of ties in a zone
+    ("#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\"") is two statements. The
+    calculator counts one spacing over one length; when a zone length is found in the
+    notes it counts over that zone only (recorded 2026-11-11: 12\" spacing over the 5\"
+    zone = 1 tie for a 5'-3\" pier). Neither count is the callout's, so the quantity
+    is left open: the printed text stays as evidence and the unused count is kept."""
+    if callout.get("parametric_plan") or str(callout.get("bar_type") or "").strip().lower() != "grid":
+        return entry
+    printed = str(callout.get("evidence_text") or "")
+    m = _ZONE_COUNT_RE.search(printed)
+    if not m or "@" not in printed or not _CLOSED_TIE_LOC_RE.search(f"{printed} {callout.get('location') or ''}"):
+        return entry
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row") or bar.get("quantity") is None:
+            continue
+        prov = bar.setdefault("field_provenance", {})
+        if (prov.get("quantity") or {}).get("source") not in (None, "calculated_from_spacing"):
+            continue                                   # a printed / observed count stands
+        prov["quantity"] = {"source": "not_established", "unused_calculation": bar.get("quantity"),
+                            "spacing": callout.get("spacing"), "zone_clause": m.group(0).strip(),
+                            "why": "the callout gives a spacing run and a separate count of ties in a zone; "
+                                   "the calculated count applies one spacing to one length"}
+        bar["quantity"] = None
+        _flag(bar, TIE_ZONE_COUNT_TOKEN)
+    return entry
+
+
 def _unprinted_count_with_drawn_length(callout: Dict[str, Any]) -> bool:
     if str(callout.get("bar_type") or "").strip().lower() != "fixed_qty":
         return False
@@ -2161,7 +2278,10 @@ def _extract_length_hint_inches(notes: Optional[str]) -> int:
     """
     if not notes:
         return 0
-    txt = str(notes)
+    # An embedment / clearance / cover dimension is a requirement, never a bar length.
+    txt = " ; ".join(c for c in re.split(r"[;,()\n]", str(notes)) if not _REQUIREMENT_CLAUSE_RE.search(c))
+    if not txt.strip():
+        return 0
 
     # Prefer feet-inches pattern near common notations.
     m_dash = re.search(r"\b(\d+)\s*-\s*(\d+(?:\.\d+)?)\b", txt)

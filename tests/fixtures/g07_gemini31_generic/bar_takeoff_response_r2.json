@@ -1,0 +1,67 @@
+{
+  "structures": [
+    {
+      "structure_ref": "A",
+      "structure_label": "Pier",
+      "element_type": "pier",
+      "plan_view_ref": "A",
+      "governing_detail_ref": null,
+      "section_ref": null,
+      "source_details": null,
+      "dimensions": {
+        "length": "2-6",
+        "width": "2-6",
+        "thickness": "5-3",
+        "footing_extension": null
+      },
+      "rebar_callouts": [
+        {
+          "bar_size": "#4",
+          "quantity": null,
+          "spacing": "12in",
+          "spacing_direction": null,
+          "location": "stirrups",
+          "bar_type": "grid",
+          "bar_marks": [],
+          "shape_type": "rectangular_hoop",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Includes (2) within top 5in",
+          "evidence_text": "#4 CLOSED STIRRUPS @ 12\" O.C. & (2) WITHIN TOP 5\" OF PIER",
+          "evidence_source": "PRINTED",
+          "row_bbox": null
+        },
+        {
+          "bar_size": "#6",
+          "quantity": 12,
+          "spacing": null,
+          "spacing_direction": null,
+          "location": "vertical",
+          "bar_type": "fixed_qty",
+          "bar_marks": [],
+          "shape_type": "straight",
+          "bend_chart_type": null,
+          "dim_a": null,
+          "dim_b": null,
+          "dim_c": null,
+          "dim_g": null,
+          "hoop_od_in": null,
+          "lap_length_in": null,
+          "table_family": null,
+          "family_source": "section_callout",
+          "notes": "Equally spaced around pier",
+          "evidence_text": "#6 VERT, TYP OF (12) EQUALLY SPACED AROUND PIER",
+          "evidence_source": "PRINTED",
+          "row_bbox": null
+        }
+      ]
+    }
+  ]
+}
