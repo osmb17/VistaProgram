@@ -153,6 +153,25 @@ class FrontDeskStore:
                 -- never changed (deletion is left to the retention runbook)
                 CREATE TRIGGER IF NOT EXISTS fd_attachments_no_update BEFORE UPDATE ON fd_attachments
                     BEGIN SELECT RAISE(ABORT, 'attachments are read-only'); END;
+                -- inbound mailbox messages (e.g. the Gmail test inbox): the
+                -- original .eml exactly as fetched, one row per message. The
+                -- unique keys are what stops one email becoming two orders.
+                CREATE TABLE IF NOT EXISTS fd_inbound (
+                    mailbox TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    rfc_message_id TEXT,
+                    raw_sha256 TEXT NOT NULL,
+                    raw BLOB,
+                    raw_bytes INTEGER NOT NULL,
+                    order_id TEXT,
+                    outcome TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    PRIMARY KEY (mailbox, provider_id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS fd_inbound_msgid ON fd_inbound(mailbox, rfc_message_id);
+                CREATE INDEX IF NOT EXISTS fd_inbound_sha ON fd_inbound(mailbox, raw_sha256);
+                CREATE TRIGGER IF NOT EXISTS fd_inbound_no_update BEFORE UPDATE ON fd_inbound
+                    BEGIN SELECT RAISE(ABORT, 'inbound messages are read-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_update BEFORE UPDATE ON fd_audit
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
@@ -334,11 +353,44 @@ class FrontDeskStore:
                         {"issue_codes": sorted({i.code for i in issues})})
             return self._out(self._row(c, order_id))
 
+    # ── inbound mailbox ledger (duplicate guard + original .eml) ─────────────
+    def inbound_seen(self, mailbox: str, provider_id: str, *,
+                     rfc_message_id: Optional[str] = None,
+                     raw_sha256: Optional[str] = None) -> bool:
+        """True if this mailbox message was already taken in (same provider
+        id, same Message-ID, or byte-identical content)."""
+        with self._conn() as c:
+            r = c.execute("SELECT 1 FROM fd_inbound WHERE mailbox=? AND (provider_id=? "
+                          "OR (rfc_message_id IS NOT NULL AND rfc_message_id=?) OR raw_sha256=?) LIMIT 1",
+                          (mailbox, provider_id, rfc_message_id, raw_sha256)).fetchone()
+        return r is not None
+
+    def record_inbound_skip(self, mailbox: str, provider_id: str, raw: Optional[bytes],
+                            raw_sha256: str, raw_bytes: int, reason: str,
+                            rfc_message_id: Optional[str] = None) -> None:
+        """A message that could not become a draft (not an email, too large):
+        kept on record so it is not retried forever and can be looked at."""
+        with self._conn(write=True) as c:
+            try:
+                c.execute("INSERT INTO fd_inbound(mailbox,provider_id,rfc_message_id,raw_sha256,raw,"
+                          "raw_bytes,order_id,outcome,received_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (mailbox, provider_id, rfc_message_id, raw_sha256, raw, raw_bytes, None,
+                           f"skipped:{reason}", now_iso()))
+            except sqlite3.IntegrityError:
+                raise Conflict("Duplicate inbound message.") from None
+
     def intake_email(self, actor: Actor, raw_eml: bytes, *,
-                     today: Optional[date] = None) -> Dict[str, Any]:
+                     today: Optional[date] = None,
+                     inbound: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """A raw .eml upload: body + attachments. The original files are kept
         (owner-only DB) for the reviewer; the text extractor reads the body
-        and any attachment whose text could be read. Nothing is sent."""
+        and any attachment whose text could be read. Nothing is sent.
+
+        ``inbound`` ({"mailbox", "provider_id"}) marks a message fetched from
+        a mailbox: the whole original .eml is stored in ``fd_inbound`` in the
+        SAME transaction as the draft, and a message already taken in (same
+        provider id, Message-ID or bytes) is refused with Conflict and no
+        draft is created."""
         from .email_intake import EmailIntakeError, parse_eml
         actor.require(ROLE_EDITOR, "Intake")
         try:
@@ -368,8 +420,18 @@ class FrontDeskStore:
                 c.execute("INSERT INTO fd_attachments(order_id,idx,filename,content_type,sha256,data) "
                           "VALUES (?,?,?,?,?,?)",
                           (order_id, a.index, a.filename, a.content_type, a.sha256, a.data))
+            if inbound is not None:
+                try:
+                    c.execute("INSERT INTO fd_inbound(mailbox,provider_id,rfc_message_id,raw_sha256,raw,"
+                              "raw_bytes,order_id,outcome,received_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                              (inbound["mailbox"], inbound["provider_id"], em.message_id,
+                               hashlib.sha256(raw_eml).hexdigest(), raw_eml, len(raw_eml),
+                               order_id, "draft", ts))
+                except sqlite3.IntegrityError:
+                    raise Conflict("Duplicate inbound message.") from None
             self._audit(c, order_id, actor, "received", None, "received",
                         {"source_kind": "email", "source_ref": em.message_id,
+                         "via": "mailbox" if inbound is not None else "upload",
                          "attachments": [{"filename": a.filename, "read_status": a.read_status}
                                          for a in em.attachments]})
             draft = TextOrderExtractor().extract(source)

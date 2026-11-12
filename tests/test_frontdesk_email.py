@@ -251,12 +251,16 @@ def test_nothing_outbound_exists():
     assert all(p.startswith(PREFIX) for p in paths)
     assert not [p for p in paths if any(w in p.lower() for w in ("send", "reply", "submit", "email/reply"))]
     banned = {"smtplib", "requests", "httpx", "urllib", "socket", "aiohttp", "http.client", "boto3"}
+    # The ONE exception: read-only Gmail ingestion may use urllib, and only to
+    # reach Google's OAuth token endpoint and the Gmail read API (pinned in
+    # tests/test_frontdesk_gmail_ingest.py::test_only_known_google_urls).
+    allowed = {"gmail_ingest.py": {"urllib.error", "urllib.parse", "urllib.request"}}
     for f in pathlib.Path("src/frontdesk").glob("*.py"):
         tree = ast.parse(f.read_text())
         mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module} | \
                {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         hit = {m for m in mods if m.split(".")[0] in {b.split(".")[0] for b in banned}}
-        assert not hit, (f.name, hit)
+        assert not (hit - allowed.get(f.name, set())), (f.name, hit)
 
 
 def test_http_attachment_access_is_staff_and_role_only(monkeypatch, tmp_path):

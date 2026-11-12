@@ -3196,10 +3196,15 @@ def create_app(
         from .frontdesk import scheduled_backup as _fd_backup
         from .frontdesk.api import build_router, default_db_path
         from .frontdesk.workflow import FrontDeskStore
-        app.include_router(build_router(FrontDeskStore(default_db_path(db_path))))
+        from .frontdesk import gmail_ingest as _fd_gmail
+        _fd_store = FrontDeskStore(default_db_path(db_path))
+        app.include_router(build_router(_fd_store))
         # Daily verified owner-only backup of frontdesk.db (counts-only logs,
         # never deletes). Exists only while Front Desk is enabled.
         _fd_backup.start(default_db_path(db_path))
+        # Read-only Gmail ingestion of ONE authorized inbox into review drafts.
+        # Off unless CNSTRUCT_FRONTDESK_GMAIL_ENABLED and its settings are set.
+        _fd_gmail.start(_fd_store)
 
     return app
 
