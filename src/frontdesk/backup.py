@@ -121,9 +121,19 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
             if hashlib.sha256(blob).hexdigest() != sha:
                 att_mismatched += 1
             attachments[f"{oid}#{idx}"] = sha
+    # Added customer communications (Source & Communication History):
+    # counts + digests only; each text re-hashed against its stored hash.
+    sources: Dict[str, str] = {}
+    src_mismatched = 0
+    if "fd_sources" in tables:
+        for sid, body, sha in conn.execute("SELECT source_id, body, body_sha256 FROM fd_sources"):
+            if hashlib.sha256((body or "").encode("utf-8")).hexdigest() != sha:
+                src_mismatched += 1
+            sources[sid] = sha
     return {"integrity": integrity, "schema_ok": schema_ok, "orders": orders,
             "statuses": statuses, "audit": audit, "attachments": attachments,
-            "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched}
+            "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
+            "sources": sources, "sources_mismatched": src_mismatched}
 
 
 def _digest(items) -> str:
@@ -139,12 +149,16 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "attachments": len(info.get("attachments", {})),
             "attachments_bytes": info.get("attachments_bytes", 0),
             "attachments_mismatched": info.get("attachments_mismatched", 0),
-            "attachments_sha256": _digest(f"{k}={v}" for k, v in info.get("attachments", {}).items())}
+            "attachments_sha256": _digest(f"{k}={v}" for k, v in info.get("attachments", {}).items()),
+            "sources": len(info.get("sources", {})),
+            "sources_mismatched": info.get("sources_mismatched", 0),
+            "sources_sha256": _digest(f"{k}={v}" for k, v in info.get("sources", {}).items())}
 
 
 def healthy(c: Dict[str, Any]) -> bool:
     """Integrity, schema and every stored original matching its intake hash."""
-    return c["integrity"] == "ok" and bool(c["schema_ok"]) and c.get("attachments_mismatched", 0) == 0
+    return (c["integrity"] == "ok" and bool(c["schema_ok"]) and c.get("attachments_mismatched", 0) == 0
+            and c.get("sources_mismatched", 0) == 0)
 
 
 def summary(db: Path) -> Dict[str, Any]:

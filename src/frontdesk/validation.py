@@ -176,6 +176,12 @@ def validate_order(draft: OrderDraft, today: Optional[date] = None) -> List[Issu
             out.append(_r("time_window_missing", "fulfillment.time_window", "No delivery time window."))
     out.extend(validate_items(draft.items))
     out.extend(attachment_issues(draft))
+    if getattr(draft, "request_type", None) is None:
+        out.append(_r("request_type_unknown", "request_type",
+                      "Not clear whether this is a quote request (RFQ) or an order; set the type."))
+    elif draft.request_type == "rfq":
+        out.append(_r("request_is_rfq", "request_type",
+                      "This is a quote request (RFQ), not an order: it will not go to order entry."))
     return out
 
 

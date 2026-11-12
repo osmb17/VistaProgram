@@ -40,7 +40,8 @@ sys.path.insert(0, str(REPO))
 from src.frontdesk import backup as fb  # noqa: E402
 
 MATCH_KEYS = ("orders", "audit_events", "audit_max_seq", "order_ids_sha256", "audit_sha256",
-              "attachments", "attachments_bytes", "attachments_sha256")
+              "attachments", "attachments_bytes", "attachments_sha256",
+              "sources", "sources_sha256")
 
 
 class Remote(Protocol):

@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -60,6 +60,16 @@ class EditIn(BaseModel):
     expected_version: int
     changes: Dict[str, Any]
     reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class SourceIn(BaseModel):
+    channel: str = Field(max_length=20)
+    content_kind: str = Field(max_length=20)
+    body: str = ""
+    summary_by: Optional[str] = Field(default=None, max_length=200)
+    occurred_at: Optional[str] = Field(default=None, max_length=100)
+    participants: Optional[str] = Field(default=None, max_length=500)
+    subject: Optional[str] = Field(default=None, max_length=300)
 
 
 class ApproveIn(BaseModel):
@@ -137,6 +147,39 @@ def build_router(store: FrontDeskStore) -> APIRouter:
     def audit(order_id: str, request: Request):
         actor_for(request)
         return {"events": call(store.audit, order_id)}
+
+    # ── Source & Communication History ──────────────────────────────────
+    @r.get("/orders/{order_id}/sources")
+    def sources(order_id: str, request: Request):
+        actor_for(request)
+        return {"sources": call(store.sources, order_id)}
+
+    @r.post("/orders/{order_id}/sources")
+    def add_source(order_id: str, body: SourceIn, request: Request):
+        """A pasted call transcript, text message, email text or note, as given."""
+        return call(store.add_source, actor_for(request), order_id, channel=body.channel,
+                    content_kind=body.content_kind, body=body.body, summary_by=body.summary_by,
+                    occurred_at=body.occurred_at, participants=body.participants, subject=body.subject)
+
+    @r.post("/orders/{order_id}/sources/file")
+    async def add_source_file(order_id: str, request: Request, file: UploadFile = File(...),
+                              channel: str = Form("document"), content_kind: str = Form("verbatim"),
+                              body: str = Form(""), summary_by: Optional[str] = Form(None),
+                              occurred_at: Optional[str] = Form(None),
+                              participants: Optional[str] = Form(None), subject: Optional[str] = Form(None)):
+        """A further .eml (parsed: text + attachments) or any file such as an
+        RFQ document or drawing (kept byte-for-byte, always downloaded)."""
+        actor = actor_for(request)
+        from .email_intake import MAX_ATTACHMENT_BYTES, MAX_EML_BYTES
+        name = (file.filename or "").lower()
+        if channel == "email" and (name.endswith(".eml") or file.content_type == "message/rfc822"):
+            raw = await file.read(MAX_EML_BYTES + 1)
+            return call(store.add_source_eml, actor, order_id, raw)
+        data = await file.read(MAX_ATTACHMENT_BYTES + 1)
+        return call(store.add_source, actor, order_id, channel=channel, content_kind=content_kind,
+                    body=body, summary_by=summary_by, occurred_at=occurred_at,
+                    participants=participants, subject=subject,
+                    files=[(file.filename, file.content_type or "application/octet-stream", data)])
 
     @r.get("/orders/{order_id}/pinnacle-dry-run")
     def dry_run(order_id: str, request: Request):

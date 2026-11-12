@@ -153,7 +153,10 @@ def test_errors_block_approval_and_reviews_need_acknowledgement(store):
     rec = store.intake(EDITOR, "cnstruct_form", form=f, today=TODAY)
     with pytest.raises(Conflict, match="po_missing"):
         store.approve(APPROVER, rec["order_id"], rec["version"], today=TODAY)
-    rec = store.approve(APPROVER, rec["order_id"], rec["version"], acknowledged=["po_missing"], today=TODAY)
+    with pytest.raises(Conflict, match="request_type_unknown"):   # no PO: RFQ or order is not clear
+        store.approve(APPROVER, rec["order_id"], rec["version"], acknowledged=["po_missing"], today=TODAY)
+    rec = store.approve(APPROVER, rec["order_id"], rec["version"],
+                        acknowledged=["po_missing", "request_type_unknown"], today=TODAY)
     assert rec["status"] == "approved"
 
 

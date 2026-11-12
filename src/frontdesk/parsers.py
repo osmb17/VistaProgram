@@ -212,6 +212,32 @@ def _set(draft: OrderDraft, path: str, value: str) -> None:
     setattr(target, attr or path, value)
 
 
+# RFQ vs order: wording cues only. Both kinds present, or neither -> not
+# decided (the reviewer sets it); never inferred from items or dates.
+_RFQ_CUE = re.compile(r"\b(rfq|request for (?:a )?quot\w*|quot(?:e|es|ation|ing)|pricing|price (?:on|for|out)"
+                      r"|bid(?:ding)?|estimate|how much|budget(?:ary)?)\b", re.I)
+_ORDER_CUE = re.compile(r"\b(purchase order|p\.?\s?o\.?\s*(?:#|no\.?|number)?\s*[:#]\s*\S+"
+                        r"|please (?:deliver|ship|release|fabricate)|release (?:for|to) (?:fab\w*|production)"
+                        r"|place (?:an|this|the) order|we(?:'d| would)? like to order|order (?:for|the following)"
+                        r"|confirm(?:ing)? (?:the|our|this) order)", re.I)
+
+
+def classify_request(text: str) -> Tuple[Optional[str], Optional[str]]:
+    """(request_type, evidence line). request_type is None when unclear."""
+    rfq = order = None
+    for raw in (text or "").splitlines():
+        line = raw.strip().lstrip(">").strip()
+        if rfq is None and _RFQ_CUE.search(line):
+            rfq = line
+        if order is None and _ORDER_CUE.search(line):
+            order = line
+    if rfq and not order:
+        return "rfq", rfq
+    if order and not rfq:
+        return "order", order
+    return None, (" | ".join(x for x in (rfq, order) if x) or None)
+
+
 def split_contact(value: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """'Test Person, t@x.com, 805-555-1212' -> (name, email, phone).
 
@@ -299,6 +325,10 @@ class TextOrderExtractor:
                     break
         if notes:
             draft.special_instructions = "\n".join(notes)
+        rtype, ev = classify_request(text)
+        draft.request_type = rtype
+        if ev:
+            prov["request_type"] = FieldProvenance("parsed", ev, 0.7 if rtype else 0.3)
         return draft
 
     @staticmethod
@@ -351,7 +381,7 @@ class FormOrderAdapter:
             "time_window": "fulfillment.time_window",
             "special_instructions": "special_instructions",
         }
-        allowed = set(simple) | {"method", "requested_date", "items"}
+        allowed = set(simple) | {"method", "requested_date", "items", "request_type"}
         extra = set(form) - allowed
         if extra:
             raise ValueError(f"unknown form field(s): {sorted(extra)}")
@@ -414,6 +444,15 @@ class FormOrderAdapter:
             for name in ("quantity", "bar_size", "grade", "length_in", "shape_code"):
                 if getattr(item, name) is not None:
                     prov[f"items[{i}].{name}"] = FieldProvenance("form", None, 1.0)
+        rt = form.get("request_type")
+        if rt is not None:
+            if rt not in ("rfq", "order"):
+                raise ValueError("request_type must be rfq or order")
+            draft.request_type = rt
+            prov["request_type"] = FieldProvenance("form", None, 1.0)
+        elif str(form.get("po_number") or "").strip():
+            draft.request_type = "order"                # a PO on the order form = an order
+            prov["request_type"] = FieldProvenance("form", "po_number", 0.9)
         return draft
 
 

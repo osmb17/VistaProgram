@@ -36,7 +36,8 @@ log = logging.getLogger("cnstruct.frontdesk.backup")
 
 DEFAULT_HOURS = 24.0
 FIRST_RUN_DELAY_S = 10 * 60      # let a fresh deploy settle first
-_DIGEST_KEYS = ("order_ids_sha256", "audit_sha256", "attachments_sha256", "audit_max_seq")
+_DIGEST_KEYS = ("order_ids_sha256", "audit_sha256", "attachments_sha256", "audit_max_seq",
+                "sources_sha256")
 
 
 def backup_dir(db: Path) -> Path:
