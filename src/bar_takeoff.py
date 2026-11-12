@@ -2959,6 +2959,10 @@ def extract_bar_takeoff(
     # are solved there, together with the page's other reads of the same cage, not here.
     if cage_collector is not None:
         from .page_cage_pass import defer_cage_reads
+        from .parametric_dispatcher import prefetch_cage_params
+        # a label-routed cage read gets its schema params first, so it is associated with the
+        # page's other reads of the same detail instead of being solved as a second cage
+        extracted_data = prefetch_cage_params(extracted_data, page_map, _schema_param_extractor)
         extracted_data = defer_cage_reads(extracted_data, cage_collector,
                                           cage_invocation or f"page_{page_number}")
 
