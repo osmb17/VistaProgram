@@ -116,8 +116,14 @@ reports plus `--confirm`, while the PRO server runs with
 python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/backups/frontdesk_<ts>.db --accept-order-loss N --accept-audit-loss M --confirm
 ```
 
-* Backups are consistent while the API writes (SQLite backup API snapshot);
-  run them on the same schedule as `ops_backup backup`.
+* Backups are consistent while the API writes (SQLite backup API snapshot).
+* `verify` and every backup summary report attachment counts:
+  `attachments` (stored originals), `attachments_bytes`,
+  `attachments_mismatched` (originals whose bytes no longer match the
+  SHA-256 taken at intake) and `attachments_sha256` (a digest of all of
+  them). `verify` exits non-zero on a mismatch. A backup is still written
+  when an original mismatches, so the damaged state is preserved for
+  investigation, and the mismatch is reported.
 * Backup files, `.json` summaries, staging and `pre_restore` copies are
   `0600`; a destination directory the tool creates is `0700`. Keep backups on
   the protected data volume — never under job output (`out/`), artifacts,
@@ -131,24 +137,50 @@ python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/back
   `frontdesk.pre_restore_<ts>.db`; if post-restore verification fails it is
   put back automatically.
 
+### Scheduled backups (`src/frontdesk/scheduled_backup.py`)
+
+The PRO API starts a daily backup thread **only when Front Desk is enabled**
+(the same block that registers the routes). With the flag unset there is no
+thread, no folder and no file.
+
+* First run 10 minutes after start, then every
+  `CNSTRUCT_FRONTDESK_BACKUP_HOURS` (default `24`; `0` turns it off).
+* Destination: `<db dir>/backups/frontdesk/` (production:
+  `/data/backups/frontdesk/` on the encrypted PRO volume), folder `0700`,
+  files `0600`. `CNSTRUCT_FRONTDESK_BACKUP_DIR` overrides it.
+* Each run is verified (integrity, schema, attachment hashes). It is skipped
+  when nothing changed since the newest backup (same order, audit and
+  attachment digests), when the database doesn't exist yet, or when another
+  run holds the lock.
+* The log line (`cnstruct.frontdesk.backup`) carries status, counts and the
+  backup file name only. It never includes order text, names, contacts or
+  attachment names. A failure or attachment mismatch logs at ERROR.
+* **Nothing is ever deleted.** There is no rotation. Old backups are removed
+  only under an approved retention policy (below).
+
+Fly's daily volume snapshots still cover the whole volume, backup folder
+included.
+
 ## Proposed retention policy (NOT active — needs owner approval)
 
-Nothing deletes or redacts data today. Proposal for the owner to approve,
-change or reject; no code path runs it until a separate approved change adds
-an explicit, dry-run-first command:
+Nothing deletes or redacts Front Desk data today. The audit log blocks
+deletes at the database level, attachments are read-only by trigger, no
+purge job exists, and the scheduled backups never rotate. The proposal for
+the owner to approve, change or reject:
 
-| Data | Proposed default | Config (proposed, unimplemented) |
+| Data | Proposed retention | Why |
 |---|---|---|
-| Original order text (`draft.source.raw_text`) of `ready_for_entry` / `rejected` orders | redact 90 days after the terminal status | `CNSTRUCT_FRONTDESK_RAW_TEXT_DAYS` (unset = keep forever) |
-| Contact name/phone/email and site contact on terminal orders | redact 365 days after terminal status | `CNSTRUCT_FRONTDESK_CONTACT_DAYS` (unset = keep) |
-| Open orders (`received` … `approved`) | never purged automatically; listed for staff after 30 days idle | `CNSTRUCT_FRONTDESK_STALE_DAYS` |
-| Structured order lines, statuses, approver ids | keep (business record) | — |
-| Audit events | keep; append-only is preserved. Redaction would replace personal values inside `details_json` with `"[redacted]"` through a dedicated, itself-audited migration, never by deleting events | — |
-| Backups | retained per the backup volume's rotation; redaction does not reach existing backups, so backup rotation must be ≤ the longest window above | operator rotation |
+| Original email text and attachments (`source.raw_text`, `fd_attachments`) | Pilot: until the pilot review is closed, +90 days. Steady state: 12 months after the draft is closed (approved / rejected / ready). | Evidence of what the customer asked for; personal data, so not kept indefinitely. |
+| Order drafts (extracted and corrected fields, statuses, approver ids) | 24 months after closing. | The business record of the order as reviewed. |
+| Audit history | Same as its draft: kept while the draft exists, removed only with it. Personal values inside `details_json` follow the originals' window through redaction (`"[redacted]"`), never by deleting events. | Append-only by design; it must never outlive or under-live its order. |
+| Open orders (`received` … `approved`) | Never purged automatically; listed for staff after 30 days idle. | An open order is live work. |
+| Scheduled file backups (`/data/backups/frontdesk/`) | 30 days. | Restore window; old copies hold personal data, and redaction does not reach existing backups. |
+| Fly volume snapshots | 14 days during the pilot, 5 afterwards unless the owner chooses otherwise. | Disaster recovery for the whole volume. |
 
-Rules for any future implementation: dry run by default, prints counts only,
-requires an explicit `--confirm`, writes one audit event per redacted order,
-and never runs on a timer without the owner's written approval.
+Rules for any future implementation (a separate, reviewed change after
+approval): dry run by default, counts-only output, an explicit `--confirm`,
+one audit event per redacted or removed order, and no timer without the
+owner's written approval.
 
 ## Role configuration
 
@@ -165,12 +197,17 @@ fly secrets set CNSTRUCT_ADMIN_IDS="user_<staff1>,user_<staff2>" CNSTRUCT_FRONTD
 * The service key (`CNSTRUCT_SERVICE_KEY`) acts as an editor, never an
   approver. Local dev without Clerk acts as both.
 * Changes take effect on the next request; removing an id revokes access.
+* **Owner-only pilot:** `CNSTRUCT_FRONTDESK_APPROVER_IDS` = the owner's single
+  id (equal to `CNSTRUCT_ADMIN_IDS`), with `CNSTRUCT_FRONTDESK_EDITOR_IDS`,
+  `CNSTRUCT_SERVICE_KEY` and `CNSTRUCT_DEV_OPEN` all unset. No other user and
+  no service principal can reach Front Desk.
 
 ## Enabling (owner decision — not done)
 
 `CNSTRUCT_FRONTDESK_ENABLED` is unset by default; with it unset no Front Desk
 route is registered and no `frontdesk.db` is created. Before setting it:
-backups scheduled for `frontdesk.db`, retention policy decided, role lists set.
+retention policy decided and role lists set. Scheduled backups start with
+the flag (see above).
 The Pinnacle adapter remains a dry-run mock regardless of this flag.
 
 ## Known limitations
@@ -184,7 +221,8 @@ The Pinnacle adapter remains a dry-run mock regardless of this flag.
 * Duplicate-order detection is exact-match (customer + PO, or identical items).
 * Dates: only explicit `YYYY-MM-DD` / `M/D/YYYY`; "Thursday" is kept as text
   and flagged `date_ambiguous`.
-* No retention policy yet for raw order text in `frontdesk.db`.
+* Retention is proposed, not enforced: all Front Desk data is kept until the
+  owner approves a policy.
 
 ## Inspect on the Linux workstation (before any real Pinnacle work)
 

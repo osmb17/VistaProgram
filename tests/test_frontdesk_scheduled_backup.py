@@ -1,0 +1,152 @@
+"""Scheduled Front Desk backups + attachment counts in verification.
+
+Synthetic orders only. Every report and log line is checked to carry counts
+and digests, never customer content, names, contacts or file names.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import stat
+import threading
+
+from src.frontdesk import backup as fb
+from src.frontdesk import scheduled_backup as sb
+from src.frontdesk.workflow import FrontDeskStore
+from tests.test_frontdesk_email import EDITOR, HEADER_BODY, ITEMS, TODAY, _eml, _pdf
+
+SECRETS = ("Example Builders", "dana@", "Dana Example", "555-010", "123 Example Rd",
+           "Maple St", "order.pdf", "scan.pdf", "PO-5531")
+
+
+def _seed(db, n=2):
+    s = FrontDeskStore(db)
+    for _ in range(n):
+        s.intake_email(EDITOR, _eml(HEADER_BODY, attachments=[
+            ("order.pdf", "application/pdf", _pdf(ITEMS)),
+            ("scan.pdf", "application/pdf", _pdf(None))]), today=TODAY)
+    return s
+
+
+def _no_customer_data(text: str):
+    for s in SECRETS:
+        assert s not in text, s
+
+
+def test_verify_reports_attachment_counts_and_integrity(tmp_path):
+    db = tmp_path / "frontdesk.db"
+    _seed(db)
+    c = fb.summary(db)
+    assert c["orders"] == 2 and c["attachments"] == 4
+    assert c["attachments_bytes"] > 0 and c["attachments_mismatched"] == 0
+    assert len(c["attachments_sha256"]) == 64 and fb.healthy(c)
+    _no_customer_data(json.dumps(c))
+
+
+def test_a_tampered_original_is_reported_but_still_backed_up(tmp_path, capsys):
+    db = tmp_path / "frontdesk.db"
+    _seed(db, 1)
+    con = sqlite3.connect(db)
+    con.execute("DROP TRIGGER fd_attachments_no_update")      # simulate disk-level damage
+    con.execute("UPDATE fd_attachments SET data=? WHERE idx=0", (b"damaged",))
+    con.commit()
+    con.close()
+    assert fb.summary(db)["attachments_mismatched"] == 1
+    out = fb.backup(db, tmp_path / "b")                         # a copy is kept anyway
+    assert json.loads(out.with_suffix(".json").read_text())["attachments_mismatched"] == 1
+    assert fb.main(["verify", "--db", str(db)]) == fb.EXIT_FAILED
+    _no_customer_data(capsys.readouterr().out)
+
+
+def test_pre_attachment_databases_still_verify(tmp_path):
+    db = tmp_path / "frontdesk.db"
+    _seed(db, 1)
+    con = sqlite3.connect(db)
+    con.execute("DROP TABLE fd_attachments")
+    con.commit()
+    con.close()
+    c = fb.summary(db)
+    assert c["attachments"] == 0 and fb.healthy(c)
+
+
+def test_scheduled_run_backs_up_skips_unchanged_and_never_deletes(tmp_path):
+    db, dest = tmp_path / "frontdesk.db", tmp_path / "backups" / "frontdesk"
+    assert sb.run_once(db, dest)["status"] == "skipped"          # no database yet
+    s = _seed(db, 1)
+    r1 = sb.run_once(db, dest)
+    assert r1["status"] == "ok" and r1["orders"] == 1 and r1["attachments"] == 2
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o700
+    b1 = dest / r1["backup"]
+    assert stat.S_IMODE(b1.stat().st_mode) == 0o600
+    assert stat.S_IMODE(b1.with_suffix(".json").stat().st_mode) == 0o600
+    assert sb.run_once(db, dest)["status"] == "unchanged"        # no duplicate copy
+    assert len(list(dest.glob("frontdesk_*.db"))) == 1
+    s.intake_email(EDITOR, _eml(), today=TODAY)                  # new order -> new backup
+    r3 = sb.run_once(db, dest)
+    assert r3["status"] == "ok" and r3["orders"] == 2 and r3["backups_kept"] == 2
+    assert b1.exists()                                           # nothing deleted
+    _no_customer_data(json.dumps([r1, r3]))
+
+
+def test_scheduled_backup_restores(tmp_path):
+    db, dest = tmp_path / "frontdesk.db", tmp_path / "bk"
+    _seed(db, 2)
+    r = sb.run_once(db, dest)
+    before = fb.summary(db)
+    restored_into = tmp_path / "restored" / "frontdesk.db"
+    restored_into.parent.mkdir()
+    rep = fb.restore(restored_into, dest / r["backup"], offline=True, confirm=True)
+    assert rep["restored"] is True
+    after = fb.summary(restored_into)
+    for k in ("orders", "audit_events", "attachments", "attachments_sha256", "order_ids_sha256"):
+        assert after[k] == before[k], k
+
+
+def test_concurrent_run_is_skipped(tmp_path):
+    import fcntl
+    import os
+    db, dest = tmp_path / "frontdesk.db", tmp_path / "bk"
+    _seed(db, 1)
+    dest.mkdir(mode=0o700)
+    fd = os.open(str(dest / ".backup.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        assert sb.run_once(db, dest)["status"] == "skipped"
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def test_schedule_runs_logs_counts_only_and_can_be_turned_off(tmp_path, monkeypatch, caplog):
+    db = tmp_path / "frontdesk.db"
+    _seed(db, 1)
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_BACKUP_DIR", str(tmp_path / "bk"))
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_BACKUP_HOURS", "24")
+    caplog.set_level(logging.INFO, logger="cnstruct.frontdesk.backup")
+    stop = threading.Event()
+    t = sb.start(db, stop=stop, first_delay_s=0.01)
+    assert t is not None
+    for _ in range(200):
+        if list((tmp_path / "bk").glob("frontdesk_*.db")):
+            break
+        stop.wait(0.02)
+    stop.set()
+    t.join(2)
+    assert list((tmp_path / "bk").glob("frontdesk_*.db"))
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert '"status": "ok"' in text and '"attachments": 2' in text
+    _no_customer_data(text)
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_BACKUP_HOURS", "0")
+    assert sb.start(db) is None
+
+
+def test_scheduler_starts_only_with_front_desk(monkeypatch, tmp_path):
+    """Off (today): no store, no backup thread. On: one daily backup thread."""
+    from tests.pro_auth_support import secured_client
+    started = []
+    monkeypatch.setattr(sb, "start", lambda db, **k: started.append(str(db)))
+    with secured_client(monkeypatch, tmp_path):
+        assert started == []
+    with secured_client(monkeypatch, tmp_path, CNSTRUCT_FRONTDESK_ENABLED="1"):
+        assert len(started) == 1 and started[0].endswith("frontdesk.db")

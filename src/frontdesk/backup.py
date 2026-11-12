@@ -107,8 +107,23 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
             statuses[status] = statuses.get(status, 0) + 1
         for seq, oid, action, at in conn.execute("SELECT seq, order_id, action, at FROM fd_audit"):
             audit[seq] = hashlib.sha256(f"{seq}\0{oid}\0{action}\0{at}".encode()).hexdigest()
+    # Original email attachments (counts + digests only, never content or
+    # names). Each file is re-hashed against the SHA-256 recorded at intake,
+    # so a backup also proves the originals are byte-for-byte intact.
+    attachments: Dict[str, str] = {}
+    att_bytes = 0
+    att_mismatched = 0
+    if "fd_attachments" in tables:
+        for oid, idx, sha, data in conn.execute(
+                "SELECT order_id, idx, sha256, data FROM fd_attachments"):
+            blob = bytes(data or b"")
+            att_bytes += len(blob)
+            if hashlib.sha256(blob).hexdigest() != sha:
+                att_mismatched += 1
+            attachments[f"{oid}#{idx}"] = sha
     return {"integrity": integrity, "schema_ok": schema_ok, "orders": orders,
-            "statuses": statuses, "audit": audit}
+            "statuses": statuses, "audit": audit, "attachments": attachments,
+            "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched}
 
 
 def _digest(items) -> str:
@@ -120,7 +135,16 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "orders": len(info["orders"]), "orders_by_status": dict(sorted(info["statuses"].items())),
             "audit_events": len(info["audit"]), "audit_max_seq": max(info["audit"], default=0),
             "order_ids_sha256": _digest(info["orders"]),
-            "audit_sha256": _digest(info["audit"].values())}
+            "audit_sha256": _digest(info["audit"].values()),
+            "attachments": len(info.get("attachments", {})),
+            "attachments_bytes": info.get("attachments_bytes", 0),
+            "attachments_mismatched": info.get("attachments_mismatched", 0),
+            "attachments_sha256": _digest(f"{k}={v}" for k, v in info.get("attachments", {}).items())}
+
+
+def healthy(c: Dict[str, Any]) -> bool:
+    """Integrity, schema and every stored original matching its intake hash."""
+    return c["integrity"] == "ok" and bool(c["schema_ok"]) and c.get("attachments_mismatched", 0) == 0
 
 
 def summary(db: Path) -> Dict[str, Any]:
@@ -160,6 +184,9 @@ def backup(db: Path, dest_dir: Path) -> Path:
         dest.unlink()
         raise RestoreFailed(f"backup failed verification (integrity={info['integrity']}, "
                             f"schema_ok={info['schema_ok']}); nothing kept")
+    # An original whose bytes no longer match its intake hash does not stop the
+    # backup (a copy is most needed then); it is recorded in the summary and
+    # `verify` / the scheduled job report it as a failure.
     _write_private_text(dest.with_suffix(".json"), json.dumps(info, indent=2))
     return dest
 
@@ -382,7 +409,7 @@ def main(argv=None) -> int:
         elif a.cmd == "verify":
             out = summary(a.db)
             print(json.dumps(out))
-            return EXIT_OK if out["integrity"] == "ok" and out["schema_ok"] else EXIT_FAILED
+            return EXIT_OK if healthy(out) else EXIT_FAILED
         else:
             rep = restore(a.db, a.source, accept_order_loss=a.accept_order_loss,
                           accept_audit_loss=a.accept_audit_loss, offline=a.offline,

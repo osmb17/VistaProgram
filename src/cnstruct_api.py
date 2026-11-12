@@ -3193,9 +3193,13 @@ def create_app(
     # ── 17. Front Desk (internal order intake; off unless enabled) ───────────
     # Admin-only via the /api/v1/admin prefix; see src/frontdesk/api.py.
     if os.getenv("CNSTRUCT_FRONTDESK_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        from .frontdesk import scheduled_backup as _fd_backup
         from .frontdesk.api import build_router, default_db_path
         from .frontdesk.workflow import FrontDeskStore
         app.include_router(build_router(FrontDeskStore(default_db_path(db_path))))
+        # Daily verified owner-only backup of frontdesk.db (counts-only logs,
+        # never deletes). Exists only while Front Desk is enabled.
+        _fd_backup.start(default_db_path(db_path))
 
     return app
 
