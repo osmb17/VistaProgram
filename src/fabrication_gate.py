@@ -66,6 +66,8 @@ GEOMETRY_TOKENS: Dict[str, str] = {
     "tie_length_inconsistent_with_section": "the tie length does not fit the section it wraps",
     "symbolic_length_unresolved": "the length is a symbol that was not resolved",
     "run_length_not_on_view": "the dimension the bar runs along is not on this view",
+    "length_referent_unsupported": "the calculated length comes from a dimension that does not measure this bar "
+                                   "(e.g. a plan width for a vertical, an embedment requirement as a length)",
 }
 
 RULES: Dict[str, Dict[str, str]] = {
@@ -74,6 +76,7 @@ RULES: Dict[str, Dict[str, str]] = {
     "missing_or_unsupported_geometry": GEOMETRY_TOKENS,
 }
 RESTRICTION_TOKENS: FrozenSet[str] = frozenset(t for r in RULES.values() for t in r)
+_WHY: Dict[str, str] = {t: why for r in RULES.values() for t, why in r.items()}
 
 # Fields a shop could cut steel from (CSV column names / BarRecord attributes).
 FABRICATION_COLUMNS = ("CutLength", "CutLengthRaw", "CutLengthFinal", "FabricatorCutLength")
@@ -129,6 +132,22 @@ def gate_record(bar: Any) -> Optional[Dict[str, Any]]:
     if _straight(g("bar_shape")) and str(g("dim_b") or "").strip() and withheld:
         withheld["dim_b"] = g("dim_b")
         s("dim_b", None)
+    payload = g("classic_engine_row")
+    if isinstance(payload, dict):
+        # A cage row: its Length IS the engine's cut length (a generic row's Length is the
+        # printed value and stays). Keep it as the labelled estimate, and record the
+        # restriction on the engine payload so classic_barlist.json agrees with barlist.csv.
+        if str(g("length") or "").strip():
+            withheld["length"] = g("length")
+            if not str(g("estimated_cut_length") or "").strip():
+                s("estimated_cut_length", g("length"))
+            s("length", None)
+        if not payload.get("fabrication_withheld"):
+            payload["fabrication_withheld"] = {
+                "token": hit["tokens"][0], "fields": hit["tokens"], "source": "fabrication_gate",
+                "why": "; ".join(f"{t}: {_WHY.get(t, '')}" for t in hit["tokens"])}
+            payload["needs_review"] = True
+            withheld.setdefault("classic_engine_row", "fabrication_withheld set")
     s("needs_review", True)
     return {**hit, "withheld": withheld}
 

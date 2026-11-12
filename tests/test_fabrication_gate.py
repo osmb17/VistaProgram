@@ -193,3 +193,61 @@ def test_xlsx_and_pdf_exports_blank_restricted_cut_lengths(client, tmp_out, tmp_
         import fitz
         text = "".join(pg.get_text() for pg in fitz.open(stream=p.content, filetype="pdf"))
         assert "EST 5-6" in text and text.count("5-6") == 3   # restricted: estimate only; valid row: DimB + cut
+
+
+# ── 2026-11-12 release blockers: cage payload, legacy HTML, #36's token ──────
+
+def _cage_records():
+    from src.cage_engine import solve_circular_cage
+    dims = dict(cage_depth_ft=6.0, hole_diameter_ft=2.0, vert_bar_size="#6", vert_count=4, top_clear_in=3.0,
+                bot_clear_in=3.0, cover_in=3.0, ring_bar_size="#3", ring_spacing_in=12.0, ring_lap_in=12.0,
+                brace_count=0)
+    dims["_provenance"] = {k: "OBSERVED" for k in dims}
+    ex = {"job_id": "T", "structures": [{"structure_label": "Pier", "structure_ref": "A", "dimensions": {},
+                                         "rebar_callouts": solve_circular_cage(dims)}]}
+    return convert_barlist_to_records(generate_full_barlist(copy.deepcopy(ex)), "T", 1)
+
+
+def test_a_cage_row_the_gate_restricts_is_withheld_in_classic_barlist_json_too(tmp_path):
+    """A 6'-0" cage with 3" clears computes a 5'-6" vertical; the sheet's comment disputes 66".
+    The comment flag lands after the calculator, so only the gate can withhold it, and
+    classic_barlist.json must agree with barlist.csv."""
+    import json as _json
+    from src.export import export_classic_barlist
+    recs = _cage_records()
+    vert = next(r for r in recs if r.bar_size == "#6")
+    assert vert.cut_length_final == "5-6" and not vert.classic_engine_row.get("fabrication_withheld")
+    flag_rows_named_by_comments(recs, COMMENT)
+    FG.gate_records(recs)
+    assert _cut(vert) == [] and vert.length in (None, "")          # the engine length is a cut on a cage row
+    assert vert.estimated_cut_length == "5-6"                      # kept as the labelled estimate
+    held = vert.classic_engine_row["fabrication_withheld"]
+    assert held and held["token"] == "pdf_comment_pending"
+    export_classic_barlist(recs, tmp_path)
+    s = _json.loads((tmp_path / "classic_barlist.json").read_text())["structures"][0]
+    v = next(b for b in s["bars"] if b["row"]["size"] == "#6")
+    assert v["fabrication_withheld"]["token"] == "pdf_comment_pending"
+    assert s["withheld_weight_lb"] >= v["weight_lb"] > 0
+    ring = next(r for r in recs if r.bar_size == "#3")             # untouched: not named by the comment
+    assert ring.cut_length_final and not ring.classic_engine_row.get("fabrication_withheld")
+
+
+def test_the_generic_length_referent_token_from_pr36_is_restricted():
+    assert "length_referent_unsupported" in FG.RESTRICTION_TOKENS
+    assert FG.restriction("placeholder_bar_mark length_referent_unsupported")
+
+
+def test_legacy_html_with_a_restricted_cut_is_not_served(client, tmp_out, tmp_db):
+    """A job written before the gate: its barlist.csv still holds a cut on a restricted row,
+    and its interactive HTML shows that cut. The HTML is refused, not served."""
+    jid = "CN_TEST_legacy_html"
+    leaked = _row()                                       # restricted, cut columns still filled
+    _seed(tmp_out, tmp_db, jid, [leaked])
+    (tmp_out / jid / "barlist_interactive.html").write_text("<td>CUT 5-6</td>", encoding="utf-8")
+    r = client.get(f"/api/v1/jobs/{jid}/download/barlist_interactive.html")
+    assert r.status_code == 409 and "CUT 5-6" not in r.text
+    # a gated job (no restricted cut in its barlist) serves its HTML as before
+    jid2 = "CN_TEST_gated_html"
+    _seed(tmp_out, tmp_db, jid2, [FG.gate_csv_row(_row())])
+    (tmp_out / jid2 / "barlist_interactive.html").write_text("<td>est 5-6</td>", encoding="utf-8")
+    assert client.get(f"/api/v1/jobs/{jid2}/download/barlist_interactive.html").status_code == 200

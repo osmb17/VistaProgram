@@ -415,6 +415,18 @@ def _blank_restricted_cut_lengths(df: Any, restricted: List[bool]) -> None:
             df.at[i, "DimB"] = ""
 
 
+def _barlist_has_restricted_cut(path: Path) -> bool:
+    """True when barlist.csv holds a cut length on a row the fabrication gate restricts
+    (a job written before the gate). Unreadable or missing: False, nothing to compare."""
+    import csv as _csv
+    from .fabrication_gate import gate_csv_row
+    try:
+        with path.open(newline="", encoding="utf-8") as f:
+            return any(gate_csv_row(r) != r for r in _csv.DictReader(f))
+    except (OSError, ValueError):
+        return False
+
+
 def _gated_barlist_response(path: Path, name: str) -> Any:
     import csv as _csv
     import io as _io
@@ -2010,6 +2022,13 @@ def create_app(
             # Served through the fabrication gate: a job written before the gate
             # existed cannot hand out a cut length its own reason tokens restrict.
             return _gated_barlist_response(p, name)
+        if name == "barlist_interactive.html" and _barlist_has_restricted_cut(Path(row["out_dir"]) / "barlist.csv"):
+            # The HTML is rendered from the rows as written; a job from before the gate
+            # would show a restricted cut there. It cannot be gated after the fact.
+            raise HTTPException(status_code=409, detail=(
+                "This job's interactive barlist was generated before the fabrication gate and shows "
+                "cut lengths that are now restricted. Re-run the job, or use barlist.csv, the XLSX or "
+                "the PDF export, which are gated."))
         return FileResponse(str(p), filename=name)
 
     # ── Rendered page image (for the evidence-linked review view) ────────────
