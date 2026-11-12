@@ -212,3 +212,86 @@ def test_http_email_upload_and_attachment_download(monkeypatch, tmp_path):
         assert c.get(f"{base}/{oid}/attachments/0", headers=bearer("user_a")).status_code == 403
         bad = {"file": ("x.eml", b"no headers here", "message/rfc822")}
         assert c.post(f"{base}/email", files=bad, headers=bearer("user_b")).status_code == 400
+
+
+# ── safety guarantees (2026-11-11 PR review) ──────────────────────────────────
+
+def test_stored_originals_cannot_be_altered(store):
+    import sqlite3
+    o = store.intake_email(EDITOR, _eml(attachments=[("scan.pdf", "application/pdf", _pdf(None))]),
+                           today=TODAY)
+    c = sqlite3.connect(store.db_path)
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="read-only"):
+            c.execute("UPDATE fd_attachments SET data=? WHERE order_id=?", (b"x", o["order_id"]))
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("change", [
+    {"source": {"raw_text": "rewritten"}},
+    {"source": {"attachments": []}},
+    {"customer": {"name": "X"}, "source": {"subject": "changed"}},
+])
+def test_received_email_is_not_editable_through_review(store, change):
+    o = store.intake_email(EDITOR, _eml(), today=TODAY)
+    before = store.get(o["order_id"])["draft"]["source"]
+    with pytest.raises(FrontDeskError, match="Not editable"):
+        store.edit(EDITOR, o["order_id"], o["version"], change)
+    assert store.get(o["order_id"])["draft"]["source"] == before
+
+
+def test_nothing_outbound_exists():
+    """No route sends, replies or submits, and the package imports no
+    network or mail client (the Pinnacle module is a formatter only)."""
+    import ast
+    import pathlib
+    from src.frontdesk.api import PREFIX, build_router
+    paths = [r.path for r in build_router(FrontDeskStore.__new__(FrontDeskStore)).routes]
+    assert all(p.startswith(PREFIX) for p in paths)
+    assert not [p for p in paths if any(w in p.lower() for w in ("send", "reply", "submit", "email/reply"))]
+    banned = {"smtplib", "requests", "httpx", "urllib", "socket", "aiohttp", "http.client", "boto3"}
+    for f in pathlib.Path("src/frontdesk").glob("*.py"):
+        tree = ast.parse(f.read_text())
+        mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module} | \
+               {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        hit = {m for m in mods if m.split(".")[0] in {b.split(".")[0] for b in banned}}
+        assert not hit, (f.name, hit)
+
+
+def test_http_attachment_access_is_staff_and_role_only(monkeypatch, tmp_path):
+    """Only Vista staff with a Front Desk role reach intake or the stored
+    originals; a staff account without a role, a customer and an anonymous
+    caller are all refused, and a wrong index is a 404, not another file."""
+    from tests.pro_auth_support import bearer, secured_client
+    base = "/api/v1/admin/frontdesk/orders"
+    eml = _eml(HEADER_BODY, attachments=[("order.pdf", "application/pdf", _pdf(ITEMS))])
+    with secured_client(monkeypatch, tmp_path, CNSTRUCT_FRONTDESK_ENABLED="1",
+                        CNSTRUCT_ADMIN_IDS="admin_d,user_b,staff_c",
+                        CNSTRUCT_FRONTDESK_APPROVER_IDS="admin_d",
+                        CNSTRUCT_FRONTDESK_EDITOR_IDS="user_b") as c:
+        r = c.post(f"{base}/email", files={"file": ("o.eml", eml, "message/rfc822")},
+                   headers=bearer("user_b"))
+        oid = r.json()["order_id"]
+        url = f"{base}/{oid}/attachments/0"
+        assert c.get(url).status_code == 401                              # anonymous
+        assert c.get(url, headers=bearer("user_a")).status_code == 403    # customer
+        assert c.get(url, headers=bearer("staff_c")).status_code == 403   # staff, no role
+        assert c.post(f"{base}/email", files={"file": ("o.eml", eml, "message/rfc822")},
+                      headers=bearer("staff_c")).status_code == 403
+        assert c.get(url, headers=bearer("admin_d")).status_code == 200   # approver
+        assert c.get(f"{base}/{oid}/attachments/7", headers=bearer("admin_d")).status_code == 404
+        assert c.get(f"{base}/fd_nope/attachments/0", headers=bearer("admin_d")).status_code == 404
+        # nothing in the API can overwrite an original: no PUT/PATCH/DELETE on it
+        for m in ("put", "patch", "delete"):
+            assert getattr(c, m)(url, headers=bearer("admin_d")).status_code == 405
+
+
+def test_email_routes_absent_when_the_flag_is_off(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    with secured_client(monkeypatch, tmp_path) as c:      # CNSTRUCT_FRONTDESK_ENABLED unset
+        files = {"file": ("o.eml", _eml(), "message/rfc822")}
+        assert c.post("/api/v1/admin/frontdesk/orders/email", files=files,
+                      headers=bearer("admin_d")).status_code == 404
+        assert c.get("/api/v1/admin/frontdesk/orders/x/attachments/0",
+                     headers=bearer("admin_d")).status_code == 404

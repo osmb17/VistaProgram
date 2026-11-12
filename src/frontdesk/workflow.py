@@ -144,6 +144,10 @@ class FrontDeskStore:
                     data BLOB NOT NULL,
                     PRIMARY KEY (order_id, idx)
                 );
+                -- the original files are evidence: written once at intake,
+                -- never changed (deletion is left to the retention runbook)
+                CREATE TRIGGER IF NOT EXISTS fd_attachments_no_update BEFORE UPDATE ON fd_attachments
+                    BEGIN SELECT RAISE(ABORT, 'attachments are read-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_update BEFORE UPDATE ON fd_audit
                     BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_audit_no_delete BEFORE DELETE ON fd_audit
