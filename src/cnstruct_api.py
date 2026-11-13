@@ -1940,9 +1940,22 @@ def create_app(
         pages: str = Form(""),
         extract: bool = Form(True),
     ) -> JobOut:
+        _principal = pro_auth.require_user_principal(request)
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="No filename provided")
+        job = await _create_pdf_job(_principal, request, file.filename, file, model=model, ocr=ocr,
+                                    pages=pages, extract=extract, owner_source="upload")
+        return _job_to_out(job)
+
+    async def _create_pdf_job(_principal, request: Request, filename: str, file_or_bytes: Any, *,
+                              model: Optional[str], ocr: bool, pages: str, extract: bool,
+                              owner_source: str) -> Dict[str, Any]:
+        """The one PRO upload path: rate limit, paid gate (only when
+        ``extract``), model whitelist, PDF validation, job row, queue.
+        Used by /jobs/upload and by Front Desk "Send to PRO Takeoff"
+        (always ``extract=False``: render only, no model call)."""
         # ── Rate limiting ─────────────────────────────────────────────────────
         _max_uploads_per_hour = int(os.getenv("CNSTRUCT_MAX_UPLOADS_PER_HOUR", "20"))
-        _principal = pro_auth.require_user_principal(request)
         _client_ip = (f"user:{_principal.user_id}" if _principal.kind == "user"
                       else pro_auth.client_ip(request))
         if not _check_upload_rate_limit(_client_ip, _max_uploads_per_hour):
@@ -1967,16 +1980,14 @@ def create_app(
         _max_mb = int(os.getenv("CNSTRUCT_MAX_UPLOAD_MB", "50"))
         _max_pages = int(os.getenv("CNSTRUCT_MAX_PAGES_PER_JOB", "200"))
 
-        if not file.filename:
-            raise HTTPException(status_code=400, detail="No filename provided")
-
         # Sanitize filename before any path construction (item 5)
-        safe_name = _sanitize_filename(file.filename)
+        safe_name = _sanitize_filename(filename)
         if not safe_name.lower().endswith(".pdf"):
             raise HTTPException(status_code=400, detail="Only PDF files are supported (.pdf extension required)")
 
         # Read entire upload into memory for validation before writing to disk
-        content = await file.read()
+        content = (bytes(file_or_bytes) if isinstance(file_or_bytes, (bytes, bytearray))
+                   else await file_or_bytes.read())
 
         # Size check
         if len(content) > _max_mb * 1024 * 1024:
@@ -2036,7 +2047,7 @@ def create_app(
             ocr=ocr,
             pages=page_list,
             owner_id=_principal.user_id if _principal.kind == "user" else None,
-            owner_source="upload",
+            owner_source=owner_source,
         )
 
         try:
@@ -2061,7 +2072,7 @@ def create_app(
         fresh = store.get_job(job_id)
         if not fresh:
             raise HTTPException(status_code=500, detail="Job created but metadata read failed")
-        return _job_to_out(fresh)
+        return fresh
 
     @app.post("/api/v1/jobs/{job_id}/extract", response_model=JobOut)
     def extract_job(job_id: str) -> JobOut:
@@ -3530,8 +3541,19 @@ def create_app(
         from .frontdesk.api import build_router, default_db_path
         from .frontdesk.workflow import FrontDeskStore
         from .frontdesk import gmail_ingest as _fd_gmail
+        from .frontdesk.pro_takeoff import ProJobs as _FdProJobs
         _fd_store = FrontDeskStore(default_db_path(db_path))
-        app.include_router(build_router(_fd_store))
+
+        async def _fd_pro_create(principal, request, filename, data):
+            # PRO's own upload path, render only: never a paid model call.
+            return await _create_pdf_job(principal, request, filename, data, model=None, ocr=False,
+                                         pages="", extract=False, owner_source="frontdesk")
+
+        def _fd_pro_get(job_id):
+            row = store.get_job(job_id)
+            return None if not row else {**_job_to_out(row).model_dump(), "pdf_path": row.get("pdf_path")}
+
+        app.include_router(build_router(_fd_store, _FdProJobs(create=_fd_pro_create, get=_fd_pro_get)))
         # Daily verified owner-only backup of frontdesk.db (counts-only logs,
         # never deletes). Exists only while Front Desk is enabled.
         _fd_backup.start(default_db_path(db_path))

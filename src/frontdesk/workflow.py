@@ -48,6 +48,7 @@ ROLE_EDITOR = "editor"
 ROLE_APPROVER = "approver"
 MAX_RAW_TEXT = 200_000
 LOCK_TIMEOUT_S = 5.0
+PRO_PENDING_STALE_S = 10 * 60   # a Send-to-PRO claim older than this is a crashed attempt
 
 _OPEN = (OrderStatus.EXTRACTED, OrderStatus.NEEDS_REVIEW)
 _ACTIVE_FOR_DUP = ("extracted", "needs_review", "approved", "ready_for_entry")
@@ -200,6 +201,40 @@ class FrontDeskStore:
                     BEGIN SELECT RAISE(ABORT, 'sources are read-only'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_sources_no_delete BEFORE DELETE ON fd_sources
                     BEGIN SELECT RAISE(ABORT, 'sources are read-only'); END;
+            """)
+            # Send to PRO Takeoff: the permanent link between an order (RFQ),
+            # one of its original attachments and the PRO job made from it.
+            # A row starts "pending" (claimed before the upload, so a double
+            # click cannot make two jobs) and ends "linked" (the PRO job's
+            # input matched the attachment's SHA-256) or "failed". Finished
+            # rows are never changed or deleted; failed ones stay as history.
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_pro_links (
+                    link_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    attachment_idx INTEGER NOT NULL,
+                    attachment_sha256 TEXT NOT NULL,
+                    filename TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('pending','linked','failed')),
+                    pro_job_id TEXT,
+                    pro_input_sha256 TEXT,
+                    requested_by TEXT NOT NULL,
+                    requested_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    failure TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active
+                    ON fd_pro_links(order_id, attachment_idx) WHERE status IN ('pending','linked');
+                CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_job
+                    ON fd_pro_links(pro_job_id) WHERE pro_job_id IS NOT NULL;
+                CREATE TRIGGER IF NOT EXISTS fd_pro_links_final BEFORE UPDATE ON fd_pro_links
+                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
+                      OR NEW.order_id <> OLD.order_id OR NEW.attachment_idx <> OLD.attachment_idx
+                      OR NEW.attachment_sha256 <> OLD.attachment_sha256
+                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
+                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_pro_links_no_delete BEFORE DELETE ON fd_pro_links
+                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
             """)
             # attachments of added sources: additive, NULL = the order's first source
             if "source_id" not in {r[1] for r in conn.execute("PRAGMA table_info(fd_attachments)")}:
@@ -602,6 +637,105 @@ class FrontDeskStore:
             if s_["source_id"] == source_id:
                 return s_
         raise NotFound("No such source.")
+
+    # ── Send to PRO Takeoff (link table; the upload itself is pro_takeoff.py) ─
+    @staticmethod
+    def _link_out(r: sqlite3.Row) -> Dict[str, Any]:
+        return {k: r[k] for k in ("link_id", "order_id", "attachment_idx", "attachment_sha256", "filename",
+                                  "status", "pro_job_id", "pro_input_sha256", "requested_by",
+                                  "requested_at", "finished_at", "failure")}
+
+    def pro_links(self, order_id: str) -> List[Dict[str, Any]]:
+        """Every Send-to-PRO attempt on this order, oldest first."""
+        with self._conn() as c:
+            self._row(c, order_id)
+            rows = c.execute("SELECT * FROM fd_pro_links WHERE order_id=? ORDER BY requested_at, rowid",
+                             (order_id,)).fetchall()
+        return [self._link_out(r) for r in rows]
+
+    def claim_pro_takeoff(self, actor: Actor, order_id: str, index: int, *,
+                          stale_after_s: float = PRO_PENDING_STALE_S) -> Dict[str, Any]:
+        """Reserve one attachment for a PRO upload, before the upload starts.
+
+        Returns ``{"link": ..., "existing": True}`` when the attachment is
+        already linked (a repeat click opens the same job), or a new pending
+        link plus the original bytes (``"data"``). A second claim while one
+        is pending is refused (409) unless the pending one is older than
+        ``stale_after_s`` (a crashed attempt), which is closed as failed."""
+        actor.require(ROLE_EDITOR, "Sending to PRO")
+        if not actor.is_human:
+            raise Forbidden("Sending to PRO must be started by a signed-in person.")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            if row["status"] == OrderStatus.REJECTED.value:
+                raise Conflict("A rejected order cannot be sent to PRO.")
+            a = c.execute("SELECT filename, sha256, data FROM fd_attachments WHERE order_id=? AND idx=?",
+                          (order_id, int(index))).fetchone()
+            if a is None:
+                raise NotFound("No such attachment.")
+            data = bytes(a["data"])
+            if hashlib.sha256(data).hexdigest() != a["sha256"]:
+                # the stored original no longer matches its intake hash
+                raise Conflict("The stored attachment does not match its recorded SHA-256; not sent.")
+            if data[:4] != b"%PDF":
+                raise FrontDeskError("Only PDF drawings can be sent to PRO Takeoff.")
+            cur = c.execute("SELECT * FROM fd_pro_links WHERE order_id=? AND attachment_idx=? "
+                            "AND status IN ('pending','linked')", (order_id, int(index))).fetchone()
+            ts = now_iso()
+            if cur is not None and cur["status"] == "linked":
+                return {"link": self._link_out(cur), "existing": True}
+            if cur is not None:
+                from datetime import datetime
+                age = (datetime.fromisoformat(ts) - datetime.fromisoformat(cur["requested_at"])).total_seconds()
+                if age < stale_after_s:
+                    raise Conflict("This drawing is already being sent to PRO; reload in a moment.")
+                c.execute("UPDATE fd_pro_links SET status='failed', finished_at=?, failure=? WHERE link_id=?",
+                          (ts, "abandoned: the earlier attempt did not finish", cur["link_id"]))
+                self._audit(c, order_id, actor, "pro_takeoff_failed", row["status"], row["status"],
+                            {"link_id": cur["link_id"], "attachment_index": int(index),
+                             "failure": "abandoned"})
+            link_id = "pl_" + uuid.uuid4().hex[:16]
+            c.execute("INSERT INTO fd_pro_links(link_id,order_id,attachment_idx,attachment_sha256,filename,"
+                      "status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)",
+                      (link_id, order_id, int(index), a["sha256"], a["filename"], "pending",
+                       actor.user_id, ts))
+            self._audit(c, order_id, actor, "pro_takeoff_requested", row["status"], row["status"],
+                        {"link_id": link_id, "attachment_index": int(index),
+                         "attachment_sha256": a["sha256"], "extract": False})
+            link = self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
+                                            (link_id,)).fetchone())
+        return {"link": link, "existing": False, "data": data}
+
+    def finish_pro_takeoff(self, actor: Actor, link_id: str, *, pro_job_id: Optional[str],
+                           pro_input_sha256: Optional[str], failure: Optional[str] = None) -> Dict[str, Any]:
+        """Close a pending link. It becomes ``linked`` only when the PRO job's
+        input file hashes to the attachment's SHA-256; any other outcome is
+        ``failed`` (kept, with the PRO job id when one was made)."""
+        with self._conn(write=True) as c:
+            r = c.execute("SELECT * FROM fd_pro_links WHERE link_id=?", (link_id,)).fetchone()
+            if r is None:
+                raise NotFound("No such PRO link.")
+            if r["status"] != "pending":
+                raise Conflict("This PRO link is already final.")
+            order = self._row(c, r["order_id"])
+            ok = (failure is None and bool(pro_job_id)
+                  and pro_input_sha256 is not None and pro_input_sha256 == r["attachment_sha256"])
+            if failure is None and not ok:
+                failure = ("sha256_mismatch: the PRO job input does not match the attachment"
+                           if pro_job_id else "no PRO job was created")
+            ts = now_iso()
+            c.execute("UPDATE fd_pro_links SET status=?, pro_job_id=?, pro_input_sha256=?, finished_at=?, "
+                      "failure=? WHERE link_id=?",
+                      ("linked" if ok else "failed", pro_job_id, pro_input_sha256, ts,
+                       None if ok else failure, link_id))
+            self._audit(c, r["order_id"], actor, "pro_takeoff_linked" if ok else "pro_takeoff_failed",
+                        order["status"], order["status"],
+                        {"link_id": link_id, "attachment_index": r["attachment_idx"],
+                         "pro_job_id": pro_job_id, "attachment_sha256": r["attachment_sha256"],
+                         "pro_input_sha256": pro_input_sha256, "sha256_match": ok, "extract": False,
+                         **({} if ok else {"failure": failure})})
+            return self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
+                                            (link_id,)).fetchone())
 
     # ── human edits ──────────────────────────────────────────────────────────
     EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions",

@@ -143,7 +143,15 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
                 if hashlib.sha256(blob).hexdigest() != sha:
                     in_mismatched += 1
             inbound[f"{box}#{pid}"] = sha
+    # Send to PRO Takeoff links (order, attachment, PRO job): digests only.
+    pro_links: Dict[str, str] = {}
+    if "fd_pro_links" in tables:
+        for lid, oid, idx, sha, status, job in conn.execute(
+                "SELECT link_id, order_id, attachment_idx, attachment_sha256, status, pro_job_id "
+                "FROM fd_pro_links"):
+            pro_links[lid] = hashlib.sha256(f"{oid}\0{idx}\0{sha}\0{status}\0{job}".encode()).hexdigest()
     return {"integrity": integrity, "schema_ok": schema_ok, "orders": orders,
+            "pro_links": pro_links,
             "statuses": statuses, "audit": audit, "attachments": attachments,
             "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
             "sources": sources, "sources_mismatched": src_mismatched,
@@ -170,7 +178,9 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "inbound": len(info.get("inbound", {})),
             "inbound_bytes": info.get("inbound_bytes", 0),
             "inbound_mismatched": info.get("inbound_mismatched", 0),
-            "inbound_sha256": _digest(f"{k}={v}" for k, v in info.get("inbound", {}).items())}
+            "inbound_sha256": _digest(f"{k}={v}" for k, v in info.get("inbound", {}).items()),
+            "pro_links": len(info.get("pro_links", {})),
+            "pro_links_sha256": _digest(f"{k}={v}" for k, v in info.get("pro_links", {}).items())}
 
 
 def healthy(c: Dict[str, Any]) -> bool:
