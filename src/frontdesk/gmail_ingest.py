@@ -216,7 +216,7 @@ def google_account_notice(raw: bytes) -> bool:
     return any(m.group(1).lower() == domain for m in _DKIM_PASS.finditer(top))
 
 
-def poll_once(store: FrontDeskStore, client: GmailReadOnly, page_reader=None) -> Dict[str, Any]:
+def poll_once(store: FrontDeskStore, client: GmailReadOnly, auto_read: bool = False) -> Dict[str, Any]:
     """One pass over the inbox. Counts-only report; never raises for one bad message."""
     rep: Dict[str, Any] = {"status": "ok", "listed": 0, "new_drafts": 0, "added_to_existing": 0,
                            "duplicates": 0, "skipped": 0, "failed": 0}
@@ -266,15 +266,16 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly, page_reader=None) ->
             else:
                 made = store.intake_email(INGEST_ACTOR, raw, inbound=inbound)
                 rep["new_drafts"] += 1
-                if page_reader is not None:
-                    # Read the new draft's attachments (suggestions only). A
-                    # failed read never loses the draft; it is just counted.
+                if auto_read:
+                    # Queue an AI read of the new draft's PDFs. Only a NEW
+                    # draft gets here: a duplicate message, a thread reply and
+                    # a skipped notice never queue one. The poller itself makes
+                    # no model call; the reader thread does, within the budget.
                     try:
-                        page_call, model = page_reader()
-                        store.read_attachments(INGEST_ACTOR, made["order_id"], page_call, model)
-                        rep["attachments_read"] = rep.get("attachments_read", 0) + 1
-                    except Exception:
-                        rep["attachment_read_failed"] = rep.get("attachment_read_failed", 0) + 1
+                        store.enqueue_read(INGEST_ACTOR, made["order_id"], "auto")
+                        rep["reads_queued"] = rep.get("reads_queued", 0) + 1
+                    except FrontDeskError:
+                        pass                           # no PDF attachment: nothing to read
         except Conflict:
             rep["duplicates"] += 1
         except FrontDeskError:
@@ -295,7 +296,7 @@ def _log(rep: Dict[str, Any]) -> None:
 
 
 def start(store: FrontDeskStore, *, env=os.environ, http: Http = _urllib_http,
-          stop: Optional[threading.Event] = None, page_reader=None) -> Optional[threading.Thread]:
+          stop: Optional[threading.Event] = None, auto_read: bool = False) -> Optional[threading.Thread]:
     """Start the poller when configured; None when off or refused."""
     try:
         cfg = GmailConfig.from_env(env)
@@ -311,7 +312,7 @@ def start(store: FrontDeskStore, *, env=os.environ, http: Http = _urllib_http,
         wait = 5.0
         while not stop.wait(wait):
             try:
-                _log(poll_once(store, client, page_reader))
+                _log(poll_once(store, client, auto_read))
             except GmailRefused as exc:
                 log.error("frontdesk gmail ingestion stopped: %s", exc)
                 return                           # wrong scope: stop for good

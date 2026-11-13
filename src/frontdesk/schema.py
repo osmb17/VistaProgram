@@ -159,6 +159,9 @@ class OrderDraft:
     # (attachment_reader.normalize): suggestions with their page, never
     # approved data. Not editable.
     attachment_readings: List[Dict[str, Any]] = field(default_factory=list)
+    # Outcome of the latest AI read (read_jobs.py): its state, which pages
+    # were read, which were NOT and why, and what it cost. Not editable.
+    ai_read: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         def enc(v: Any) -> Any:
@@ -214,7 +217,7 @@ class OrderDraft:
         top = {"source", "customer", "contact", "project", "fulfillment", "items",
                "special_instructions", "provenance", "request_type",
                "forward_chain", "unread_callouts", "requested_counts",
-               "attachment_readings"}
+               "attachment_readings", "ai_read"}
         if d.get("request_type") not in REQUEST_TYPES:
             raise ValueError("request_type must be rfq, order or null")
         extra = set(d) - top
@@ -246,6 +249,7 @@ class OrderDraft:
             unread_callouts=callouts,
             requested_counts=counts,
             attachment_readings=[dict(x) for x in readings],
+            ai_read=dict(d.get("ai_read") or {}) if isinstance(d.get("ai_read") or {}, dict) else {},
         )
 
 

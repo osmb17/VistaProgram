@@ -93,6 +93,12 @@ class SourceIn(BaseModel):
     subject: Optional[str] = Field(default=None, max_length=300)
 
 
+class AiReadIn(BaseModel):
+    confirmed: bool = False
+    force: bool = False
+    pages: Optional[Dict[str, List[int]]] = None
+
+
 class ApproveIn(BaseModel):
     expected_version: int
     acknowledged: List[str] = Field(default_factory=list)
@@ -109,7 +115,7 @@ class VersionIn(BaseModel):
 
 
 def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
-                 page_reader=None) -> APIRouter:
+                 page_reader=None, ai_model: Optional[str] = None) -> APIRouter:
     """``pro`` connects Send to PRO Takeoff to PRO's upload path; without it
     (tests, tools) those routes answer 503."""
     r = APIRouter(prefix=PREFIX)
@@ -232,18 +238,46 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
         return {"link": _link_view(res["link"]), "existing": res["existing"]}
 
-    @r.post("/orders/{order_id}/read-attachments")
-    def read_attachments(order_id: str, request: Request):
-        """Read this draft's PDF attachments with the AI page reader and store
-        what each page says as unapproved suggestions. Started by a signed-in
-        person; ``page_reader`` is None (503) unless the server enables it."""
+    def _selection(pages: Optional[Dict[str, List[int]]]) -> Optional[Dict[int, List[int]]]:
+        if not pages:
+            return None
+        try:
+            sel = {int(k): [int(x) for x in v] for k, v in pages.items() if v}
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="pages must map an attachment number to page numbers") from None
+        if any(x < 1 for v in sel.values() for x in v) or sum(len(v) for v in sel.values()) > 40:
+            raise HTTPException(status_code=400, detail="Choose valid page numbers (at most 40).")
+        return sel or None
+
+    @r.get("/orders/{order_id}/ai-read")
+    def ai_read_status(order_id: str, request: Request, force: bool = False):
+        """The latest AI read of this draft (queued / reading / completed /
+        needs_review / failed) and what a new read would do and roughly cost.
+        No model call is made here."""
+        actor_for(request)
+        return {"enabled": page_reader is not None,
+                "job": call(store.latest_read_job, order_id),
+                "estimate": call(store.read_estimate, order_id, ai_model, force=force)}
+
+    @r.post("/orders/{order_id}/ai-read")
+    def ai_read_start(order_id: str, body: AiReadIn, request: Request):
+        """Queue an AI read (or "Read again" with ``force``, or chosen
+        ``pages``). Started by a signed-in person who has seen the estimate
+        (``confirmed``); refused when today's budget is used up. The read
+        itself runs in the background."""
         actor = actor_for(request)
         if not actor.is_human:
-            raise HTTPException(status_code=403, detail="Reading attachments must be started by a signed-in person.")
+            raise HTTPException(status_code=403, detail="An AI read must be started by a signed-in person.")
         if page_reader is None:
             raise HTTPException(status_code=503, detail="The AI page reader is not enabled on this server.")
-        page_call, model = page_reader()
-        return call(store.read_attachments, actor, order_id, page_call, model)
+        if not body.confirmed:
+            raise HTTPException(status_code=400, detail="Confirm the estimated cost before starting.")
+        sel = _selection(body.pages)
+        est = call(store.read_estimate, order_id, ai_model, force=body.force, selection=sel)
+        if est["pages_to_read"] and not est["budget"]["pages_affordable"]:
+            raise HTTPException(status_code=409, detail=(
+                f"Today's AI budget (${est['budget']['daily_usd']:.2f}) is used up. Try again tomorrow."))
+        return call(store.enqueue_read, actor, order_id, "manual", force=body.force, selection=sel)
 
     @r.get("/orders/{order_id}/pinnacle-dry-run")
     def dry_run(order_id: str, request: Request):

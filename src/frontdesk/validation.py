@@ -285,7 +285,23 @@ def reading_issues(draft: OrderDraft) -> List[Issue]:
     flag per page. It is a reading aid: unverified until a person checks it
     against the original."""
     out: List[Issue] = []
+    ai = getattr(draft, "ai_read", None) or {}
+    for sk in ai.get("pages_not_read") or []:
+        pages = ", ".join(str(x) for x in sk.get("pages") or []) or "all"
+        out.append(_r("ai_pages_not_read", f'ai_read.pages_not_read[{sk.get("attachment_index")}]',
+                      f'{sk.get("filename")}: page(s) {pages} were NOT read by the AI ({sk.get("reason")}). '
+                      f"Open the file, or choose those pages and read again."))
+    for fp in ai.get("failed_pages") or []:
+        out.append(_r("ai_page_failed", f'ai_read.failed_pages[{fp.get("attachment_index")}:{fp.get("page")}]',
+                      f'{fp.get("filename")} page {fp.get("page")} could not be read by the AI. '
+                      f"Read again to retry, or open the file."))
     for r in getattr(draft, "attachment_readings", None) or []:
+        if r.get("reduced_resolution"):
+            w, h = (r.get("sheet_in") or [None, None])[:2]
+            out.append(_r("ai_large_sheet", f'attachment_readings[{r.get("attachment_index")}:{r.get("page")}]',
+                          f'{r.get("attachment")} page {r.get("page")} is a large drawing sheet ({w} x {h} in). '
+                          f"The AI saw it scaled down, so small text and dimensions may be missing or wrong. "
+                          f"Check the sheet itself, or use Send to PRO Takeoff."))
         text = reading_text(r)
         if not text:
             continue

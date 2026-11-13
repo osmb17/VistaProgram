@@ -273,42 +273,100 @@ def pro_page_call(model: Optional[str] = None) -> Tuple[PageCall, str]:
     return call, name
 
 
-def read_pdf(filename: str, data: bytes, call: PageCall, model: Optional[str], usage: Usage,
-             max_pages: int = READ_MAX_PAGES) -> List[Dict[str, Any]]:
-    """Read the first pages of one PDF. One model call per page; a page that
-    fails is recorded in ``usage`` and skipped, never guessed."""
-    from PIL import Image
-    from ..llm_claude import _try_extract_first_json_object
-    pages, n = page_reads(data, max_pages)
-    out: List[Dict[str, Any]] = []
+LARGE_SHEET_IN = 24.0         # longer side; a D-size drawing is 36-42 in
+PROMPT_VERSION = "v1"
+SCAN_MAX_PAGES = 40
+
+
+def page_info(data: bytes, max_scan: int = SCAN_MAX_PAGES) -> Tuple[int, List[Dict[str, Any]]]:
+    """(page count, per-page facts for the first ``max_scan`` pages): text
+    layer (no OCR, so this is cheap), sheet size in inches, whether the page
+    carries an image. Used to choose which pages are worth reading."""
     doc = _open(data)
+    out: List[Dict[str, Any]] = []
     try:
-        for p in pages:
-            pm = doc[p.number - 1].get_pixmap(dpi=READ_DPI)
-            img = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
-            prompt = (PROMPT.replace("__FILENAME__", filename).replace("__PAGE__", str(p.number))
-                      .replace("__PAGES__", str(n)).replace("__PAGE_TEXT__", (p.text or "(none)")[:6000]))
-            try:
-                res = call(prompt, img)
-            except Exception as exc:
-                usage.failed += 1
-                usage.notes.append(f"{filename} p{p.number}: {type(exc).__name__}")
-                continue
-            usage.calls += 1
-            if not res:
-                usage.failed += 1
-                continue
-            usage.input_tokens += int(res.get("input_tokens") or 0)
-            usage.output_tokens += int(res.get("output_tokens") or 0)
-            parsed = _try_extract_first_json_object(str(res.get("text") or ""))
-            if not isinstance(parsed, dict):
-                usage.failed += 1
-                usage.notes.append(f"{filename} p{p.number}: answer was not JSON")
-                continue
-            method = "vision+" + (p.method if p.method != "none" else "image")
-            out.append(normalize(parsed, filename, p.number, n, method, model))
+        n = doc.page_count
+        for i in range(min(n, max_scan)):
+            pg = doc[i]
+            out.append({"number": i + 1, "text": str(pg.get_text("text") or "").strip(),
+                        "width_in": round(pg.rect.width / 72.0, 1), "height_in": round(pg.rect.height / 72.0, 1),
+                        "has_images": bool(pg.get_images())})
     finally:
         doc.close()
+    return n, out
+
+
+def read_page(filename: str, data: bytes, number: int, call: PageCall, model: Optional[str],
+              usage: Usage) -> Optional[Dict[str, Any]]:
+    """Read ONE page (1-based) of a PDF with the page reader. Returns the
+    normalized reading, or None when the call failed or the answer was not
+    usable (counted in ``usage``; nothing is guessed).
+
+    A large drawing sheet is still read, but the model sees it scaled down to
+    one image, so small text can be lost: the reading is marked
+    ``reduced_resolution`` and the reviewer is told to check the sheet."""
+    from PIL import Image
+    from ..llm_claude import _try_extract_first_json_object
+    doc = _open(data)
+    try:
+        n = doc.page_count
+        if not 1 <= number <= n:
+            usage.failed += 1
+            usage.notes.append(f"{filename} p{number}: no such page")
+            return None
+        pg = doc[number - 1]
+        text = str(pg.get_text("text") or "").strip()
+        method = "text" if text else "image"
+        w_in, h_in = pg.rect.width / 72.0, pg.rect.height / 72.0
+        large = max(w_in, h_in) > LARGE_SHEET_IN
+        dpi = READ_DPI if not large else max(60, int(4000 / max(w_in, h_in)))
+        pm = pg.get_pixmap(dpi=dpi)
+        img = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
+        if not text and not large:
+            try:                                           # OCR is only a hint for the model
+                from ..ingest import ocr_words_for_page
+                with tempfile.TemporaryDirectory() as tmp:
+                    png = Path(tmp) / "p.png"
+                    pg.get_pixmap(dpi=OCR_DPI).save(str(png))
+                    text, _conf = _lines_from_words(ocr_words_for_page(png))
+                    method = "ocr" if text.strip() else "image"
+            except Exception:
+                text = ""
+    finally:
+        doc.close()
+    prompt = (PROMPT.replace("__FILENAME__", filename).replace("__PAGE__", str(number))
+              .replace("__PAGES__", str(n)).replace("__PAGE_TEXT__", (text or "(none)")[:6000]))
+    try:
+        res = call(prompt, img)
+    except Exception as exc:
+        usage.failed += 1
+        usage.notes.append(f"{filename} p{number}: {type(exc).__name__}")
+        return None
+    usage.calls += 1
+    if not res:
+        usage.failed += 1
+        usage.notes.append(f"{filename} p{number}: no answer")
+        return None
+    usage.input_tokens += int(res.get("input_tokens") or 0)
+    usage.output_tokens += int(res.get("output_tokens") or 0)
+    parsed = _try_extract_first_json_object(str(res.get("text") or ""))
+    if not isinstance(parsed, dict):
+        usage.failed += 1
+        usage.notes.append(f"{filename} p{number}: answer was not JSON")
+        return None
+    out = normalize(parsed, filename, number, n, "vision+" + method, model)
+    out["sheet_in"] = [round(w_in, 1), round(h_in, 1)]
+    out["reduced_resolution"] = bool(large)
+    out["tokens"] = [int(res.get("input_tokens") or 0), int(res.get("output_tokens") or 0)]
+    return out
+
+
+def read_pdf(filename: str, data: bytes, call: PageCall, model: Optional[str], usage: Usage,
+             max_pages: int = READ_MAX_PAGES) -> List[Dict[str, Any]]:
+    """Read the first ``max_pages`` pages of one PDF (see ``read_page``)."""
+    n, _info = page_info(data, max_pages)
+    out = [r for r in (read_page(filename, data, k, call, model, usage)
+                       for k in range(1, min(n, max_pages) + 1)) if r is not None]
     if n > max_pages:
         usage.notes.append(f"{filename}: first {max_pages} of {n} pages read")
     return out

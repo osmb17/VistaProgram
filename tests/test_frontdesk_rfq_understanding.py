@@ -298,36 +298,3 @@ def test_normalize_drops_everything_it_does_not_know():
     assert d.attachment_readings[0]["attachment"] == "f.pdf"
     with pytest.raises(ValueError):
         OrderDraft.from_dict({"source": {"kind": "email"}, "attachment_readings": ["x"]})
-
-
-# ── HTTP: off unless the server enables it; a person starts it ───────────────
-
-def _client(store, monkeypatch, page_reader, user="u_owner"):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from src import pro_auth
-    monkeypatch.setenv("CNSTRUCT_FRONTDESK_APPROVER_IDS", "u_owner")
-    app = FastAPI()
-    app.include_router(build_router(store, None, page_reader=page_reader))
-    kind = "service" if user == "service" else "user"
-    monkeypatch.setattr(pro_auth, "require_user_principal",
-                        lambda request: pro_auth.Principal(kind=kind, user_id=None if kind == "service" else user))
-    monkeypatch.setattr(pro_auth, "principal_of", lambda request: pro_auth.Principal(
-        kind=kind, user_id=None if kind == "service" else user), raising=False)
-    return TestClient(app)
-
-
-def test_route_is_off_by_default_and_reads_when_enabled(store, monkeypatch):
-    o = rfq_no_customer(store)
-    url = f"/api/v1/admin/frontdesk/orders/{o['order_id']}/read-attachments"
-    try:
-        off = _client(store, monkeypatch, None)
-        r = off.post(url)
-    except Exception as exc:                                         # auth wiring differs: covered at store level
-        pytest.skip(f"router auth not patchable here: {type(exc).__name__}")
-    if r.status_code in (401, 403):
-        pytest.skip("router auth not patchable here")
-    assert r.status_code == 503
-    on = _client(store, monkeypatch, lambda: (fake_reader()[0], "fake-model"))
-    r = on.post(url)
-    assert r.status_code == 200 and r.json()["draft"]["attachment_readings"][0]["page"] == 1

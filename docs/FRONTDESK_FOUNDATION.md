@@ -376,7 +376,27 @@ Counts and per-assembly quantities are separate everywhere (`requested_counts` v
 `reinforcement[].qty` with `per`). Nothing is multiplied, no item is created from a drawing, and no
 total is computed.
 
-`CNSTRUCT_FRONTDESK_AI_READ`: unset = off (route answers 503); `manual` = a signed-in person starts a
-read per draft (`POST /orders/{id}/read-attachments`); `auto` = also read each new draft the Gmail
-poller creates. Limits: 3 pages per attachment, 8 pages per order. The audit event `attachments_read`
-records page and token counts only.
+### Automatic reading: jobs, budget, dedup (`read_jobs.py`)
+
+`CNSTRUCT_FRONTDESK_AI_READ`: unset = off (start route answers 503); `manual` = a signed-in person
+starts a read per draft; `auto` = each NEW draft the Gmail poller creates is also queued. A background
+thread does the reading; the poller itself never calls the model, and a duplicate message, a thread
+reply or a skipped Google notice never queues a read.
+
+- **Pages:** at most 8 per draft. Pages are ranked from free signals (text layer, file name, sheet size):
+  RFQ forms, cage detail sheets, bar schedules and pages with bar callouts first. Pages not chosen are
+  stored in `ai_read.pages_not_read` with the reason and flagged (`ai_pages_not_read`); a person can
+  choose pages and read again. Only the first 40 pages of a file are examined.
+- **Budget:** `CNSTRUCT_FRONTDESK_AI_DAILY_USD` (default 3.00), checked before any page is sent, using
+  `CNSTRUCT_FRONTDESK_AI_EST_PAGE_USD` (default 0.10). Actual cost is recorded per job from token counts
+  (`..._USD_PER_MTOK_IN` / `_OUT`, default 4 / 20). Over budget, pages stay unread and are flagged.
+- **Dedup:** one stored reading per (attachment SHA-256, page, reading configuration) in `fd_page_reads`.
+  The same file in another email, or a retry, reuses it at no cost; "Read again" (`force`) does not.
+- **States** (`fd_read_jobs`): queued, reading, completed, needs_review, failed. One queued or running
+  read per draft. A read interrupted by a restart is closed as failed at startup; its finished pages stay
+  stored, so a retry pays only for the rest.
+- **Large sheets** (longer side over 24 in): read scaled down to one image, marked `reduced_resolution`
+  and flagged (`ai_large_sheet`) so the reviewer checks the sheet or uses Send to PRO Takeoff.
+- **Routes:** `GET /orders/{id}/ai-read` (latest job, plan, estimated cost, today's budget; no model
+  call) and `POST /orders/{id}/ai-read` (`confirmed`, optional `force` and `pages`).
+- Audit events `ai_read_queued` and `attachments_read` record counts, tokens and cost only.
