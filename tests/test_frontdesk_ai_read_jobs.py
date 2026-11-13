@@ -323,3 +323,27 @@ def test_a_closed_draft_or_one_without_pdfs_is_not_read(store):
     store.reject(APPROVER, o["order_id"], o["version"], "synthetic")
     with pytest.raises(Conflict):
         store.enqueue_read(EDITOR, o["order_id"], "manual")
+
+
+# ── restart and backup ───────────────────────────────────────────────────────
+
+def test_spend_and_stored_readings_survive_a_restart_and_are_in_the_backup(store, tmp_path):
+    from src.frontdesk import backup as fb
+    db = tmp_path / "frontdesk.db"
+    before = fb.summary(db)
+    assert before["read_jobs"] == 0 and before["page_reads"] == 0
+    o = order(store, [("cage.pdf", pdf(["4 cages total\n6 #5"]))])
+    r = Reader(tokens=(10000, 4500))
+    store.read_attachments(EDITOR, o["order_id"], r, "fake-model", today=TODAY)
+    again = FrontDeskStore(db)                                        # a new process opens the same file
+    assert again.ai_spend_today() == pytest.approx(0.13)             # today's budget use is not forgotten
+    b = rj.Budget(daily_usd=0.15, est_page_usd=0.10)
+    assert b.pages_affordable(again.ai_spend_today()) == 0
+    again.read_attachments(EDITOR, o["order_id"], r, "fake-model", today=TODAY)
+    assert r.calls == 1                                               # the stored reading is still there
+    after = fb.summary(db)
+    assert after["read_jobs"] == 2 and after["page_reads"] == 1 and after["read_cost_usd"] == pytest.approx(0.13)
+    assert after["read_jobs_sha256"] != before["read_jobs_sha256"] and fb.healthy(after)
+    copy = fb.summary(fb.backup(db, tmp_path / "bk"))                # the backup file carries both tables
+    assert copy["page_reads"] == 1 and copy["read_jobs_sha256"] == after["read_jobs_sha256"]
+    assert copy["page_reads_sha256"] == after["page_reads_sha256"]

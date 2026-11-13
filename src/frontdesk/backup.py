@@ -150,8 +150,21 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
                 "SELECT link_id, order_id, attachment_idx, attachment_sha256, status, pro_job_id "
                 "FROM fd_pro_links"):
             pro_links[lid] = hashlib.sha256(f"{oid}\0{idx}\0{sha}\0{status}\0{job}".encode()).hexdigest()
+    # AI page reading: read jobs (state and cost: today's budget is computed
+    # from them) and stored page readings. Digests only, no page content.
+    read_jobs: Dict[str, str] = {}
+    read_cost = 0.0
+    if "fd_read_jobs" in tables:
+        for jid, oid, status, cost in conn.execute("SELECT job_id, order_id, status, cost_usd FROM fd_read_jobs"):
+            read_jobs[jid] = hashlib.sha256(f"{oid}\0{status}\0{cost}".encode()).hexdigest()
+            read_cost += float(cost or 0.0)
+    page_reads: Dict[str, str] = {}
+    if "fd_page_reads" in tables:
+        for key, reading in conn.execute("SELECT cache_key, reading_json FROM fd_page_reads"):
+            page_reads[key] = hashlib.sha256(str(reading).encode()).hexdigest()
     return {"integrity": integrity, "schema_ok": schema_ok, "orders": orders,
-            "pro_links": pro_links,
+            "pro_links": pro_links, "read_jobs": read_jobs, "read_cost_usd": round(read_cost, 4),
+            "page_reads": page_reads,
             "statuses": statuses, "audit": audit, "attachments": attachments,
             "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
             "sources": sources, "sources_mismatched": src_mismatched,
@@ -180,7 +193,12 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "inbound_mismatched": info.get("inbound_mismatched", 0),
             "inbound_sha256": _digest(f"{k}={v}" for k, v in info.get("inbound", {}).items()),
             "pro_links": len(info.get("pro_links", {})),
-            "pro_links_sha256": _digest(f"{k}={v}" for k, v in info.get("pro_links", {}).items())}
+            "pro_links_sha256": _digest(f"{k}={v}" for k, v in info.get("pro_links", {}).items()),
+            "read_jobs": len(info.get("read_jobs", {})),
+            "read_jobs_sha256": _digest(f"{k}={v}" for k, v in info.get("read_jobs", {}).items()),
+            "read_cost_usd": info.get("read_cost_usd", 0.0),
+            "page_reads": len(info.get("page_reads", {})),
+            "page_reads_sha256": _digest(f"{k}={v}" for k, v in info.get("page_reads", {}).items())}
 
 
 def healthy(c: Dict[str, Any]) -> bool:
