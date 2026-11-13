@@ -31,7 +31,9 @@ def _p(rings, **kw):
     p = {"cage_depth": "10'-0\"", "hole_diameter": "2'-0\"",
          "vertical_bars": [{"bar_size": "#5", "verbatim": "(8) #5 VERT. REINF."}],
          "rings": [{"bar_size": "#3", "verbatim": r} for r in rings],
-         "cover_notes": ['3" CLR']}
+         "cover_notes": ['3" CLR'],
+         # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+         "top_clear": '3" CLR', "bottom_clear": '3" CLR'}
     p.update(kw)
     return p
 

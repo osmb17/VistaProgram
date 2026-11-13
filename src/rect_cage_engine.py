@@ -138,6 +138,8 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     # set each dimension, and whether it may govern. CONFLICT values are
     # dropped here (a required one refuses); provisional markups run flagged.
     from src.dimension_authority import apply_authority
+    from src.cage_engine import accepted_end_clearances, apply_accepted_clearance
+    accepted_clear = accepted_end_clearances(dims)
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     if missing:
@@ -166,6 +168,10 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                 "affects": list(affects),
                                 "why": f"{field}={pv['value']!r} supplied as {pv['class']}"
                                        + (f" ({pv['evidence']})" if pv.get("evidence") else "")})
+            continue
+        if field not in inputs and field in accepted_clear and field not in governing \
+                and str(prov_in.get(field) or "").upper() != UNRESOLVED:
+            apply_accepted_clearance(field, accepted_clear[field], inputs, provenance, assumptions, affects)
             continue
         if field not in inputs:
             if str(prov_in.get(field) or "").upper() == UNRESOLVED and field not in governing:

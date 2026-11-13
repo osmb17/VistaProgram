@@ -88,6 +88,8 @@ def test_rect_printed_hook_without_a_length_withholds_the_straight_row():
 def test_rect_negated_hook_runs_straight_as_before(verbatim):
     p = copy.deepcopy(AGHS)
     p["longitudinal_bars"][0]["verbatim"] = verbatim
+    # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+    p["top_clear"], p["bottom_clear"] = "3\"", "3\""
     vert = _rows(_rect(p), "#4")[0]
     assert vert["classic_engine_row"]["row"]["shape"] == "Str"
     assert _token(vert) is None
@@ -181,10 +183,13 @@ def test_circular_spiral_plus_hoops(order):
 
 
 def test_circular_second_vertical_size():
-    out = _circ({"vertical_bars": [{"bar_size": "#8", "verbatim": "(8) #8 VERT"},
-                                   {"bar_size": "#6", "verbatim": "(8) #6 VERT ALTERNATE"}],
-                 "rings": [{"bar_size": "#4", "spacing": "12in", "verbatim": "#4 TIES @ 12\" O.C."}],
-                 "lap": "LAP 1'-6\"", "notes": []})
+    params = {"vertical_bars": [{"bar_size": "#8", "verbatim": "(8) #8 VERT"},
+                                {"bar_size": "#6", "verbatim": "(8) #6 VERT ALTERNATE"}],
+              "rings": [{"bar_size": "#4", "spacing": "12in", "verbatim": "#4 TIES @ 12\" O.C."}],
+              "lap": "LAP 1'-6\"", "notes": []}
+    # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+    out = solve_circular_cage({**CIRC_BASE, "top_clear_in": 3.0, "bot_clear_in": 3.0,
+                               **_cage_extras(copy.deepcopy(params))})
     alt = _rows(out, "#6")
     assert len(alt) == 1 and alt[0]["quantity"] == 8 and _token(alt[0]) == FAMILY
     assert _token(_rows(out, "#8")[0]) is None

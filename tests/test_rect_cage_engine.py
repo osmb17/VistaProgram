@@ -96,10 +96,15 @@ def test_explicit_end_clears_reach_the_engine():
 
 
 def test_missing_end_clears_without_a_referenced_detail_are_company_standard():
+    """The class is unchanged. The expected cut changed from "4-9" to withheld on 2026-11-12
+    (owner-approved policy): a longitudinal cut built on a default end clearance is not released
+    until a reviewer approves the clearance value; 4-9 stays as the estimate."""
     p = dict(G07_PARAMS, notes=[])
     v = _routed(p)["S600"]
     assert v.classic_engine_row["provenance"]["top_clear_in"]["class"] == "COMPANY_STANDARD"
-    assert "company_standard: top_clear_in" in v.needs_review_reason and v.cut_length_final == "4-9"
+    assert "company_standard: top_clear_in" in v.needs_review_reason
+    assert not v.cut_length_final and v.estimated_cut_length == "4-9"
+    assert "shop_default_not_on_drawing" in v.needs_review_reason
 
 
 def test_unmodelled_top_band_is_unresolved_not_forced():

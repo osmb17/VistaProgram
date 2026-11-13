@@ -275,10 +275,16 @@ def test_routed_g06_with_drawing_clearances_is_exact_9_7():
     assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 12.0, 23.0, 12.0)
 
 
-def test_routed_g06_without_clearances_keeps_flagged_defaults():
+def test_routed_g06_without_clearances_withholds_the_default_length():
+    """Was `..._keeps_flagged_defaults` and expected cut_length_final == "9-6".
+    2026-11-12 policy (owner-approved): a vertical cut built on an end clearance the drawing does
+    not state is withheld until a reviewer approves the clearance value. Recorded reads had
+    released 9-6 and 10-6 on the 3" default where the verified bar is 9-7. The defaults are still
+    labelled COMPANY_STANDARD and flagged; the 9-6 is kept as the estimate only."""
     by = _routed(_G06_PARAMS)
     v = by["S400"]
-    assert v.cut_length_final == "9-6"            # 3"/3" engine defaults
+    assert not v.cut_length_final and v.estimated_cut_length == "9-6"            # 3"/3" engine defaults
+    assert "shop_default_not_on_drawing" in v.needs_review_reason
     prov = v.classic_engine_row["provenance"]
     assert prov["top_clear_in"]["class"] == "COMPANY_STANDARD" and prov["top_clear_in"]["assumed"]
     assert v.needs_review and "top_clear_in" in v.needs_review_reason and "bot_clear_in" in v.needs_review_reason

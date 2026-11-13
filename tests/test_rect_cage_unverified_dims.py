@@ -100,14 +100,33 @@ def test_markup_length_alone_withholds_verticals_not_ties():
 
 # ── unchanged behaviour ──────────────────────────────────────────────────────────
 
-def test_design_dimensions_and_a_silent_drawing_keep_cut_lengths():
-    by = _routed(dict(NO_DETAIL, cage_length=DESIGN))
+STATED_CLEARS = {"top_clear": "3\"", "bottom_clear": "3\""}        # end clearances printed on the drawing
+
+
+def test_design_dimensions_with_stated_clearances_keep_cut_lengths():
+    """Was `..._and_a_silent_drawing_keep_cut_lengths`. Since 2026-11-12 (owner-approved policy) a
+    drawing silent on the END CLEARANCES no longer releases the longitudinal cut (next test), so the
+    'nothing is withheld' case now states them. Everything else about it is unchanged."""
+    by = _routed(dict(NO_DETAIL, cage_length=DESIGN, **STATED_CLEARS))
     assert not _withheld(by["S600"]) and not _withheld(by["400"])
     assert by["S600"].cut_length_final == "4-9" and by["400"].cut_length_final == "8-8"
 
 
+def test_a_drawing_silent_on_the_end_clearances_withholds_the_longs_only():
+    """New expectation for the superseded half of the test above: the 3" default end clearances
+    are a term of the longitudinal length, so that cut is withheld; the tie (section, cover, ear)
+    does not use them and keeps its cut."""
+    by = _routed(dict(NO_DETAIL, cage_length=DESIGN))
+    assert _withheld(by["S600"])["token"] == "shop_default_not_on_drawing"
+    assert not by["S600"].cut_length_final and by["S600"].estimated_cut_length == "4-9"
+    assert not _withheld(by["400"]) and by["400"].cut_length_final == "8-8"
+
+
 def test_legacy_inputs_without_authority_keep_cut_lengths():
-    by = _routed(NO_DETAIL)                                                        # plain "5'-3\"" string
+    """Legacy plain-string inputs still run. Stated end clearances added 2026-11-12: without them
+    the longitudinal cut is now withheld by the default-clearance policy, which is not what this
+    test is about."""
+    by = _routed(dict(NO_DETAIL, **STATED_CLEARS))                                 # plain "5'-3\"" string
     assert by["S600"].cut_length_final == "4-9" and by["400"].cut_length_final == "8-8"
 
 
@@ -121,6 +140,8 @@ def test_tie_chart_label_alone_does_not_withhold():
 def test_a_detailer_accepted_markup_releases_the_verticals():
     dims = {"section_width_in": 30, "section_depth_in": 30, "cage_length_ft": 5.25, "long_bar_size": "#6",
             "long_count": 12, "tie_bar_size": "#4", "tie_spacing_in": 12, "has_confinement_zone": 1,
+            # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+            "top_clear_in": 3.0, "bot_clear_in": 3.0,
             "_authority": {"cage_length_ft": {"authority": "MARKUP", "source_ref": "red arrow"}},
             "_accepted": {"cage_length_ft": {"value": 5.25, "accepted_by": "detailer W.M."}}}
     rows = {r["bar_marks"][0]: r for r in solve_rectangular_cage(dims)}
@@ -130,7 +151,8 @@ def test_a_detailer_accepted_markup_releases_the_verticals():
 def test_a_stated_cover_the_engine_cannot_use_withholds_the_ties():
     # 6" side cover is outside the engine's range: the bridge drops it and marks it
     # UNRESOLVED; the 3" default that runs instead must not reach the shop.
-    by = _routed(dict(NO_DETAIL, cage_length=DESIGN, side_cover="6\""))
+    # end clearances stated (2026-11-12): a silent drawing now withholds the vertical cut under the default-clearance policy, which is not what this test is about
+    by = _routed(dict(NO_DETAIL, cage_length=DESIGN, side_cover="6\"", **STATED_CLEARS))
     w = _withheld(by["400"])
     assert w.get("token") == UNVERIFIED_DIMENSION_TOKEN and w["field"] == "cover_in"
     assert by["400"].cut_length_final is None and by["400"].quantity == "7"
