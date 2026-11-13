@@ -108,7 +108,8 @@ class VersionIn(BaseModel):
     expected_version: int
 
 
-def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None) -> APIRouter:
+def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
+                 page_reader=None) -> APIRouter:
     """``pro`` connects Send to PRO Takeoff to PRO's upload path; without it
     (tests, tools) those routes answer 503."""
     r = APIRouter(prefix=PREFIX)
@@ -230,6 +231,19 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None) -> APIR
         except FrontDeskError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
         return {"link": _link_view(res["link"]), "existing": res["existing"]}
+
+    @r.post("/orders/{order_id}/read-attachments")
+    def read_attachments(order_id: str, request: Request):
+        """Read this draft's PDF attachments with the AI page reader and store
+        what each page says as unapproved suggestions. Started by a signed-in
+        person; ``page_reader`` is None (503) unless the server enables it."""
+        actor = actor_for(request)
+        if not actor.is_human:
+            raise HTTPException(status_code=403, detail="Reading attachments must be started by a signed-in person.")
+        if page_reader is None:
+            raise HTTPException(status_code=503, detail="The AI page reader is not enabled on this server.")
+        page_call, model = page_reader()
+        return call(store.read_attachments, actor, order_id, page_call, model)
 
     @r.get("/orders/{order_id}/pinnacle-dry-run")
     def dry_run(order_id: str, request: Request):

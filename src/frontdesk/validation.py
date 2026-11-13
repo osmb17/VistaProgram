@@ -177,6 +177,7 @@ def validate_order(draft: OrderDraft, today: Optional[date] = None) -> List[Issu
     out.extend(validate_items(draft.items))
     out.extend(attachment_issues(draft))
     out.extend(forward_issues(draft))
+    out.extend(rfq_fact_issues(draft))
     if getattr(draft, "request_type", None) is None:
         out.append(_r("request_type_unknown", "request_type",
                       "Not clear whether this is a quote request (RFQ) or an order; set the type."))
@@ -192,6 +193,11 @@ def attachment_issues(draft: OrderDraft) -> List[Issue]:
     reviewer acknowledges it once they have looked."""
     out: List[Issue] = []
     for a in draft.source.attachments:
+        if a.read_status == "ocr":
+            name = a.filename or f"attachment #{a.index}"
+            out.append(_r("attachment_ocr", f"source.attachments[{a.index}]",
+                          f"{name} is a scan: {a.read_note}. Its text is shown for reference and was "
+                          f"not used to fill any field."))
         if a.read_status in ("not_read", "unsupported"):
             name = a.filename or f"attachment #{a.index}"
             why = f" ({a.read_note})" if a.read_note else ""
@@ -236,6 +242,105 @@ def forward_issues(draft: OrderDraft) -> List[Issue]:
                       f"{name}: {len(lines)} rebar callout(s) look like drawing notes, not order lines "
                       f"(no quantity or length, or a spacing): {shown}. Not added as items; an "
                       f"estimator must take them off."))
+    return out
+
+
+def reading_text(r: Dict) -> str:
+    """One page reading as a reviewer reads it. Quantities stay per assembly;
+    nothing is multiplied."""
+    bits: List[str] = []
+    if r.get("summary"):
+        bits.append(str(r["summary"]))
+    who = [f'{p.get("role")}: {p.get("name")}' + (f' ({p.get("phone")})' if p.get("phone") else "")
+           for p in r.get("parties") or [] if p.get("name")]
+    if who:
+        bits.append("Names: " + "; ".join(who) + ".")
+    proj = r.get("project") or {}
+    pj = [f"{k} {proj[k]}" for k in ("name", "number", "site") if proj.get(k)]
+    if pj:
+        bits.append("Project: " + ", ".join(pj) + ".")
+    for a in r.get("assemblies") or []:
+        head = (f'{a.get("count")} x ' if a.get("count") else "count not stated: ") + (a.get("name") or "assembly")
+        per = [x for x in a.get("reinforcement") or [] if x.get("text")]
+        each = "; ".join(x["text"] + ("" if x.get("per") == "assembly" else f' [{x.get("per")}]') for x in per[:8])
+        more = f" (+{len(per) - 8} more)" if len(per) > 8 else ""
+        bits.append(f"Asks for {head}." + (f" Per one (not multiplied): {each}{more}." if each else ""))
+    if r.get("printed_totals"):
+        bits.append("Totals printed on the page (not checked): "
+                    + "; ".join(x["text"] for x in r["printed_totals"][:6]) + ".")
+    dl = r.get("delivery") or {}
+    dv = [str(dl[k]) for k in ("method", "address", "date") if dl.get(k)]
+    if dv:
+        bits.append("Delivery: " + ", ".join(dv) + ".")
+    if r.get("unreadable"):
+        bits.append("Could not read: " + "; ".join(
+            x["what"] + (f' ({x["where"]})' if x.get("where") else "") for x in r["unreadable"][:6]) + ".")
+    if r.get("conflicts"):
+        bits.append("Conflicts: " + "; ".join(x["text"] for x in r["conflicts"][:4]) + ".")
+    return " ".join(bits)
+
+
+def reading_issues(draft: OrderDraft) -> List[Issue]:
+    """What each attachment page says (AI page reader), shown as a review
+    flag per page. It is a reading aid: unverified until a person checks it
+    against the original."""
+    out: List[Issue] = []
+    for r in getattr(draft, "attachment_readings", None) or []:
+        text = reading_text(r)
+        if not text:
+            continue
+        out.append(_r("attachment_reading", f'attachment_readings[{r.get("attachment_index")}:{r.get("page")}]',
+                      f'{r.get("attachment")} page {r.get("page")} of {r.get("pages")} '
+                      f'(AI reading, unverified): {text}'))
+    return out
+
+
+def rfq_fact_issues(draft: OrderDraft) -> List[Issue]:
+    """Values read from a signature, an attached sheet or a sentence are
+    suggestions: each is shown with the line it came from and stays a
+    review flag until a person confirms or edits it."""
+    out: List[Issue] = []
+    prov = draft.provenance
+    cp = prov.get("customer.name")
+    if cp is not None and cp.method in ("signature", "attachment", "ai") and draft.customer.name:
+        src = {"signature": "the sender's signature", "attachment": "an attached sheet",
+               "ai": "an attachment by the AI page reader"}[cp.method]
+        out.append(_r("customer_unconfirmed", "customer.name",
+                      f'Customer "{draft.customer.name}" was read from {src} ({cp.evidence}). '
+                      f"Confirm it is the company to quote."))
+    pp = prov.get("contact.phone")
+    if pp is not None and pp.method == "signature" and draft.contact.phone:
+        out.append(_r("phone_unconfirmed", "contact.phone",
+                      f'Phone {draft.contact.phone} was read from the signature ("{pp.evidence}"). '
+                      f"Fax numbers are skipped; confirm it is the right line."))
+    sp = prov.get("project.site_address")
+    if sp is not None and sp.method == "parsed" and draft.project.site_address:
+        out.append(_r("site_address_unconfirmed", "project.site_address",
+                      f"Job site read from the email: {draft.project.site_address}. "
+                      f"It was not set as a delivery address."))
+    for path, label in (("project.job_name", "Job name"), ("project.job_number", "Job number"),
+                        ("project.site_address", "Job site")):
+        fp = prov.get(path)
+        val = getattr(draft.project, path.split(".")[1], None)
+        if fp is not None and fp.method == "ai" and val:
+            out.append(_r("ai_suggestion_unconfirmed", path,
+                          f'{label} "{val}" is a suggestion from the AI page reader ({fp.evidence}). Confirm it.'))
+    out.extend(reading_issues(draft))
+    counts = getattr(draft, "requested_counts", None) or []
+    if counts:
+        parts = [f'{c.get("count")} {c.get("what")} ({c.get("where")}: "{c.get("evidence")}")' for c in counts]
+        distinct = sorted({c.get("count") for c in counts}, key=lambda x: int(x or 0))
+        clash = (f" More than one count is stated ({', '.join(str(d) for d in distinct)}); "
+                 f"confirm which applies." if len(distinct) > 1 else "")
+        out.append(_r("requested_count_unconfirmed", "requested_counts",
+                      "Requested: " + "; ".join(parts) + "." + clash +
+                      " Bar quantities on a drawing are per assembly and were not multiplied; "
+                      "confirm the count before extending quantities."))
+    elif (getattr(draft, "request_type", None) == "rfq" and not draft.items
+          and draft.source.attachments):
+        out.append(_r("requested_count_missing", "requested_counts",
+                      "No number of cages or pieces is stated in the email or in readable attachment "
+                      "text. Read it from the drawings or ask the customer."))
     return out
 
 

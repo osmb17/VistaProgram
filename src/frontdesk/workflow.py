@@ -109,6 +109,44 @@ def _secure_file(path: Path) -> None:
     os.chmod(path, 0o600)
 
 
+def apply_readings(draft: OrderDraft) -> List[str]:
+    """Offer page readings as suggestions for EMPTY order fields only. Each
+    is recorded with method "ai" and the page it came from, so validation
+    flags it until a person confirms or edits it. A value a person typed, or
+    one read from the email itself, is never replaced. Returns the field
+    paths that received a suggestion."""
+    applied: List[str] = []
+    prov = draft.provenance
+
+    def src(r: Dict[str, Any], ev: Optional[str]) -> str:
+        return f'{r.get("attachment")} p{r.get("page")}: "{ev}"' if ev else f'{r.get("attachment")} p{r.get("page")}'
+
+    for r in draft.attachment_readings:
+        if draft.customer.name is None:
+            p = next((p for p in r.get("parties") or [] if p.get("role") in ("customer", "contractor")
+                      and p.get("name")), None)
+            if p:
+                draft.customer.name = p["name"]
+                prov["customer.name"] = FieldProvenance("ai", src(r, p.get("evidence") or p["name"]), 0.5)
+                applied.append("customer.name")
+        proj = r.get("project") or {}
+        for key, path in (("name", "job_name"), ("number", "job_number"), ("site", "site_address")):
+            if proj.get(key) and getattr(draft.project, path) is None:
+                setattr(draft.project, path, proj[key])
+                prov[f"project.{path}"] = FieldProvenance("ai", src(r, proj.get("evidence") or proj[key]), 0.5)
+                applied.append(f"project.{path}")
+        for a in r.get("assemblies") or []:
+            if a.get("count") and a.get("name"):
+                where = f'{r.get("attachment")} p{r.get("page")} (AI reading)'
+                rec = {"count": str(a["count"]), "what": a["name"], "where": where,
+                       "evidence": a.get("count_evidence") or a["name"]}
+                if not any(c.get("where") == where and c.get("count") == rec["count"]
+                           and c.get("what") == rec["what"] for c in draft.requested_counts):
+                    draft.requested_counts.append(rec)
+                    applied.append("requested_counts")
+    return applied
+
+
 class FrontDeskStore:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -440,7 +478,8 @@ class FrontDeskStore:
         atts = [SourceAttachment(index=a.index, filename=a.filename, content_type=a.content_type,
                                  size_bytes=len(a.data), sha256=a.sha256,
                                  read_status=a.read_status, read_note=a.read_note,
-                                 text_chars=len(a.text) if a.text else 0)
+                                 text_chars=len(a.text) if a.text else 0,
+                                 text_excerpt=(a.text.strip()[:1500] if a.text and a.text.strip() else None))
                 for a in em.attachments]
         from .email_intake import header_date_iso
         source = OrderSource(kind=SourceKind.EMAIL, source_ref=em.message_id,
@@ -736,6 +775,66 @@ class FrontDeskStore:
                          **({} if ok else {"failure": failure})})
             return self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
                                             (link_id,)).fetchone())
+
+    # ── reading attachments (page reader; see attachment_reader.py) ──────────
+    def read_attachments(self, actor: Actor, order_id: str, call, model: Optional[str], *,
+                         max_pages_total: int = 8, today: Optional[date] = None) -> Dict[str, Any]:
+        """Read this order's PDF attachments page by page and store what each
+        page says as suggestions (``attachment_readings``), with empty order
+        fields filled only as flagged, unconfirmed suggestions. The original
+        files are not changed; nothing is approved, sent or multiplied.
+
+        ``call`` is the page reader (prompt, image) -> answer; the model calls
+        happen before the write transaction, so a slow read never holds the
+        database."""
+        from . import attachment_reader as ar
+        actor.require(ROLE_EDITOR, "Reading attachments")
+        with self._conn() as c:
+            row = self._row(c, order_id)
+            version = row["version"]
+            if OrderStatus(row["status"]) not in _OPEN:
+                raise Conflict("Attachments are read while the draft is still open for review.")
+            files = [(r["idx"], r["filename"], bytes(r["data"])) for r in c.execute(
+                "SELECT idx, filename, data FROM fd_attachments WHERE order_id=? ORDER BY idx", (order_id,))]
+        usage = ar.Usage()
+        readings: List[Dict[str, Any]] = []
+        left = max_pages_total
+        for idx, filename, data in files:
+            if left <= 0:
+                usage.notes.append("page limit for one order reached; remaining files not read")
+                break
+            if data[:4] != b"%PDF":
+                continue
+            name = filename or f"attachment-{idx}.pdf"
+            try:
+                got = ar.read_pdf(name, data, call, model, usage, max_pages=min(ar.READ_MAX_PAGES, left))
+            except Exception as exc:
+                usage.failed += 1
+                usage.notes.append(f"{name}: {type(exc).__name__}")
+                continue
+            for g in got:
+                g["attachment_index"] = idx
+            left -= max(1, len(got))
+            readings.extend(got)
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            status = OrderStatus(row["status"])
+            draft = OrderDraft.from_dict(json.loads(row["draft_json"]))
+            draft.attachment_readings = readings
+            applied = apply_readings(draft)
+            issues = self._validate(c, order_id, draft, today)
+            self._update(c, "UPDATE fd_orders SET version=version+1, draft_json=?, issues_json=?, updated_at=? "
+                         "WHERE order_id=? AND version=?",
+                         (json.dumps(draft.to_dict()), json.dumps([i.to_dict() for i in issues]), now_iso()),
+                         order_id, version)
+            self._audit(c, order_id, actor, "attachments_read", status.value, status.value,
+                        {"pages_read": len(readings), "model_calls": usage.calls, "failed": usage.failed,
+                         "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                         "model": model, "suggested_fields": applied, "notes": usage.notes[:10]})
+            out = self._out(self._row(c, order_id))
+        out["read_usage"] = {"pages_read": len(readings), "model_calls": usage.calls, "failed": usage.failed,
+                             "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+        return out
 
     # ── human edits ──────────────────────────────────────────────────────────
     EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions",

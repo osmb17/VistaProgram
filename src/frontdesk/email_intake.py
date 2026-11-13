@@ -47,7 +47,7 @@ class ParsedAttachment:
     content_type: str
     data: bytes
     sha256: str
-    read_status: str                 # "read" | "not_read" | "unsupported"
+    read_status: str                 # "read" | "ocr" | "not_read" | "unsupported"
     read_note: Optional[str] = None
     text: Optional[str] = None
 
@@ -88,6 +88,8 @@ class ParsedEmail:
         parts.append("")
         parts.append(self.body_text.strip())
         for a in self.attachments:
+            # OCR text ("ocr") is shown to the reviewer but never parsed into
+            # fields or items: a misread digit would look like a real quantity.
             if a.read_status == "read" and a.text and a.text.strip():
                 parts.append("")
                 parts.append(f"--- Attachment: {a.filename or f'#{a.index}'} ---")
@@ -121,7 +123,14 @@ def _pdf_text(data: bytes) -> tuple[Optional[str], str, Optional[str]]:
         doc.close()
     text = "\n".join(p for p in pages if p and p.strip())
     if not text.strip():
-        return None, "not_read", "PDF has no text layer (scanned or image only)"
+        from .attachment_reader import ocr_pdf
+        ocr_text, conf, why = ocr_pdf(data)
+        if ocr_text:
+            pct = f" (confidence {round(conf * 100)}%)" if conf is not None else ""
+            return ocr_text, "ocr", (f"scanned PDF read by OCR{pct}; characters may be misread, "
+                                     f"check against the original")
+        return None, "not_read", ("PDF has no text layer (scanned or image only)"
+                                  + (f"; {why}" if why else "; OCR found no text"))
     note = (f"first {MAX_PDF_PAGES} of {n} pages read" if n > MAX_PDF_PAGES else None)
     return text, "read", note
 

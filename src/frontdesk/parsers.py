@@ -17,6 +17,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
+from . import rfq_facts
 from .forwards import scan_forwards
 from .schema import (Contact, Customer, FieldProvenance, Fulfillment,
                      FulfillmentMethod, OrderDraft, OrderItem, OrderSource,
@@ -516,6 +517,8 @@ class TextOrderExtractor:
                         break                      # an empty form label ("Job No.:") sets nothing
                     if outside_original and path.startswith("contact."):
                         break                      # not the original sender's own details
+                    if path == "contact.phone":
+                        val = rfq_facts.clean(val)     # "805-555-0100 <(805)%20555-0100>" -> the number
                     if path == "special_instructions":
                         notes.append(val)
                     elif path == "contact.name":
@@ -531,6 +534,8 @@ class TextOrderExtractor:
             self._sentence_fulfillment(draft, body_lines)
         if fwd.is_forward:
             self._forward(draft, fwd, outer_from)
+        if source.kind == SourceKind.EMAIL:
+            self._rfq_facts(draft, lines, n_body, orig_start, orig_end, fwd)
         # RFQ vs order from the message itself, not attachment boilerplate
         # (an RFP form's terms mention purchase orders).
         rtype, ev = classify_request("\n".join(lines[:n_body]))
@@ -565,6 +570,61 @@ class TextOrderExtractor:
         if draft.contact.email is None and orig.get("email"):
             draft.contact.email = orig["email"]
             prov["contact.email"] = FieldProvenance("parsed", orig.get("evidence"), 0.8)
+
+    @staticmethod
+    def _rfq_facts(draft: OrderDraft, lines: List[str], n_body: int, orig_start: int, orig_end: int,
+                   fwd) -> None:
+        """Company, phone, job site and requested counts that the email states
+        outside labeled lines (signature, lines under "Project:", sentences)
+        or that an attached sheet states on a line of its own. Labeled values
+        already read are never replaced."""
+        prov = draft.provenance
+        if fwd.is_forward:
+            # only the customer's own message; unknown when the forward is ambiguous
+            own = lines[orig_start:orig_end] if (fwd.layers and not fwd.ambiguous) else []
+        else:
+            own = lines[:n_body]
+        msg = rfq_facts._visible(own)
+        sig_at = rfq_facts.signature_start(msg, draft.contact.name)
+        sig = [ln for ln in msg[sig_at:] if ln][:14] if sig_at is not None else []
+        text = msg[:sig_at] if sig_at is not None else msg
+        # attached sheets: (filename, lines)
+        sheets: List[Tuple[str, List[str]]] = []
+        for ln in lines[n_body:]:
+            dv = _ATTACH_DIVIDER.match(ln)
+            if dv:
+                sheets.append((dv.group(1), []))
+            elif sheets:
+                sheets[-1][1].append(ln)
+
+        if draft.customer.name is None:
+            comp = rfq_facts.signature_company(sig, draft.contact.name, draft.contact.email)
+            party = next(((f, p) for f, sl in sheets for p in [rfq_facts.sheet_party(sl)] if p), None)
+            if comp:
+                name, ev, conf = comp
+                if party and rfq_facts.same_company(name, party[1][0]):
+                    conf, ev = 0.9, f'{ev} | also "{party[1][1]}" on {party[0]}'
+                elif party:
+                    ev = f'{ev} | but {party[0]} says "{party[1][1]}"'
+                draft.customer.name = name
+                prov["customer.name"] = FieldProvenance("signature", ev, conf)
+            elif party:
+                draft.customer.name = party[1][0]
+                prov["customer.name"] = FieldProvenance("attachment", f'"{party[1][1]}" on {party[0]}', 0.6)
+        if draft.contact.phone is None:
+            ph = rfq_facts.signature_phone(sig)
+            if ph:
+                draft.contact.phone = ph[0]
+                prov["contact.phone"] = FieldProvenance("signature", ph[1], 0.7)
+        if draft.project.site_address is None:
+            site = rfq_facts.site_address(text)
+            if site:
+                draft.project.site_address = site[0]
+                prov["project.site_address"] = FieldProvenance("parsed", site[1], 0.8)
+        counts = rfq_facts.message_counts(text)
+        for fname, sl in sheets:
+            counts.extend(rfq_facts.sheet_counts(fname, sl))
+        draft.requested_counts = counts
 
     @staticmethod
     def _contact(draft: OrderDraft, value: str, line: str) -> None:

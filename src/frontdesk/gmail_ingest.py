@@ -216,7 +216,7 @@ def google_account_notice(raw: bytes) -> bool:
     return any(m.group(1).lower() == domain for m in _DKIM_PASS.finditer(top))
 
 
-def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
+def poll_once(store: FrontDeskStore, client: GmailReadOnly, page_reader=None) -> Dict[str, Any]:
     """One pass over the inbox. Counts-only report; never raises for one bad message."""
     rep: Dict[str, Any] = {"status": "ok", "listed": 0, "new_drafts": 0, "added_to_existing": 0,
                            "duplicates": 0, "skipped": 0, "failed": 0}
@@ -264,8 +264,17 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
                 store.add_source_eml(INGEST_ACTOR, existing, raw, inbound=inbound)
                 rep["added_to_existing"] += 1
             else:
-                store.intake_email(INGEST_ACTOR, raw, inbound=inbound)
+                made = store.intake_email(INGEST_ACTOR, raw, inbound=inbound)
                 rep["new_drafts"] += 1
+                if page_reader is not None:
+                    # Read the new draft's attachments (suggestions only). A
+                    # failed read never loses the draft; it is just counted.
+                    try:
+                        page_call, model = page_reader()
+                        store.read_attachments(INGEST_ACTOR, made["order_id"], page_call, model)
+                        rep["attachments_read"] = rep.get("attachments_read", 0) + 1
+                    except Exception:
+                        rep["attachment_read_failed"] = rep.get("attachment_read_failed", 0) + 1
         except Conflict:
             rep["duplicates"] += 1
         except FrontDeskError:
@@ -286,7 +295,7 @@ def _log(rep: Dict[str, Any]) -> None:
 
 
 def start(store: FrontDeskStore, *, env=os.environ, http: Http = _urllib_http,
-          stop: Optional[threading.Event] = None) -> Optional[threading.Thread]:
+          stop: Optional[threading.Event] = None, page_reader=None) -> Optional[threading.Thread]:
     """Start the poller when configured; None when off or refused."""
     try:
         cfg = GmailConfig.from_env(env)
@@ -302,7 +311,7 @@ def start(store: FrontDeskStore, *, env=os.environ, http: Http = _urllib_http,
         wait = 5.0
         while not stop.wait(wait):
             try:
-                _log(poll_once(store, client))
+                _log(poll_once(store, client, page_reader))
             except GmailRefused as exc:
                 log.error("frontdesk gmail ingestion stopped: %s", exc)
                 return                           # wrong scope: stop for good

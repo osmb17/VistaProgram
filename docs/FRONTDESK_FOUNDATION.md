@@ -354,3 +354,29 @@ Steel's Linux workstation, with a read-only/test company if available:
 Fill `HEADER_MAP`, `REQUIRED_HEADER`, `PROPOSED_SHAPES`, `PROPOSED_DIM_SLOTS`
 from that inspection, and keep any real-entry adapter behind a separate,
 explicitly approved change with its own kill switch.
+
+## Reading what an RFQ says (email facts, OCR, AI page reader)
+
+Front Desk reads three layers of an incoming RFQ. Every value is an unapproved suggestion with the
+line or page it came from, and stays a review flag until a person confirms or edits it.
+
+1. **The email itself** (`rfq_facts.py`, automatic, no model): the customer company from the original
+   sender's signature (only with a company suffix or a match to the sender's email domain), a signature
+   phone (cell first, never a fax), the job site written under a `Project:` line (kept as
+   `project.site_address`, never as a delivery address), and requested counts from sentences
+   ("11 rebar cages", "Bollard (7)") or from a line on an attached sheet ("11 cages total").
+2. **Scanned PDFs** (`attachment_reader.ocr_pdf`, automatic, free): a PDF with no text layer is read with
+   PRO's existing Tesseract OCR. Status `ocr`; the text is shown (`text_excerpt`) but never parsed into
+   fields or items.
+3. **AI page reader** (`attachment_reader.read_pdf`, off by default): each attachment page goes through
+   PRO's Claude client with a document-reading prompt and is stored in `attachment_readings`. Empty
+   fields may receive a suggestion (provenance method `ai`). No takeoff code is called.
+
+Counts and per-assembly quantities are separate everywhere (`requested_counts` vs. callouts /
+`reinforcement[].qty` with `per`). Nothing is multiplied, no item is created from a drawing, and no
+total is computed.
+
+`CNSTRUCT_FRONTDESK_AI_READ`: unset = off (route answers 503); `manual` = a signed-in person starts a
+read per draft (`POST /orders/{id}/read-attachments`); `auto` = also read each new draft the Gmail
+poller creates. Limits: 3 pages per attachment, 8 pages per order. The audit event `attachments_read`
+records page and token counts only.
