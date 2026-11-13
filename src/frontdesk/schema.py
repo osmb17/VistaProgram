@@ -52,7 +52,8 @@ class SourceAttachment:
     """One file that came with an email. The bytes are kept in the store
     (fd_attachments), not in the draft; this is what a reviewer sees.
 
-    ``read_status``: "read" (its text went into extraction), "not_read" (a
+    ``read_status``: "read" (its text went into extraction), "ocr" (a scan
+    read by OCR: shown, never parsed into fields), "not_read" (a
     file type we read, but no text came out, e.g. a scanned PDF) or
     "unsupported" (a type we do not read). Nothing is guessed from a file
     that was not read; it is flagged for the reviewer instead."""
@@ -64,6 +65,8 @@ class SourceAttachment:
     read_status: Optional[str] = None
     read_note: Optional[str] = None
     text_chars: Optional[int] = None
+    # The start of what the file says (text layer or OCR), for the reviewer.
+    text_excerpt: Optional[str] = None
 
 
 @dataclass
@@ -95,6 +98,9 @@ class Project:
     job_name: Optional[str] = None
     job_number: Optional[str] = None
     po_number: Optional[str] = None
+    # Where the work is, as the customer wrote it. Not a delivery address:
+    # that is fulfillment.address and is only set when delivery is asked for.
+    site_address: Optional[str] = None
 
 
 @dataclass
@@ -144,6 +150,18 @@ class OrderDraft:
     # no quantity or length, or a spacing such as "@ 12 o.c."). Shown to the
     # reviewer verbatim; never turned into items. Not editable.
     unread_callouts: List[Dict[str, Optional[str]]] = field(default_factory=list)
+    # How many assemblies the customer asks for ("11 rebar cages"), each with
+    # where it was read (the email, or an attachment) and the line it came
+    # from. A count is never multiplied into bar quantities and never becomes
+    # an item; the estimator confirms it. Not editable.
+    requested_counts: List[Dict[str, Optional[str]]] = field(default_factory=list)
+    # What each attachment page says, as read by the page reader
+    # (attachment_reader.normalize): suggestions with their page, never
+    # approved data. Not editable.
+    attachment_readings: List[Dict[str, Any]] = field(default_factory=list)
+    # Outcome of the latest AI read (read_jobs.py): its state, which pages
+    # were read, which were NOT and why, and what it cost. Not editable.
+    ai_read: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         def enc(v: Any) -> Any:
@@ -198,7 +216,8 @@ class OrderDraft:
                 for k, v in (d.get("provenance") or {}).items()}
         top = {"source", "customer", "contact", "project", "fulfillment", "items",
                "special_instructions", "provenance", "request_type",
-               "forward_chain", "unread_callouts"}
+               "forward_chain", "unread_callouts", "requested_counts",
+               "attachment_readings", "ai_read"}
         if d.get("request_type") not in REQUEST_TYPES:
             raise ValueError("request_type must be rfq, order or null")
         extra = set(d) - top
@@ -209,6 +228,10 @@ class OrderDraft:
         _check_type("Optional[str]", d.get("special_instructions"), "special_instructions")
         chain = _str_dicts(d.get("forward_chain"), "forward_chain")
         callouts = _str_dicts(d.get("unread_callouts"), "unread_callouts")
+        counts = _str_dicts(d.get("requested_counts"), "requested_counts")
+        readings = d.get("attachment_readings") or []
+        if not isinstance(readings, list) or not all(isinstance(x, dict) for x in readings):
+            raise ValueError("attachment_readings must be a list of records")
         source = build(OrderSource, src, "source")
         source.attachments = [build(SourceAttachment, a, f"source.attachments[{i}]")
                               for i, a in enumerate(atts)]
@@ -224,6 +247,9 @@ class OrderDraft:
             request_type=d.get("request_type"),
             forward_chain=chain,
             unread_callouts=callouts,
+            requested_counts=counts,
+            attachment_readings=[dict(x) for x in readings],
+            ai_read=dict(d.get("ai_read") or {}) if isinstance(d.get("ai_read") or {}, dict) else {},
         )
 
 

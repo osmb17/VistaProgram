@@ -354,3 +354,49 @@ Steel's Linux workstation, with a read-only/test company if available:
 Fill `HEADER_MAP`, `REQUIRED_HEADER`, `PROPOSED_SHAPES`, `PROPOSED_DIM_SLOTS`
 from that inspection, and keep any real-entry adapter behind a separate,
 explicitly approved change with its own kill switch.
+
+## Reading what an RFQ says (email facts, OCR, AI page reader)
+
+Front Desk reads three layers of an incoming RFQ. Every value is an unapproved suggestion with the
+line or page it came from, and stays a review flag until a person confirms or edits it.
+
+1. **The email itself** (`rfq_facts.py`, automatic, no model): the customer company from the original
+   sender's signature (only with a company suffix or a match to the sender's email domain), a signature
+   phone (cell first, never a fax), the job site written under a `Project:` line (kept as
+   `project.site_address`, never as a delivery address), and requested counts from sentences
+   ("11 rebar cages", "Bollard (7)") or from a line on an attached sheet ("11 cages total").
+2. **Scanned PDFs** (`attachment_reader.ocr_pdf`, automatic, free): a PDF with no text layer is read with
+   PRO's existing Tesseract OCR. Status `ocr`; the text is shown (`text_excerpt`) but never parsed into
+   fields or items.
+3. **AI page reader** (`attachment_reader.read_pdf`, off by default): each attachment page goes through
+   PRO's Claude client with a document-reading prompt and is stored in `attachment_readings`. Empty
+   fields may receive a suggestion (provenance method `ai`). No takeoff code is called.
+
+Counts and per-assembly quantities are separate everywhere (`requested_counts` vs. callouts /
+`reinforcement[].qty` with `per`). Nothing is multiplied, no item is created from a drawing, and no
+total is computed.
+
+### Automatic reading: jobs, budget, dedup (`read_jobs.py`)
+
+`CNSTRUCT_FRONTDESK_AI_READ`: unset = off (start route answers 503); `manual` = a signed-in person
+starts a read per draft; `auto` = each NEW draft the Gmail poller creates is also queued. A background
+thread does the reading; the poller itself never calls the model, and a duplicate message, a thread
+reply or a skipped Google notice never queues a read.
+
+- **Pages:** at most 8 per draft. Pages are ranked from free signals (text layer, file name, sheet size):
+  RFQ forms, cage detail sheets, bar schedules and pages with bar callouts first. Pages not chosen are
+  stored in `ai_read.pages_not_read` with the reason and flagged (`ai_pages_not_read`); a person can
+  choose pages and read again. Only the first 40 pages of a file are examined.
+- **Budget:** `CNSTRUCT_FRONTDESK_AI_DAILY_USD` (default 3.00), checked before any page is sent, using
+  `CNSTRUCT_FRONTDESK_AI_EST_PAGE_USD` (default 0.10). Actual cost is recorded per job from token counts
+  (`..._USD_PER_MTOK_IN` / `_OUT`, default 4 / 20). Over budget, pages stay unread and are flagged.
+- **Dedup:** one stored reading per (attachment SHA-256, page, reading configuration) in `fd_page_reads`.
+  The same file in another email, or a retry, reuses it at no cost; "Read again" (`force`) does not.
+- **States** (`fd_read_jobs`): queued, reading, completed, needs_review, failed. One queued or running
+  read per draft. A read interrupted by a restart is closed as failed at startup; its finished pages stay
+  stored, so a retry pays only for the rest.
+- **Large sheets** (longer side over 24 in): read scaled down to one image, marked `reduced_resolution`
+  and flagged (`ai_large_sheet`) so the reviewer checks the sheet or uses Send to PRO Takeoff.
+- **Routes:** `GET /orders/{id}/ai-read` (latest job, plan, estimated cost, today's budget; no model
+  call) and `POST /orders/{id}/ai-read` (`confirmed`, optional `force` and `pages`).
+- Audit events `ai_read_queued` and `attachments_read` record counts, tokens and cost only.

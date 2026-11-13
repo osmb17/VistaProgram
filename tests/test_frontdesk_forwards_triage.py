@@ -84,7 +84,8 @@ def test_forward_original_sender_is_the_contact_and_the_forwarder_is_recorded(st
     o = store.intake_email(EDITOR, eml(GMAIL_FWD), today=TODAY)
     d = o["draft"]
     assert (d["contact"]["name"], d["contact"]["email"]) == ("Orig Sender", "orig@contractor.example")
-    assert d["contact"]["phone"] is None                         # the forwarder's "Cell:" is not the customer's
+    assert d["contact"]["phone"] == "805.555.0100"               # the customer's own signature line,
+    assert d["contact"]["phone"] != "805-555-0199"               # never the forwarder's "Cell:"
     assert d["provenance"]["contact.email"]["evidence"] == "From: Orig Sender <orig@contractor.example>"
     by, orig = d["forward_chain"]
     assert (by["role"], by["email"], by["sent_date"]) == ("forwarded_by", "fwd@shop.example", "2030-01-03")
@@ -108,7 +109,7 @@ def test_forward_of_a_forward_keeps_every_layer():
     assert [(x["role"], x.get("email")) for x in d.forward_chain] == [
         ("forwarded_by", "fwd@shop.example"), ("forwarded_by", "middle@shop.example"),
         ("original", "orig@contractor.example")]
-    assert d.contact.email == "orig@contractor.example" and d.contact.phone is None
+    assert d.contact.email == "orig@contractor.example" and d.contact.phone == "805.555.0100"
     msg = next(i.message for i in validate_order(d, TODAY) if i.code == "forwarded_email")
     assert "Fwd Person <fwd@shop.example>, then Middle Person <middle@shop.example>" in msg
 
@@ -205,7 +206,8 @@ def test_drawing_callouts_in_a_pdf_are_shown_not_itemized(store):
                                                          "#4 TIES @ 8\" O.C"]
     msg = next(i["message"] for i in o["issues"] if i["code"] == "attachment_callouts_unread")
     assert msg.startswith("cage.detail.pdf: 4 rebar callout(s)") and "estimator" in msg
-    assert d["contact"]["phone"] is None                         # a phone on an attached sketch is not the customer's
+    assert d["contact"]["phone"] == "805.555.0100"               # the customer's signature, not the
+    assert d["contact"]["phone"] != "805-555-0199"               # phone on an attached sketch
 
 
 def test_complete_order_lines_in_a_pdf_are_still_read(store):

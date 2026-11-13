@@ -43,7 +43,8 @@ MATCH_KEYS = ("orders", "audit_events", "audit_max_seq", "order_ids_sha256", "au
               "attachments", "attachments_bytes", "attachments_sha256",
               "sources", "sources_sha256",
               "inbound", "inbound_bytes", "inbound_sha256",
-              "pro_links", "pro_links_sha256")
+              "pro_links", "pro_links_sha256",
+              "read_jobs", "read_jobs_sha256", "page_reads", "page_reads_sha256")
 
 
 class Remote(Protocol):

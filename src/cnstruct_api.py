@@ -3553,13 +3553,24 @@ def create_app(
             row = store.get_job(job_id)
             return None if not row else {**_job_to_out(row).model_dump(), "pdf_path": row.get("pdf_path")}
 
-        app.include_router(build_router(_fd_store, _FdProJobs(create=_fd_pro_create, get=_fd_pro_get)))
+        # AI page reader for RFQ attachments (model calls through PRO's Claude
+        # client, in a background thread, inside a daily dollar cap). Off by
+        # default: "manual" = a signed-in person starts a read per draft;
+        # "auto" = each new draft the Gmail poller creates is also queued.
+        _fd_ai = (os.getenv("CNSTRUCT_FRONTDESK_AI_READ") or "").strip().lower()
+        _fd_reader = None
+        if _fd_ai in ("manual", "auto"):
+            from .frontdesk.attachment_reader import pro_page_call as _fd_reader
+            from .frontdesk import read_jobs as _fd_read_jobs
+            _fd_read_jobs.start_worker(_fd_store, _fd_reader)
+        app.include_router(build_router(_fd_store, _FdProJobs(create=_fd_pro_create, get=_fd_pro_get),
+                                        page_reader=_fd_reader, ai_model=DEFAULT_PRO_MODEL))
         # Daily verified owner-only backup of frontdesk.db (counts-only logs,
         # never deletes). Exists only while Front Desk is enabled.
         _fd_backup.start(default_db_path(db_path))
         # Read-only Gmail ingestion of ONE authorized inbox into review drafts.
         # Off unless CNSTRUCT_FRONTDESK_GMAIL_ENABLED and its settings are set.
-        _fd_gmail.start(_fd_store)
+        _fd_gmail.start(_fd_store, auto_read=_fd_ai == "auto")
 
     return app
 

@@ -109,6 +109,44 @@ def _secure_file(path: Path) -> None:
     os.chmod(path, 0o600)
 
 
+def apply_readings(draft: OrderDraft) -> List[str]:
+    """Offer page readings as suggestions for EMPTY order fields only. Each
+    is recorded with method "ai" and the page it came from, so validation
+    flags it until a person confirms or edits it. A value a person typed, or
+    one read from the email itself, is never replaced. Returns the field
+    paths that received a suggestion."""
+    applied: List[str] = []
+    prov = draft.provenance
+
+    def src(r: Dict[str, Any], ev: Optional[str]) -> str:
+        return f'{r.get("attachment")} p{r.get("page")}: "{ev}"' if ev else f'{r.get("attachment")} p{r.get("page")}'
+
+    for r in draft.attachment_readings:
+        if draft.customer.name is None:
+            p = next((p for p in r.get("parties") or [] if p.get("role") in ("customer", "contractor")
+                      and p.get("name")), None)
+            if p:
+                draft.customer.name = p["name"]
+                prov["customer.name"] = FieldProvenance("ai", src(r, p.get("evidence") or p["name"]), 0.5)
+                applied.append("customer.name")
+        proj = r.get("project") or {}
+        for key, path in (("name", "job_name"), ("number", "job_number"), ("site", "site_address")):
+            if proj.get(key) and getattr(draft.project, path) is None:
+                setattr(draft.project, path, proj[key])
+                prov[f"project.{path}"] = FieldProvenance("ai", src(r, proj.get("evidence") or proj[key]), 0.5)
+                applied.append(f"project.{path}")
+        for a in r.get("assemblies") or []:
+            if a.get("count") and a.get("name"):
+                where = f'{r.get("attachment")} p{r.get("page")} (AI reading)'
+                rec = {"count": str(a["count"]), "what": a["name"], "where": where,
+                       "evidence": a.get("count_evidence") or a["name"]}
+                if not any(c.get("where") == where and c.get("count") == rec["count"]
+                           and c.get("what") == rec["what"] for c in draft.requested_counts):
+                    draft.requested_counts.append(rec)
+                    applied.append("requested_counts")
+    return applied
+
+
 class FrontDeskStore:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -235,6 +273,44 @@ class FrontDeskStore:
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_pro_links_no_delete BEFORE DELETE ON fd_pro_links
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
+            """)
+            # AI page reading. fd_page_reads: one stored reading per (file hash,
+            # page, reading configuration), so the same page is never paid for
+            # twice. fd_read_jobs: one row per read of a draft, with its state
+            # and what it cost; at most one queued/running read per draft.
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_page_reads (
+                    cache_key TEXT PRIMARY KEY,
+                    attachment_sha256 TEXT NOT NULL,
+                    page INTEGER NOT NULL,
+                    config TEXT NOT NULL,
+                    model TEXT,
+                    reading_json TEXT NOT NULL,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS fd_read_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('queued','reading','completed','needs_review','failed')),
+                    trigger TEXT NOT NULL,
+                    requested_by TEXT NOT NULL,
+                    force INTEGER NOT NULL DEFAULT 0,
+                    selection_json TEXT,
+                    pages_new INTEGER NOT NULL DEFAULT 0,
+                    pages_cached INTEGER NOT NULL DEFAULT 0,
+                    pages_failed INTEGER NOT NULL DEFAULT 0,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cost_usd REAL NOT NULL DEFAULT 0,
+                    note TEXT,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS fd_read_jobs_active
+                    ON fd_read_jobs(order_id) WHERE status IN ('queued','reading');
             """)
             # attachments of added sources: additive, NULL = the order's first source
             if "source_id" not in {r[1] for r in conn.execute("PRAGMA table_info(fd_attachments)")}:
@@ -440,7 +516,8 @@ class FrontDeskStore:
         atts = [SourceAttachment(index=a.index, filename=a.filename, content_type=a.content_type,
                                  size_bytes=len(a.data), sha256=a.sha256,
                                  read_status=a.read_status, read_note=a.read_note,
-                                 text_chars=len(a.text) if a.text else 0)
+                                 text_chars=len(a.text) if a.text else 0,
+                                 text_excerpt=(a.text.strip()[:1500] if a.text and a.text.strip() else None))
                 for a in em.attachments]
         from .email_intake import header_date_iso
         source = OrderSource(kind=SourceKind.EMAIL, source_ref=em.message_id,
@@ -736,6 +813,263 @@ class FrontDeskStore:
                          **({} if ok else {"failure": failure})})
             return self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
                                             (link_id,)).fetchone())
+
+    # ── AI page reading: jobs, cache, budget (see read_jobs.py) ──────────────
+    _JOB_COLS = ("job_id", "order_id", "status", "trigger", "requested_by", "force", "selection_json",
+                 "pages_new", "pages_cached", "pages_failed", "input_tokens", "output_tokens", "cost_usd",
+                 "note", "created_at", "started_at", "finished_at")
+
+    @classmethod
+    def _job_out(cls, r: sqlite3.Row) -> Dict[str, Any]:
+        d = {k: r[k] for k in cls._JOB_COLS}
+        d["force"] = bool(d["force"])
+        d["selection"] = json.loads(d.pop("selection_json") or "null")
+        return d
+
+    @staticmethod
+    def _pdf_files(c: sqlite3.Connection, order_id: str) -> List[Tuple[int, Optional[str], str, bytes]]:
+        return [(r["idx"], r["filename"], r["sha256"], bytes(r["data"])) for r in c.execute(
+            "SELECT idx, filename, sha256, data FROM fd_attachments WHERE order_id=? ORDER BY idx", (order_id,))
+            if bytes(r["data"])[:4] == b"%PDF"]
+
+    def enqueue_read(self, actor: Actor, order_id: str, trigger: str, *, force: bool = False,
+                     selection: Optional[Dict[int, List[int]]] = None) -> Dict[str, Any]:
+        """Queue one AI read of this draft's attachments. A draft has at most
+        one queued or running read: a second request returns it unchanged
+        (``existing``), so a double click or a repeated poll cannot start two.
+        ``force`` re-reads pages even when a stored reading exists;
+        ``selection`` ({attachment index: [pages]}) reads only those pages."""
+        actor.require(ROLE_EDITOR, "Reading attachments")
+        if trigger not in ("auto", "manual"):
+            raise FrontDeskError("trigger must be auto or manual")
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            if OrderStatus(row["status"]) not in _OPEN:
+                raise Conflict("Attachments are read while the draft is still open for review.")
+            cur = c.execute("SELECT * FROM fd_read_jobs WHERE order_id=? AND status IN ('queued','reading')",
+                            (order_id,)).fetchone()
+            if cur is not None:
+                return {"job": self._job_out(cur), "existing": True}
+            n_pdf = sum(1 for r in c.execute("SELECT data FROM fd_attachments WHERE order_id=?", (order_id,))
+                        if bytes(r["data"])[:4] == b"%PDF")
+            if not n_pdf:
+                raise FrontDeskError("This draft has no PDF attachment to read.")
+            sel = ({str(int(k)): sorted({int(x) for x in v}) for k, v in selection.items()}
+                   if selection else None)
+            job_id = "rj_" + uuid.uuid4().hex[:16]
+            c.execute("INSERT INTO fd_read_jobs(job_id,order_id,status,trigger,requested_by,force,selection_json,"
+                      "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                      (job_id, order_id, "queued", trigger, actor.user_id, 1 if force else 0,
+                       json.dumps(sel) if sel else None, now_iso()))
+            self._audit(c, order_id, actor, "ai_read_queued", row["status"], row["status"],
+                        {"job_id": job_id, "trigger": trigger, "force": bool(force), "selected_pages": sel})
+            return {"job": self._job_out(c.execute("SELECT * FROM fd_read_jobs WHERE job_id=?",
+                                                   (job_id,)).fetchone()), "existing": False}
+
+    def latest_read_job(self, order_id: str) -> Optional[Dict[str, Any]]:
+        with self._conn() as c:
+            self._row(c, order_id)
+            r = c.execute("SELECT * FROM fd_read_jobs WHERE order_id=? ORDER BY created_at DESC, rowid DESC "
+                          "LIMIT 1", (order_id,)).fetchone()
+        return self._job_out(r) if r else None
+
+    def ai_spend_today(self) -> float:
+        """Dollars spent on page reads since local midnight (recorded actuals)."""
+        from datetime import datetime
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat(
+            timespec="seconds")
+        with self._conn() as c:
+            v = c.execute("SELECT COALESCE(SUM(cost_usd),0) FROM fd_read_jobs WHERE COALESCE(started_at,"
+                          "created_at) >= ?", (start,)).fetchone()[0]
+        return float(v or 0.0)
+
+    def recover_read_jobs(self) -> int:
+        """A read that was running when the server stopped is closed as
+        failed (its finished pages stay cached), so it can be retried."""
+        with self._conn(write=True) as c:
+            cur = c.execute("UPDATE fd_read_jobs SET status='failed', finished_at=?, note=? WHERE status='reading'",
+                            (now_iso(), "interrupted before it finished; read again to retry"))
+            return cur.rowcount
+
+    def claim_read_job(self, job_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Take the oldest queued read (or ``job_id``) and mark it reading."""
+        with self._conn(write=True) as c:
+            q = ("SELECT * FROM fd_read_jobs WHERE status='queued' "
+                 + ("AND job_id=? " if job_id else "") + "ORDER BY created_at, rowid LIMIT 1")
+            r = c.execute(q, (job_id,) if job_id else ()).fetchone()
+            if r is None:
+                return None
+            c.execute("UPDATE fd_read_jobs SET status='reading', started_at=? WHERE job_id=? AND status='queued'",
+                      (now_iso(), r["job_id"]))
+            return self._job_out(c.execute("SELECT * FROM fd_read_jobs WHERE job_id=?", (r["job_id"],)).fetchone())
+
+    def fail_read_job(self, job_id: str, note: str) -> None:
+        """Close a running read as failed (the reader raised). Pages it had
+        already finished stay stored, so a retry does not pay for them again."""
+        with self._conn(write=True) as c:
+            c.execute("UPDATE fd_read_jobs SET status='failed', finished_at=?, note=? WHERE job_id=? "
+                      "AND status IN ('queued','reading')", (now_iso(), note[:300], job_id))
+
+    def _finish_job(self, c, job_id: str, status: str, note: Optional[str], **counts) -> None:
+        c.execute("UPDATE fd_read_jobs SET status=?, note=?, finished_at=?, pages_new=?, pages_cached=?, "
+                  "pages_failed=?, input_tokens=?, output_tokens=?, cost_usd=? WHERE job_id=?",
+                  (status, note, now_iso(), counts.get("pages_new", 0), counts.get("pages_cached", 0),
+                   counts.get("pages_failed", 0), counts.get("input_tokens", 0), counts.get("output_tokens", 0),
+                   counts.get("cost_usd", 0.0), job_id))
+
+    def read_estimate(self, order_id: str, model: Optional[str], budget=None, *, force: bool = False,
+                      selection: Optional[Dict[int, List[int]]] = None) -> Dict[str, Any]:
+        """What a read of this draft would do and roughly cost, before it is
+        started: pages chosen, how many are already stored, pages that would
+        stay unread, and today's budget. No model call is made."""
+        from . import read_jobs as rj
+        budget = budget or rj.Budget.from_env()
+        with self._conn() as c:
+            self._row(c, order_id)
+            files = self._pdf_files(c, order_id)
+            chosen, skipped = rj.plan_pages(files, rj.MAX_PAGES_PER_ORDER, selection)
+            cfg = rj.config_key(model)
+            cached = 0 if force else sum(
+                1 for p in chosen if c.execute("SELECT 1 FROM fd_page_reads WHERE cache_key=?",
+                                               (rj.cache_key(p.sha256, p.page, cfg),)).fetchone())
+        new = len(chosen) - cached
+        spent = self.ai_spend_today()
+        return {"pages": [{"attachment_index": p.attachment_index, "filename": p.filename, "page": p.page,
+                           "of": p.pages, "why": p.why, "large_sheet": p.large} for p in chosen],
+                "pages_stored": cached, "pages_to_read": new, "pages_not_read": skipped,
+                "estimated_cost_usd": round(new * budget.est_page_usd, 2),
+                "budget": {"daily_usd": budget.daily_usd, "spent_today_usd": round(spent, 2),
+                           "remaining_usd": round(max(0.0, budget.daily_usd - spent), 2),
+                           "pages_affordable": min(budget.pages_affordable(spent), 999)},
+                "max_pages": rj.MAX_PAGES_PER_ORDER}
+
+    def run_read_job(self, job_id: str, call, model: Optional[str], *, budget=None,
+                     today: Optional[date] = None) -> Dict[str, Any]:
+        """Do one claimed read: choose pages, reuse stored readings, send the
+        rest to the page reader while today's budget allows, and store the
+        result on the draft as suggestions. The original files are never
+        changed; nothing is approved, multiplied or sent. Model calls happen
+        outside any database transaction."""
+        from . import attachment_reader as ar
+        from . import read_jobs as rj
+        budget = budget or rj.Budget.from_env()
+        with self._conn() as c:
+            jr = c.execute("SELECT * FROM fd_read_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if jr is None:
+                raise NotFound("No such read job.")
+            job = self._job_out(jr)
+            if job["status"] != "reading":
+                raise Conflict("This read is not running.")
+            order_id = job["order_id"]
+            files = self._pdf_files(c, order_id)
+        sel = {int(k): v for k, v in job["selection"].items()} if job["selection"] else None
+        chosen, skipped = rj.plan_pages(files, rj.MAX_PAGES_PER_ORDER, sel)
+        by_idx = {f[0]: f for f in files}
+        cfg = rj.config_key(model)
+        readings: List[Dict[str, Any]] = []
+        todo: List[Any] = []
+        cached = 0
+        with self._conn() as c:
+            for p in chosen:
+                hit = None if job["force"] else c.execute(
+                    "SELECT reading_json FROM fd_page_reads WHERE cache_key=?",
+                    (rj.cache_key(p.sha256, p.page, cfg),)).fetchone()
+                if hit is not None:
+                    r = json.loads(hit["reading_json"])
+                    r.update({"attachment": p.filename, "attachment_index": p.attachment_index, "from_cache": True})
+                    readings.append(r)
+                    cached += 1
+                else:
+                    todo.append(p)
+        can = budget.pages_affordable(self.ai_spend_today())
+        go, stopped = todo[:can], todo[can:]
+        usage = ar.Usage()
+        failed: List[Dict[str, Any]] = []
+        for p in go:
+            before = usage.failed
+            r = ar.read_page(p.filename, by_idx[p.attachment_index][3], p.page, call, model, usage)
+            if r is None:
+                failed.append({"attachment_index": p.attachment_index, "filename": p.filename, "page": p.page,
+                               "reason": (usage.notes[-1] if usage.failed > before and usage.notes else "failed")})
+                continue
+            tin, tout = r.pop("tokens", [0, 0])
+            with self._conn(write=True) as c:
+                c.execute("INSERT OR REPLACE INTO fd_page_reads(cache_key,attachment_sha256,page,config,model,"
+                          "reading_json,input_tokens,output_tokens,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (rj.cache_key(p.sha256, p.page, cfg), p.sha256, p.page, cfg, model, json.dumps(r),
+                           tin, tout, now_iso()))
+            r.update({"attachment_index": p.attachment_index, "from_cache": False})
+            readings.append(r)
+        if stopped:
+            by_file: Dict[int, List[Any]] = {}
+            for p in stopped:
+                by_file.setdefault(p.attachment_index, []).append(p)
+            for idx, ps in sorted(by_file.items()):
+                skipped.append({"attachment_index": idx, "filename": ps[0].filename,
+                                "pages": sorted(p.page for p in ps),
+                                "reason": f"daily AI budget of ${budget.daily_usd:.2f} reached"})
+        cost = budget.cost(usage.input_tokens, usage.output_tokens)
+        reasons = rj.needs_review_reasons(readings, skipped, len(failed), len(stopped))
+        if not readings and failed and not stopped:
+            status = "failed"
+        elif reasons:
+            status = "needs_review"
+        else:
+            status = "completed"
+        counts = {"pages_new": len(go) - len(failed), "pages_cached": cached, "pages_failed": len(failed),
+                  "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "cost_usd": cost}
+        note = "; ".join(reasons) or None
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            ostatus = OrderStatus(row["status"])
+            if ostatus not in _OPEN:
+                self._finish_job(c, job_id, "failed", "the draft was closed before the read finished", **counts)
+                return self._out(row)
+            draft = OrderDraft.from_dict(json.loads(row["draft_json"]))
+            done = {(r.get("attachment_index"), r.get("page")) for r in readings}
+            kept = [r for r in draft.attachment_readings
+                    if (r.get("attachment_index"), r.get("page")) not in done]
+            draft.attachment_readings = sorted(kept + readings,
+                                               key=lambda r: (r.get("attachment_index") or 0, r.get("page") or 0))
+            draft.ai_read = {"status": status, "job_id": job_id, "model": model, "finished_at": now_iso(),
+                             "pages_read": [{"attachment_index": r.get("attachment_index"),
+                                             "filename": r.get("attachment"), "page": r.get("page")}
+                                            for r in readings],
+                             "pages_new": counts["pages_new"], "pages_cached": cached,
+                             "pages_not_read": skipped, "failed_pages": failed, "reasons": reasons,
+                             "cost_usd": cost, "max_pages": rj.MAX_PAGES_PER_ORDER}
+            applied = apply_readings(draft)
+            issues = self._validate(c, order_id, draft, today)
+            self._update(c, "UPDATE fd_orders SET version=version+1, draft_json=?, issues_json=?, updated_at=? "
+                         "WHERE order_id=? AND version=?",
+                         (json.dumps(draft.to_dict()), json.dumps([i.to_dict() for i in issues]), now_iso()),
+                         order_id, row["version"])
+            self._finish_job(c, job_id, status, note, **counts)
+            self._audit(c, order_id, Actor(job["requested_by"], frozenset({ROLE_EDITOR}),
+                                           is_human=job["trigger"] == "manual"),
+                        "attachments_read", ostatus.value, ostatus.value,
+                        {"job_id": job_id, "trigger": job["trigger"], "status": status,
+                         "pages_read": len(readings), "model_calls": usage.calls, "pages_cached": cached,
+                         "failed": len(failed), "not_read_budget": len(stopped),
+                         "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                         "cost_usd": cost, "model": model, "suggested_fields": applied})
+            out = self._out(self._row(c, order_id))
+        out["read_usage"] = {"pages_read": len(readings), "model_calls": usage.calls, "failed": len(failed),
+                             "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+        out["read_job"] = self.latest_read_job(order_id)
+        return out
+
+    def read_attachments(self, actor: Actor, order_id: str, call, model: Optional[str], *, force: bool = False,
+                         selection: Optional[Dict[int, List[int]]] = None, budget=None,
+                         today: Optional[date] = None) -> Dict[str, Any]:
+        """Queue a read and run it now, in this call (tests and tools; the
+        server uses the background worker instead)."""
+        q = self.enqueue_read(actor, order_id, "manual" if actor.is_human else "auto",
+                              force=force, selection=selection)
+        if q["existing"]:
+            raise Conflict("A read of this draft is already queued or running.")
+        self.claim_read_job(q["job"]["job_id"])
+        return self.run_read_job(q["job"]["job_id"], call, model, budget=budget, today=today)
 
     # ── human edits ──────────────────────────────────────────────────────────
     EDITABLE = ("customer", "contact", "project", "fulfillment", "items", "special_instructions",
