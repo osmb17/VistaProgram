@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from src import fabrication_gate as FG
 from src.page_cage_pass import run_page_cage_pass
-from src.pdf_comments import (REASON_TOKEN, UNASSOCIATED_TOKEN, bind_length_disputes,
+from src.pdf_comments import (CANDIDATE_TOKEN, REASON_TOKEN, UNASSOCIATED_TOKEN, bind_length_disputes,
                               flag_rows_named_by_comments, length_disputes)
 from tests.test_page_cage_pass import _invoke
 
@@ -29,15 +29,15 @@ def _d(verbatim):
     return {"verbatim": verbatim, "authority": "DESIGN", "source_ref": "Section", "approval_ref": "", "candidates": []}
 
 
-def _cage(vert="4-NO.6 BARS AT QUARTER POINTS"):
+def _cage(vert="4-NO.6 BARS AT QUARTER POINTS", ref="Detail A", label="Pier", size="#6"):
     """A drilled-shaft cage whose depth, diameter and both end clearances are on the drawing."""
-    cp = {"archetype": "drilled_shaft_cage", "structure_label": "Pier", "cage_depth": _d("5'-0\""),
+    cp = {"archetype": "drilled_shaft_cage", "structure_label": label, "cage_depth": _d("5'-0\""),
           "hole_diameter": _d('24"'), "top_clear": _d('3"'), "bottom_clear": _d('3"'),
-          "vertical_bars": [{"bar_size": "#6", "spacing": None, "verbatim": vert, "evidence_view": "section"}],
+          "vertical_bars": [{"bar_size": size, "spacing": None, "verbatim": vert, "evidence_view": "section"}],
           "rings": [{"bar_size": "#3", "spacing": "12in", "verbatim": '#3 TIES AT 12" O.C. WITH 6" LAP',
                      "evidence_view": "section"}],
           "notes": [], "cover_notes": []}
-    return {"structure_ref": "Detail A", "structure_label": "Pier", "cage_params": cp, "rebar_callouts": []}
+    return {"structure_ref": ref, "structure_label": label, "cage_params": cp, "rebar_callouts": []}
 
 
 def _generic(text=PRINTED, dim_b="5-6", qty=4, size="#6", ref="Elevation", shape="straight"):
@@ -203,23 +203,122 @@ def test_a_source_callout_printing_the_rejected_length_binds_the_row():
     assert _bind(row)["quoted"] == 1 and _pending(row)
 
 
-# ── a comment the software cannot tie to a bar ───────────────────────────────────────────
+# ── a comment tied to no bar: candidates on a detected cage, or a page-level warning ─────
 
-def test_a_dispute_tied_to_no_bar_flags_the_page_and_withholds_nothing():
+def _candidate(b):
+    return CANDIDATE_TOKEN in FG.tokens_of(b.needs_review_reason)
+
+
+def test_an_untied_dispute_withholds_the_detected_cages_verticals_as_candidates():
+    before, _ = _run([_cage()], bind=False)
+    assert _cut(_row(before, "Detail A", "#6"))              # released before the rule
     bars, counts = _run([_cage()])
-    assert counts["unassociated_comments"] == 1 and counts["same_bars"] == 0
-    for b in bars:
-        assert UNASSOCIATED_TOKEN in FG.tokens_of(b.needs_review_reason)
-        assert REASON_TOKEN not in FG.tokens_of(b.needs_review_reason)
-        assert TEXT in _text(b) and "not tied to any bar" in _text(b)
-    assert UNASSOCIATED_TOKEN not in FG.RESTRICTION_TOKENS
-    assert _cut(_row(bars, "Detail A", "#6"))                # no relationship is invented
+    vert = _row(bars, "Detail A", "#6")
+    assert _candidate(vert) and not _cut(vert) and vert.quantity == "4" and vert.estimated_cut_length
+    assert vert.classic_engine_row["fabrication_withheld"]["token"] == CANDIDATE_TOKEN
+    assert TEXT in _text(vert) and "NOT established" in _text(vert) and "not applied" in _text(vert)
+    assert REASON_TOKEN not in FG.tokens_of(vert.needs_review_reason)        # no specific relationship is claimed
+    assert counts["candidates"] == 1 and counts["unassociated_comments"] == 0
+    assert CANDIDATE_TOKEN in FG.RESTRICTION_TOKENS and UNASSOCIATED_TOKEN not in FG.RESTRICTION_TOKENS
+
+
+def test_candidate_withholding_leaves_rings_and_braces_alone():
+    before, _ = _run([_cage()], bind=False)
+    after, _ = _run([_cage()])
+    for size in ("#3", "#4"):
+        b, a = _row(before, "Detail A", size), _row(after, "Detail A", size)
+        assert (_cut(a), a.needs_review_reason, a.conflict_summary) == (_cut(b), b.needs_review_reason, b.conflict_summary)
+    assert _cut(_row(after, "Detail A", "#3"))
+
+
+def _two_cages():
+    return [_cage(), _cage("6-NO.8 BARS EQUALLY SPACED", ref="Detail C", label="Signal pier", size="#8")]
+
+
+def test_two_cages_that_nothing_tells_apart_are_both_candidates():
+    bars, counts = _run(_two_cages())
+    a, c = _row(bars, "Detail A", "#6"), _row(bars, "Detail C", "#8")
+    assert _candidate(a) and _candidate(c) and not _cut(a) and not _cut(c)
+    assert "Detail A" in _text(c) and "Detail C" in _text(a)                  # each names the other
+    assert counts["candidates"] == 2
+    assert all(_cut(b) for b in bars if b.bar_size == "#3")                   # both cages' rings released
+
+
+def test_a_bar_size_in_the_comment_narrows_the_candidates_to_that_cage():
+    named = [{"page_number": 1, "text": 'Make the #8 bars 48" long, NOT 66" long', "author": "r", "date": ""}]
+    bars, counts = _run(_two_cages(), comments=named)
+    a, c = _row(bars, "Detail A", "#6"), _row(bars, "Detail C", "#8")
+    assert _candidate(c) and not _cut(c)
+    assert _cut(a) and not a.conflict_summary                                 # the other cage is untouched
+    assert counts["candidates"] == 1
+
+
+def test_a_size_no_cage_has_leaves_the_page_level_warning():
+    named = [{"page_number": 1, "text": 'Make the NO. 5 bars 48" long, NOT 66" long', "author": "r", "date": ""}]
+    bars, counts = _run(_two_cages(), comments=named)
+    assert counts["candidates"] == 0 and counts["unassociated_comments"] == 1
+    assert all(UNASSOCIATED_TOKEN in FG.tokens_of(b.needs_review_reason) for b in bars)
+    assert _cut(_row(bars, "Detail A", "#6")) and _cut(_row(bars, "Detail C", "#8"))
+
+
+def test_a_comment_about_ties_makes_no_vertical_a_candidate():
+    ties = [{"page_number": 1, "text": 'Ties to be 48" long, NOT 66" long', "author": "r", "date": ""}]
+    bars, counts = _run([_cage()], comments=ties)
+    vert = _row(bars, "Detail A", "#6")
+    assert counts["candidates"] == 0 and _cut(vert)
+    assert UNASSOCIATED_TOKEN in FG.tokens_of(vert.needs_review_reason)       # still visible
+
+
+def test_generic_rows_are_never_candidates():
+    bars, counts = _run([_generic("NO.6 BARS 4 PLACES", None, ref="Plan")])
+    (row,) = bars
+    assert counts["candidates"] == 0 and counts["unassociated_comments"] == 1
+    assert UNASSOCIATED_TOKEN in FG.tokens_of(row.needs_review_reason) and not _candidate(row)
+    assert "not tied to any bar" in _text(row)
+
+
+def test_a_generic_row_beside_a_candidate_cage_is_untouched():
+    bars, _ = _run([_cage(), _generic("NO.5 DOWELS 8 PLACES", None, qty=8, size="#5", ref="Slab edge")])
+    other = _row(bars, "Slab edge", "#5")
+    assert _candidate(_row(bars, "Detail A", "#6"))
+    assert TEXT not in _text(other) and not _candidate(other)
+
+
+def test_candidates_are_ruled_out_by_family_page_and_their_own_printed_length():
+    def cage_row(rule="rule_cage_verticals", shape="Str", prov=None, **kw):
+        return _bar(classic_engine_row={"row": {"source_rule": rule, "shape": shape}, "provenance": prov or {}}, **kw)
+    vert, longs = cage_row(), cage_row("rule_rect_cage_longs", structure_ref="R")
+    ring = cage_row("rule_cage_hoops_standard", "Rng")
+    brace = cage_row("rule_cage_rack_braces", "U")
+    tie = cage_row("rule_rect_cage_ties", "Rect")
+    other_page = cage_row(page_number=2)
+    printed = cage_row(prov={"vert_length_in": {"printed_in": 78.0}})
+    quoted = cage_row(evidence_text='4-NO.6 BARS 54" LONG')
+    counts = _bind(vert, longs, ring, brace, tie, other_page, printed, quoted)
+    assert _candidate(vert) and _candidate(longs) and counts["candidates"] == 2
+    for b in (ring, brace, tie, other_page, printed, quoted):
+        assert not _candidate(b) and b.cut_length_final == "4-6"
+    assert other_page.needs_review_reason is None
+
+
+def test_a_tied_comment_makes_no_candidates():
+    bars, counts = _run([_cage(), _generic()])                                # tier 2 binds the vertical
+    assert counts["candidates"] == 0 and not any(_candidate(b) for b in bars)
+
+
+def test_two_families_with_the_same_size_and_count_are_both_bound_and_a_tie_is_not():
+    anchor = _bar(evidence_text=PRINTED, structure_ref="Elevation")
+    plan, second = _bar(structure_ref="Plan"), _bar(structure_ref="Other detail")
+    tie = _bar(structure_ref="Plan", bar_shape="closed_tie")
+    counts = _bind(anchor, plan, second, tie)
+    assert _pending(plan) and _pending(second) and not _pending(tie) and counts["same_bars"] == 2
 
 
 def test_a_misread_printed_length_leaves_the_comment_unassociated_but_visible():
     bars, counts = _run([_cage('4-NO.6 BARS 6\'-6" LONG AT QUARTER POINTS')])    # 66" read as 6'-6"
     vert = _row(bars, "Detail A", "#6")
     assert not _cut(vert)                                     # printed 78" vs computed still withholds
+    assert counts["candidates"] == 0                          # it has its own printed length
     assert counts["unassociated_comments"] == 1 and TEXT in _text(vert)
 
 

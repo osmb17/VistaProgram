@@ -44,6 +44,8 @@ CONFLICT_TOKENS: Dict[str, str] = {
     "engineering_conflict": "Engineering Investigator found the row's facts in conflict",
     "pdf_comment_pending": "a PDF comment disputes this row's printed length; the printed value stands "
                            "but is not cut-ready until its authority is resolved",
+    "pdf_comment_candidate": "a PDF comment disputes a bar length and this cage bar is a possible target; "
+                             "which bar it means is not established",
     "markup_not_drawing_evidence": "the length comes from handwritten/markup text, not the drawing",
     "unverified_dimension": "a dimension the cut is built from is unverified, conflicting or deferred",
 }

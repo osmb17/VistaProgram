@@ -28,7 +28,15 @@ to nothing:
   2. a straight row on the same page with the same bar size and the same stated quantity
      as a row from (1) or a row whose length is the rejected one, and whose own callout
      prints no bar length (the same bars read from another view)      -> withheld
-  3. no row on the page could be tied to the comment                  -> every row on the page
+  3. nothing was tied by (1) or (2), and the page has a detected cage whose longitudinal
+     straight bars (circular verticals, rectangular longs) the comment could mean
+                                                                      -> those rows withheld as
+     CANDIDATES (``pdf_comment_candidate``): the reason says the target is not established.
+     A bar is ruled out, never ruled in by nearness: a tie / ring / spiral / brace, a bar
+     whose own callout prints a length, a bar of another size when the comment names one,
+     and every bar when the comment is about ties, hoops, stirrups, rings or spirals.
+     Several cages that pass are all candidates; generic rows never are.
+  4. no row tied and no candidate                                     -> every row on the page
      is flagged ``pdf_comment_unassociated`` for a person; nothing is withheld on that basis
 
 Neither the printed nor the commented length is applied or preferred anywhere.
@@ -44,6 +52,7 @@ from typing import Any, Dict, List
 logger = logging.getLogger(__name__)
 
 REASON_TOKEN = "pdf_comment_pending"
+CANDIDATE_TOKEN = "pdf_comment_candidate"           # restriction: a plausible target, not an established one
 UNASSOCIATED_TOKEN = "pdf_comment_unassociated"     # review flag only: never a restriction
 _COMMENT_TYPES = {"Text", "FreeText"}
 # 66" LONG / 5'-6" / 5'-6" LONG — lengths a comment can name.
@@ -162,6 +171,33 @@ _PRINTED_LONG = re.compile(r"((?:\d+\s*'\s*-?\s*)?\d+(?:\.\d+)?\s*(?:\"|''|in\b\
 _TOL_IN = 0.5
 
 
+# Longitudinal straight families of a detected cage (src/cage_engine._VERTS, src/rect_cage_engine._LONGS).
+_CAGE_LONGITUDINAL_RULES = ("rule_cage_verticals", "rule_rect_cage_longs")
+_TRANSVERSE_WORD = re.compile(r"\b(?:ties?|stirrups?|hoops?|rings?|spirals?)\b", re.I)
+_SIZE_IN_TEXT = re.compile(r"(?:#\s*|\bNO\.?\s*)(\d{1,2})\b", re.I)
+
+
+def _is_candidate(bar: Any, comment: Dict[str, Any]) -> bool:
+    """Could an untied length dispute mean this row? Only a detected cage's longitudinal
+    straight bar, and only when nothing rules it out (module docstring, tier 3)."""
+    payload = _get(bar, "classic_engine_row")
+    if not isinstance(payload, dict):
+        return False
+    if str((payload.get("row") or {}).get("source_rule") or "") not in _CAGE_LONGITUDINAL_RULES:
+        return False
+    if not _is_straight(bar) or _printed_lengths(bar):
+        return False
+    pv = ((payload.get("provenance") or {}).get("vert_length_in") or {})
+    if pv.get("printed_in") not in (None, ""):
+        return False                # its own callout prints a length the comment does not reject
+    text = str(comment.get("text") or "")
+    if _TRANSVERSE_WORD.search(text):
+        return False
+    sizes = set(_SIZE_IN_TEXT.findall(text))
+    m = re.search(r"(\d{1,2})", str(_get(bar, "bar_size") or ""))
+    return not sizes or bool(m and m.group(1) in sizes)
+
+
 def length_disputes(comments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Comments that reject a bar length: each with ``rejected_in`` and ``proposed_in`` (may be
     empty: "NOT 66\" long" alone still disputes the printed value)."""
@@ -261,9 +297,11 @@ def bind_length_disputes(bars: List[Any], comments: List[Dict[str, Any]]) -> Dic
     ``flag_rows_named_by_comments`` and before the fabrication gate. Returns counts.
 
     Values are never changed. ``pdf_comment_pending`` (a restriction: the gate withholds the
-    cut) is added only on quoted-callout or same-bars evidence; a comment tied to nothing adds
-    the review-only ``pdf_comment_unassociated`` to the page's rows."""
-    counts = {"quoted": 0, "same_bars": 0, "unassociated_comments": 0, "unassociated_rows": 0}
+    cut) is added only on quoted-callout or same-bars evidence. A comment tied to nothing
+    withholds, as ``pdf_comment_candidate``, only a detected cage's longitudinal straight bars
+    that nothing rules out; with no such bar it adds the review-only
+    ``pdf_comment_unassociated`` to the page's rows."""
+    counts = {"quoted": 0, "same_bars": 0, "candidates": 0, "unassociated_comments": 0, "unassociated_rows": 0}
     for c in length_disputes(comments):
         page = [b for b in bars if _get(b, "page_number") == c.get("page_number")]
         if not page:
@@ -298,9 +336,21 @@ def bind_length_disputes(bars: List[Any], comments: List[Dict[str, Any]]) -> Dic
             counts["same_bars"] += 1
         if any(_names_comment(b, c) for b in page):
             continue
-        note = (f"{describe(c)} disputes a bar length ({said}) but no bar on this page was read with that length: "
-                f"the comment is not tied to any bar and nothing is changed or withheld because of it — "
-                f"a person must decide which bar it means")
+        candidates = [b for b in page if _is_candidate(b, c)]
+        if candidates:
+            cages = sorted({str(_get(b, "structure_ref") or _get(b, "structure_label") or "") for b in candidates})
+            for b in candidates:
+                _add_reason(b, CANDIDATE_TOKEN,
+                            f"{describe(c)} not applied: it disputes a bar length ({said}) and no bar on this page was "
+                            f"read with that length. This cage's longitudinal bars are a possible target"
+                            + (f" (so are those of {len(cages)} cages on the page: {', '.join(cages)})" if len(cages) > 1 else "")
+                            + "; the target is NOT established — cut withheld until a person says which bar the "
+                              "comment means; ties, rings and other bars are not affected")
+                counts["candidates"] += 1
+            continue
+        note = (f"{describe(c)} disputes a bar length ({said}) but no bar on this page was read with that length "
+                f"and no detected cage has a longitudinal bar it could mean: the comment is not tied to any bar and "
+                f"nothing is changed or withheld because of it — a person must decide which bar it means")
         for b in page:
             _add_reason(b, UNASSOCIATED_TOKEN, note)
             counts["unassociated_rows"] += 1
