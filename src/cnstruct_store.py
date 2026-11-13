@@ -5,9 +5,17 @@ import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+
+class ClearanceConflict(Exception):
+    """The latest clearance decision is not the one the caller acted on."""
+
+    def __init__(self, head_id: Optional[int]):
+        super().__init__(f"latest decision is {head_id}")
+        self.head_id = head_id
 
 
 class JobStore:
@@ -241,6 +249,49 @@ class JobStore:
                 )
                 """
             )
+            # Engineering clearance approvals (src/clearance_approval.py). APPEND-ONLY:
+            # a decision is never edited or removed. A revocation is a new row; an
+            # approval that no longer applies (its calc_fingerprint does not match
+            # the cage's current engineering inputs) simply stops being effective.
+            # The two triggers make that a property of the database, not of the
+            # callers: UPDATE and DELETE are refused, including on job deletion.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS clearance_approvals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL,
+                    structure_key TEXT NOT NULL,     -- page|structure_ref|structure_label
+                    family TEXT NOT NULL,            -- engine rule of the bar family
+                    field TEXT NOT NULL,             -- top_clear_in | bot_clear_in
+                    action TEXT NOT NULL CHECK (action IN ('approve', 'revoke')),
+                    value_in REAL,                   -- approved clearance, inches (NULL on revoke)
+                    reason TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,       -- from the verified session, never the request body
+                    reviewer_kind TEXT NOT NULL,
+                    reviewer_email TEXT,
+                    decided_at TEXT NOT NULL,        -- server clock, UTC
+                    calc_fingerprint TEXT NOT NULL,  -- the engineering inputs the decision was made on
+                    drawing_revision TEXT NOT NULL,  -- sha256 of the job's drawing file
+                    request_id TEXT NOT NULL,        -- client nonce: one decision per request
+                    UNIQUE (job_id, request_id)
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_clearance_job ON clearance_approvals(job_id, id)")
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS clearance_approvals_no_update
+                BEFORE UPDATE ON clearance_approvals
+                BEGIN SELECT RAISE(ABORT, 'clearance_approvals is append-only'); END
+                """
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS clearance_approvals_no_delete
+                BEFORE DELETE ON clearance_approvals
+                BEGIN SELECT RAISE(ABORT, 'clearance_approvals is append-only'); END
+                """
+            )
             # Indexes for common query patterns
             conn.execute("CREATE INDEX IF NOT EXISTS idx_markups_job_page ON job_markups(job_id, page)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
@@ -427,6 +478,58 @@ class JobStore:
             conn.execute("DELETE FROM job_metrics WHERE job_id = ?", (job_id,))
             conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
         return job
+
+    # ── Engineering clearance approvals (append-only) ────────────────────────
+    _CLEARANCE_COLS = ("job_id", "structure_key", "family", "field", "action", "value_in", "reason",
+                       "reviewer_id", "reviewer_kind", "reviewer_email", "decided_at",
+                       "calc_fingerprint", "drawing_revision", "request_id")
+
+    def append_clearance_decision(self, expected_head_id: Optional[int] = None,
+                                  **record: Any) -> Tuple[Dict[str, Any], bool]:
+        """Append one decision. Returns (stored record, created).
+
+        * A request_id already stored for this job returns THAT record with
+          created=False: a duplicate or replayed submission adds nothing.
+        * ``expected_head_id`` is the id of the latest decision the caller saw for
+          this (structure, family, field), or None for "no decision yet". If the
+          head has moved, ClearanceConflict is raised and nothing is written.
+        The check and the insert run in one IMMEDIATE transaction.
+        """
+        missing = [c for c in self._CLEARANCE_COLS if c not in record]
+        if missing:
+            raise ValueError(f"clearance decision is missing {missing}")
+        conn = self._connect()
+        try:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            dup = conn.execute("SELECT * FROM clearance_approvals WHERE job_id = ? AND request_id = ?",
+                               (record["job_id"], record["request_id"])).fetchone()
+            if dup:
+                conn.execute("COMMIT")
+                return dict(dup), False
+            head = conn.execute(
+                "SELECT id FROM clearance_approvals WHERE job_id = ? AND structure_key = ? AND family = ? "
+                "AND field = ? ORDER BY id DESC LIMIT 1",
+                (record["job_id"], record["structure_key"], record["family"], record["field"])).fetchone()
+            head_id = int(head["id"]) if head else None
+            if head_id != expected_head_id:
+                conn.execute("ROLLBACK")
+                raise ClearanceConflict(head_id)
+            cur = conn.execute(
+                f"INSERT INTO clearance_approvals ({', '.join(self._CLEARANCE_COLS)}) "
+                f"VALUES ({', '.join('?' for _ in self._CLEARANCE_COLS)})",
+                tuple(record[c] for c in self._CLEARANCE_COLS))
+            row = conn.execute("SELECT * FROM clearance_approvals WHERE id = ?", (cur.lastrowid,)).fetchone()
+            conn.execute("COMMIT")
+            return dict(row), True
+        finally:
+            conn.close()
+
+    def list_clearance_decisions(self, job_id: str) -> List[Dict[str, Any]]:
+        """Every decision for the job, oldest first. History is never filtered."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM clearance_approvals WHERE job_id = ? ORDER BY id", (job_id,)).fetchall()]
 
     # ── Chat ─────────────────────────────────────────────────────────────────
 

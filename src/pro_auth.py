@@ -309,6 +309,24 @@ def is_admin(principal: Principal, cfg: AuthConfig) -> bool:
     return principal.privileged
 
 
+def clearance_reviewer(principal: Principal, cfg: AuthConfig) -> Optional[Dict[str, Any]]:
+    """The identity to record for an engineering clearance decision, or None when this
+    caller may not make one.
+
+    Only a PERSON may approve: a verified Clerk user who is an admin
+    (CNSTRUCT_ADMIN_IDS) or is listed in CNSTRUCT_CLEARANCE_REVIEWER_IDS. Both are
+    server-side allowlists of verified user ids; nothing in the request body, a token
+    role claim or an email address grants this. The internal service key and signed
+    download links never do. Open local development records the fixed id "local-dev".
+    """
+    if principal.kind == "user" and principal.user_id and (
+            principal.claims_admin or principal.user_id in _csv("CNSTRUCT_CLEARANCE_REVIEWER_IDS")):
+        return {"id": principal.user_id, "kind": "user", "email": principal.email}
+    if principal.kind == "dev" and cfg.dev_open:
+        return {"id": "local-dev", "kind": "dev", "email": None}
+    return None
+
+
 def can_access_job(principal: Principal, job: dict, cfg: AuthConfig) -> bool:
     owner = job.get("owner_id")
     if principal.kind in {"user", "signed"} and owner and owner == principal.user_id:
