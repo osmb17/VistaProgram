@@ -17,6 +17,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
+from .forwards import scan_forwards
 from .schema import (Contact, Customer, FieldProvenance, Fulfillment,
                      FulfillmentMethod, OrderDraft, OrderItem, OrderSource,
                      Project, SourceKind)
@@ -175,14 +176,22 @@ _LABELS: List[Tuple[str, re.Pattern]] = [
     ("contact.email", re.compile(r"^\s*e-?mail\s*:\s*(.+)$", re.I)),
     ("project.job_number", re.compile(r"^\s*job\s*(?:#|no\.?|number)\s*:?\s*(.+)$", re.I)),
     ("project.job_name", re.compile(r"^\s*(?:job|project)(?:\s*name)?\s*:\s*(.+)$", re.I)),
-    ("project.po_number", re.compile(r"^\s*(?:po|p\.o\.|purchase order)\s*(?:#|no\.?)?\s*:?\s*(.+)$", re.I)),
-    ("fulfillment.address", re.compile(r"^\s*(?:address|deliver to|site address|ship to)\s*:\s*(.+)$", re.I)),
+    # "PO: X", "PO# X", "PO 4512" -- never the start of a word ("POST", "POLE")
+    ("project.po_number", re.compile(r"^\s*(?:p\.?\s?o\.?|purchase order)\s*(?:#|no\.?|number)?"
+                                     r"\s*(?:[:#]\s*|\s+(?=\S*\d))(.+)$", re.I)),
+    ("fulfillment.address", re.compile(r"^\s*(?:address|deliver to|delivery address|site address|ship to)\s*:\s*(.+)$", re.I)),
     ("fulfillment.site_contact", re.compile(r"^\s*site contact\s*:\s*(.+)$", re.I)),
     ("fulfillment.time_window", re.compile(r"^\s*(?:time|window|delivery window)\s*:\s*(.+)$", re.I)),
     ("special_instructions", re.compile(r"^\s*(?:notes?|instructions|special instructions)\s*:\s*(.+)$", re.I)),
 ]
-_METHOD = re.compile(r"^\s*(delivery|deliver|pickup|pick up|pick-up|will call)\s*(?:date)?\s*:?\s*(.*)$", re.I)
-_DATE_LABEL = re.compile(r"^\s*(?:need(?:ed)? by|date|requested date)\s*:\s*(.+)$", re.I)
+_METHOD = re.compile(r"^\s*(delivery|deliver|pickup|pick up|pick-up|will call)\b"
+                     r"(?!\s*(?:address|addr\b|location|window|time|instructions|contact|terms|charges?|fees?))"
+                     r"\s*(?:date)?\s*:?\s*(.*)$", re.I)
+# A bare "Date:" is a document or message date (an RFP form, a drawing title
+# block, a forwarded header), never a requested delivery / pickup date.
+_DATE_LABEL = re.compile(r"^\s*(?:need(?:ed)? by|requested date|required by|date (?:needed|required))\s*:\s*(.+)$", re.I)
+# Spacing notation marks a drawing callout ("#4 TIES @ 8\" O.C.", "8 #5 spaced evenly").
+_SPACING = re.compile(r"@|\bo\.?\s?c\.?(?![a-z])|\bspaced\b|\beach way\b|\be\.w\.", re.I)
 _ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _US = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _FROM = re.compile(r"^\s*from\s*:\s*(?:(.*?)\s*<([^>]+)>|(\S+@\S+))\s*$", re.I)
@@ -412,8 +421,21 @@ class TextOrderExtractor:
         where = "body"
         body_lines: List[str] = []
         labeled_method = False
-        for raw in text.splitlines():
-            line = raw.strip().lstrip(">").strip()
+        lines = [raw.strip().lstrip(">").strip() for raw in text.splitlines()]
+        n_body = next((k for k, ln in enumerate(lines) if _ATTACH_DIVIDER.match(ln)), len(lines))
+        fwd = (scan_forwards(lines[:n_body], source.subject) if source.kind == SourceKind.EMAIL
+               else scan_forwards([], None))
+        # In a forward, the customer's own message runs from the innermost
+        # header block to the forwarder's signature ("--"). Contact details
+        # anywhere else (the forwarder's note or signature, an attached sketch
+        # or title block) are not the customer's.
+        orig_start = fwd.original_start if fwd.original_start is not None else n_body
+        orig_end = next((k for k in range(n_body - 1, orig_start - 1, -1) if lines[k] == "--"), n_body)
+        outer_from: Optional[str] = None
+        for k, line in enumerate(lines):
+            if k in fwd.header_lines:
+                continue                       # forwarded From/Date/Subject: provenance only, never fields
+            outside_original = fwd.is_forward and not (orig_start <= k < orig_end)
             dv = _ATTACH_DIVIDER.match(line)
             if dv:
                 where, table = f"attachment {dv.group(1)}", None
@@ -437,6 +459,9 @@ class TextOrderExtractor:
                     table = (delim, cols)
                     continue
             fm = _FROM.match(line)
+            if fm and source.kind == SourceKind.EMAIL and fwd.is_forward and outer_from is None:
+                outer_from = line                  # the forwarder, not the customer
+                continue
             if fm and source.kind == SourceKind.EMAIL:
                 name, addr = fm.group(1), fm.group(2) or fm.group(3)
                 if name and draft.contact.name is None:
@@ -448,6 +473,12 @@ class TextOrderExtractor:
                 continue
             if _looks_like_item(line):
                 item, iprov = parse_item_line(line, len(draft.items) + 1)
+                if where != "body" and (item.quantity is None or item.length_in is None
+                                        or _SPACING.search(line)):
+                    # A drawing note, not an order line: shown, never itemized
+                    # (a per-cage count or a spacing is not an order quantity).
+                    draft.unread_callouts.append({"attachment": where[len("attachment "):], "line": line})
+                    continue
                 draft.items.append(item)
                 prov.update(iprov)
                 continue
@@ -481,6 +512,10 @@ class TextOrderExtractor:
                 lm = rx.match(line)
                 if lm:
                     val = lm.group(1).strip()
+                    if not re.search(r"[A-Za-z0-9]", val):
+                        break                      # an empty form label ("Job No.:") sets nothing
+                    if outside_original and path.startswith("contact."):
+                        break                      # not the original sender's own details
                     if path == "special_instructions":
                         notes.append(val)
                     elif path == "contact.name":
@@ -494,11 +529,42 @@ class TextOrderExtractor:
             draft.special_instructions = "\n".join(notes)
         if not labeled_method and draft.fulfillment.method is None:
             self._sentence_fulfillment(draft, body_lines)
-        rtype, ev = classify_request(text)
+        if fwd.is_forward:
+            self._forward(draft, fwd, outer_from)
+        # RFQ vs order from the message itself, not attachment boilerplate
+        # (an RFP form's terms mention purchase orders).
+        rtype, ev = classify_request("\n".join(lines[:n_body]))
         draft.request_type = rtype
         if ev:
             prov["request_type"] = FieldProvenance("parsed", ev, 0.7 if rtype else 0.3)
         return draft
+
+    @staticmethod
+    def _forward(draft: OrderDraft, fwd, outer_from: Optional[str]) -> None:
+        """Record who forwarded it and each layer; the original sender becomes
+        the contact unless the customer's own message names one."""
+        src = draft.source
+        chain: List[Dict[str, Optional[str]]] = []
+        fm = _FROM.match(outer_from or "")
+        if fm:
+            chain.append({"role": "forwarded_by", "name": (fm.group(1) or "").strip().strip('"') or None,
+                          "email": (fm.group(2) or fm.group(3) or "").strip() or None,
+                          "sent": src.sent_at, "sent_date": (src.sent_at or "")[:10] or None,
+                          "subject": src.subject, "evidence": outer_from})
+        chain.extend(dict(x) for x in fwd.layers)
+        if fwd.ambiguous:
+            chain.append({"role": "ambiguous", "reason": fwd.ambiguous})
+        draft.forward_chain = chain
+        orig = fwd.layers[-1] if fwd.layers and not fwd.ambiguous else None
+        if orig is None:
+            return                                          # reviewer decides who the customer is
+        prov = draft.provenance
+        if draft.contact.name is None and orig.get("name"):
+            draft.contact.name = orig["name"]
+            prov["contact.name"] = FieldProvenance("parsed", orig.get("evidence"), 0.8)
+        if draft.contact.email is None and orig.get("email"):
+            draft.contact.email = orig["email"]
+            prov["contact.email"] = FieldProvenance("parsed", orig.get("evidence"), 0.8)
 
     @staticmethod
     def _contact(draft: OrderDraft, value: str, line: str) -> None:

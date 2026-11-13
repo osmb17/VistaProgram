@@ -28,6 +28,12 @@ What it can and cannot do, enforced in code:
 * **Human review.** Drafts land in ``needs_review``. The ingest actor has the
   editor role only and is not a person, so it can never approve
   (``Actor.require``). Nothing is sent to Pinnacle.
+* **Google account notices skipped.** Security alerts, verification and
+  welcome mail that Google itself sends to the inbox (From
+  ``no-reply@accounts.google.com`` / ``no-reply@google.com`` AND a passing
+  Google DKIM signature recorded by Gmail) never become drafts; only a
+  minimal ledger row (no content) is kept so they are not fetched again.
+  Nothing is matched on subject or body words.
 * **No content in logs.** Logs are counts only.
 
 Settings (server env; all required except the interval):
@@ -52,6 +58,7 @@ import urllib.request
 from dataclasses import dataclass
 from email import policy
 from email.parser import BytesHeaderParser
+from email.utils import parseaddr
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .email_intake import MAX_EML_BYTES
@@ -183,6 +190,32 @@ def _message_id(raw: bytes) -> Optional[str]:
         return None
 
 
+# Google's own account mail to the inbox (security alerts, 2-Step
+# Verification, "Welcome to Google"). Matched on sender AND on the DKIM result
+# Gmail recorded at delivery, never on wording, so a contractor's RFQ cannot be
+# dropped because of what it says, and a forged From without Google's
+# signature is still ingested (and reviewed) like any other email.
+GOOGLE_NOTICE_SENDERS = frozenset({"no-reply@accounts.google.com", "no-reply@google.com"})
+_DKIM_PASS = re.compile(r"\bdkim=pass\b[^;]*?\bheader\.(?:i=@|d=)([a-z0-9.-]+)", re.I)
+
+
+def google_account_notice(raw: bytes) -> bool:
+    """True only for mail Google itself sent and signed (see above)."""
+    try:
+        h = BytesHeaderParser(policy=policy.default).parsebytes(raw)
+        addr = parseaddr(str(h.get("From") or ""))[1].strip().lower()
+        if addr not in GOOGLE_NOTICE_SENDERS:
+            return False
+        results = h.get_all("Authentication-Results") or []
+        top = str(results[0]) if results else ""         # Gmail adds its own on top
+    except Exception:
+        return False
+    if not top.strip().lower().startswith("mx.google.com"):
+        return False
+    domain = addr.split("@", 1)[1]
+    return any(m.group(1).lower() == domain for m in _DKIM_PASS.finditer(top))
+
+
 def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
     """One pass over the inbox. Counts-only report; never raises for one bad message."""
     rep: Dict[str, Any] = {"status": "ok", "listed": 0, "new_drafts": 0, "added_to_existing": 0,
@@ -211,6 +244,15 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly) -> Dict[str, Any]:
             except Conflict:
                 pass
             rep["duplicates"] += 1
+            continue
+        if google_account_notice(raw):
+            # Not an RFQ/order: no draft, no source, no stored content; the
+            # ledger row only stops it being fetched again.
+            try:
+                store.record_inbound_skip(box, mid, None, sha, len(raw), "google_account_notice", rfc_id)
+            except Conflict:
+                pass
+            rep["skipped"] += 1
             continue
         inbound = {"mailbox": box, "provider_id": mid, "thread_id": thread_id}
         try:

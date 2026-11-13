@@ -135,6 +135,15 @@ class OrderDraft:
     provenance: Dict[str, FieldProvenance] = field(default_factory=dict)
     # "rfq" (a request for a quote) | "order" (a purchase) | None (not clear yet)
     request_type: Optional[str] = None
+    # A forwarded email: who forwarded it, each forwarded layer, and the
+    # original sender, as read from the forwarded-message header blocks
+    # (role "forwarded_by" | "original" | "ambiguous"). Read from the received
+    # message; not editable.
+    forward_chain: List[Dict[str, Optional[str]]] = field(default_factory=list)
+    # Rebar callouts in an attachment that are not order lines (drawing notes:
+    # no quantity or length, or a spacing such as "@ 12 o.c."). Shown to the
+    # reviewer verbatim; never turned into items. Not editable.
+    unread_callouts: List[Dict[str, Optional[str]]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         def enc(v: Any) -> Any:
@@ -188,7 +197,8 @@ class OrderDraft:
         prov = {k: build(FieldProvenance, v, f"provenance[{k}]")
                 for k, v in (d.get("provenance") or {}).items()}
         top = {"source", "customer", "contact", "project", "fulfillment", "items",
-               "special_instructions", "provenance", "request_type"}
+               "special_instructions", "provenance", "request_type",
+               "forward_chain", "unread_callouts"}
         if d.get("request_type") not in REQUEST_TYPES:
             raise ValueError("request_type must be rfq, order or null")
         extra = set(d) - top
@@ -197,6 +207,8 @@ class OrderDraft:
         if d.get("items") is not None and not isinstance(d.get("items"), list):
             raise ValueError("items must be a list")
         _check_type("Optional[str]", d.get("special_instructions"), "special_instructions")
+        chain = _str_dicts(d.get("forward_chain"), "forward_chain")
+        callouts = _str_dicts(d.get("unread_callouts"), "unread_callouts")
         source = build(OrderSource, src, "source")
         source.attachments = [build(SourceAttachment, a, f"source.attachments[{i}]")
                               for i, a in enumerate(atts)]
@@ -210,7 +222,20 @@ class OrderDraft:
             special_instructions=d.get("special_instructions"),
             provenance=prov,
             request_type=d.get("request_type"),
+            forward_chain=chain,
+            unread_callouts=callouts,
         )
+
+
+def _str_dicts(v: Any, path: str) -> List[Dict[str, Optional[str]]]:
+    """A list of flat {str: str | None} records (stored JSON / API input)."""
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(
+            isinstance(x, dict) and all(isinstance(k, str) and (y is None or isinstance(y, str))
+                                        for k, y in x.items()) for x in v):
+        raise ValueError(f"{path} must be a list of text records")
+    return [dict(x) for x in v]
 
 
 def _check_type(ann: str, v: Any, path: str) -> None:
