@@ -176,6 +176,7 @@ def validate_order(draft: OrderDraft, today: Optional[date] = None) -> List[Issu
             out.append(_r("time_window_missing", "fulfillment.time_window", "No delivery time window."))
     out.extend(validate_items(draft.items))
     out.extend(attachment_issues(draft))
+    out.extend(forward_issues(draft))
     if getattr(draft, "request_type", None) is None:
         out.append(_r("request_type_unknown", "request_type",
                       "Not clear whether this is a quote request (RFQ) or an order; set the type."))
@@ -197,6 +198,44 @@ def attachment_issues(draft: OrderDraft) -> List[Issue]:
             out.append(_r("attachment_not_read", f"source.attachments[{a.index}]",
                           f"{name} was not read automatically{why}. Open it and "
                           f"check for order details."))
+    return out
+
+
+def _who(x: Dict) -> str:
+    name, email = x.get("name"), x.get("email")
+    return f"{name} <{email}>" if name and email else (email or name or "unknown sender")
+
+
+def forward_issues(draft: OrderDraft) -> List[Issue]:
+    """A forwarded email: show who forwarded it and who originally sent it
+    (with when), so the reviewer confirms the customer. Ambiguous forwards
+    are flagged, never resolved by guessing."""
+    out: List[Issue] = []
+    chain = getattr(draft, "forward_chain", None) or []
+    fwd = [x for x in chain if x.get("role") == "forwarded_by"]
+    orig = next((x for x in chain if x.get("role") == "original"), None)
+    amb = next((x for x in chain if x.get("role") == "ambiguous"), None)
+    if amb:
+        by = f" Forwarded by {_who(fwd[0])}." if fwd else ""
+        out.append(_r("forward_ambiguous", "forward_chain",
+                      f"{amb.get('reason')}{by} The original sender was not read; set the contact."))
+    elif orig:
+        by = ", then ".join(_who(x) for x in fwd) or "unknown"
+        when = f", sent {orig['sent']}" if orig.get("sent") else ""
+        out.append(_r("forwarded_email", "forward_chain",
+                      f"Forwarded by {by}. Original from {_who(orig)}{when}"
+                      f" (subject: {orig.get('subject') or 'none'}). Contact is the original sender; "
+                      f"confirm the customer."))
+    callouts = getattr(draft, "unread_callouts", None) or []
+    by_file: Dict[str, List[str]] = defaultdict(list)
+    for c in callouts:
+        by_file[c.get("attachment") or "attachment"].append(c.get("line") or "")
+    for name, lines in by_file.items():
+        shown = "; ".join(f'"{ln}"' for ln in lines[:3]) + (f" (+{len(lines) - 3} more)" if len(lines) > 3 else "")
+        out.append(_r("attachment_callouts_unread", "unread_callouts",
+                      f"{name}: {len(lines)} rebar callout(s) look like drawing notes, not order lines "
+                      f"(no quantity or length, or a spacing): {shown}. Not added as items; an "
+                      f"estimator must take them off."))
     return out
 
 
