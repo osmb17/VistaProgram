@@ -22,6 +22,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .. import pro_auth
+from .pro_takeoff import ProJobs, send_to_pro, with_pro_status
 from .workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, FrontDeskError,
                        FrontDeskStore)
 
@@ -107,7 +108,9 @@ class VersionIn(BaseModel):
     expected_version: int
 
 
-def build_router(store: FrontDeskStore) -> APIRouter:
+def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None) -> APIRouter:
+    """``pro`` connects Send to PRO Takeoff to PRO's upload path; without it
+    (tests, tools) those routes answer 503."""
     r = APIRouter(prefix=PREFIX)
 
     def call(fn, *a, **k):
@@ -202,6 +205,31 @@ def build_router(store: FrontDeskStore) -> APIRouter:
                     body=body, summary_by=summary_by, occurred_at=occurred_at,
                     participants=participants, subject=subject,
                     files=[(file.filename, file.content_type or "application/octet-stream", data)])
+
+    # ── Send to PRO Takeoff ─────────────────────────────────────────────
+    def _link_view(link: Dict[str, Any]) -> Dict[str, Any]:
+        return {**with_pro_status(link, pro), "requested_by_label": actor_label(link.get("requested_by"))}
+
+    @r.get("/orders/{order_id}/pro-takeoffs")
+    def pro_takeoffs(order_id: str, request: Request):
+        """Each attachment sent to PRO, its PRO job and that job's live status."""
+        actor_for(request)
+        return {"links": [_link_view(x) for x in call(store.pro_links, order_id)]}
+
+    @r.post("/orders/{order_id}/attachments/{index}/pro-takeoff")
+    async def pro_takeoff(order_id: str, index: int, request: Request):
+        """Upload this original PDF into a new PRO job (extract=false: sheets
+        only, no model call) and link it once its SHA-256 matches. A repeat
+        returns the existing link."""
+        actor = actor_for(request)
+        if pro is None:
+            raise HTTPException(status_code=503, detail="PRO Takeoff is not connected on this server.")
+        principal = pro_auth.require_user_principal(request)
+        try:
+            res = await send_to_pro(store, pro, actor, principal, request, order_id, index)
+        except FrontDeskError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+        return {"link": _link_view(res["link"]), "existing": res["existing"]}
 
     @r.get("/orders/{order_id}/pinnacle-dry-run")
     def dry_run(order_id: str, request: Request):

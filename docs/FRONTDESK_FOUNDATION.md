@@ -202,6 +202,32 @@ RFQ / bid vs PO / "please deliver" / "place the order"); both or neither ->
 null + review flag. Editable with audit. A CNSTRUCT form with a PO = order.
 Only `order` can be marked ready for order entry.
 
+## Send to PRO Takeoff (`fd_pro_links`, `src/frontdesk/pro_takeoff.py`)
+
+A Front Desk editor/approver (a signed-in person, never a service key) sends one
+original PDF attachment of an order/RFQ into a NEW PRO job:
+
+- Upload goes through PRO's own upload path (`_create_pdf_job`, shared with
+  `POST /api/v1/jobs/upload`) with `extract=false`: PRO renders sheets and stops
+  at status `rendered`. No model call, no paid gate is touched. The estimator
+  starts extraction inside PRO ("Generate Barlist").
+- Before upload a `pending` row is claimed (unique per order+attachment), so a
+  double click or retry cannot create two jobs; a repeat returns the existing
+  link. A pending row older than 10 min is closed as `failed` (abandoned).
+- After upload the PRO job's input file is re-hashed; only a SHA-256 equal to
+  the attachment's makes the link `linked`. Anything else is `failed` (kept,
+  with the PRO job id) and the request answers 409.
+- Rows are permanent (triggers: finished rows never change, no deletes). Audit
+  events: `pro_takeoff_requested`, `pro_takeoff_linked`, `pro_takeoff_failed`
+  (who + when + job id + both hashes).
+- Front Desk shows only the PRO job's status and an "Open in PRO" link
+  (`/?cnMode=pro&job=<id>`). It never reads or copies bars, quantities or cage
+  counts back, and never approves or releases anything in PRO.
+- Routes: `GET /orders/{id}/pro-takeoffs`,
+  `POST /orders/{id}/attachments/{index}/pro-takeoff`. Backups count and digest
+  `fd_pro_links` (`pro_links`, `pro_links_sha256`).
+- PRO's per-user upload rate limit (`CNSTRUCT_MAX_UPLOADS_PER_HOUR`) applies.
+
 ## Front Desk roadmap (2026-11-12)
 
 1. **Done:** owner-only pilot; scheduled + off-site backups; contact split;
