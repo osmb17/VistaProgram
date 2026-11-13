@@ -96,7 +96,12 @@ def test_relevant_pages_are_chosen_first_and_the_rest_are_listed():
     chosen, skipped = rj.plan_pages(files, max_pages=2)
     assert [p.page for p in chosen] == [5, 10]
     assert "RFQ form" in chosen[0].why and "cage detail sheet" in chosen[1].why
-    assert skipped[0]["pages"] == [1, 2, 3, 4, 6, 7, 8, 9, 11, 12] and "limit" in skipped[0]["reason"]
+    assert skipped[0]["pages"] == [1, 2, 3, 4, 6, 7, 8, 9, 11, 12] and "no RFQ or reinforcement" in skipped[0]["reason"]
+    chosen, skipped = rj.plan_pages(files, max_pages=8)              # room for 8, but only 2 pages are worth it
+    assert [p.page for p in chosen] == [5, 10] and len(skipped[0]["pages"]) == 10
+    short = pdf([FILLER, FILLER])                                    # a short file is read whole
+    chosen, skipped = rj.plan_pages([(0, "letter.pdf", "h", short)], max_pages=8)
+    assert [p.page for p in chosen] == [1, 2] and skipped == []
     picked, sk = rj.plan_pages(files, max_pages=8, selection={0: [3, 11]})       # a person chose pages
     assert [p.page for p in picked] == [3, 11] and sk == []
 

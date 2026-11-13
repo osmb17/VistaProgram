@@ -103,6 +103,12 @@ class PagePlan:
     score: int
     why: List[str] = field(default_factory=list)
     large: bool = False
+    relevant: bool = True
+
+
+SHORT_FILE_PAGES = 3      # a file this short is read whole; in a longer one, only pages that look relevant
+_CONTENT_SIGNALS = ("RFQ form", "cage detail sheet", "bar schedule", "bar callouts", "reinforcement words",
+                    "scanned or image page")
 
 
 def score_page(filename: str, info: Dict[str, Any], n_pages: int) -> Tuple[int, List[str], bool]:
@@ -167,11 +173,22 @@ def plan_pages(files: Sequence[Tuple[int, Optional[str], str, bytes]], max_pages
             if want is not None and info["number"] not in want:
                 continue
             score, why, large = score_page(name, info, n)
-            cand.append(PagePlan(idx, name, sha, int(info["number"]), n, score, why, large))
+            relevant = n <= SHORT_FILE_PAGES or want is not None or any(w in _CONTENT_SIGNALS for w in why)
+            cand.append(PagePlan(idx, name, sha, int(info["number"]), n, score, why, large, relevant))
         if n > len(infos) and selection is None:
             skipped.append({"attachment_index": idx, "filename": name,
                             "pages": [f"{len(infos) + 1}-{n}"],
                             "reason": f"pages after {len(infos)} were not examined"})
+    # In a longer file, a page whose text shows no RFQ or reinforcement content
+    # is not worth a model call: it is listed as unread, and a person can pick it.
+    plain: Dict[int, List[PagePlan]] = {}
+    for p in cand:
+        if not p.relevant:
+            plain.setdefault(p.attachment_index, []).append(p)
+    for idx, ps in sorted(plain.items()):
+        skipped.append({"attachment_index": idx, "filename": ps[0].filename, "pages": sorted(p.page for p in ps),
+                        "reason": "no RFQ or reinforcement content found in the page text"})
+    cand = [p for p in cand if p.relevant]
     ranked = sorted(cand, key=lambda p: (-p.score, p.attachment_index, p.page))
     chosen = sorted(ranked[:max_pages], key=lambda p: (p.attachment_index, p.page))
     left: Dict[int, List[PagePlan]] = {}
