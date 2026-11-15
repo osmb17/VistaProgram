@@ -74,6 +74,9 @@ _VERTS, _RINGS, _BRACES = "rule_cage_verticals", "rule_cage_hoops_standard", "ru
 # withheld -- no count, no spacing, no cut length -- quoting the note and the
 # refusal. A cage whose drawing never states transverse steel still refuses.
 TRANSVERSE_UNRESOLVED_TOKEN = "transverse_unresolved"
+# The hoop note gives the placement but never a bar size (2026-11-15): same
+# partial path, the hoop row is emitted with no size, count or cut length.
+RING_SIZE_TOKEN = "ring_size_not_on_drawing"
 _TRANSVERSE_PLACEMENT = "ring_spacing_in|ring_schedule"
 # engine_review status for such a cage (see transverse_review_item).
 TRANSVERSE_WITHHELD = "TRANSVERSE_WITHHELD"
@@ -274,6 +277,14 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                "refusal": f"cage contract: required facts missing: {missing}",
                                "evidence": tie_notes}
         missing = []
+    printed_hoops = str(evidence.get("ring_schedule") or "").strip()
+    if missing == ["ring_bar_size"] and printed_hoops:
+        # The drawing calls for hoops and places them, but prints no hoop size.
+        # No size is assumed: the hoop row is withheld, the verticals still run.
+        transverse_withheld = {"status": UNRESOLVED, "missing": list(missing), "kind": "size",
+                               "refusal": f"cage contract: required facts missing: {missing}",
+                               "evidence": [x.strip() for x in printed_hoops.split(" | ") if x.strip()]}
+        missing = []
     if missing:
         raise ValueError(f"cage contract: required facts missing: {missing}")
 
@@ -283,8 +294,12 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     if transverse_withheld:
         # Labelled before the ambiguity loop below, which attaches each quoted
         # note to the ring row as an UNRESOLVED assumption.
-        provenance["ring_schedule"] = {"class": UNRESOLVED, "value": None,
-                                       "evidence": " | ".join(tie_notes), "resolution": UNRESOLVED}
+        if transverse_withheld.get("kind") == "size":
+            provenance["ring_bar_size"] = {"class": UNRESOLVED, "value": None, "resolution": UNRESOLVED,
+                                           "evidence": " | ".join(transverse_withheld["evidence"])}
+        else:
+            provenance["ring_schedule"] = {"class": UNRESOLVED, "value": None,
+                                           "evidence": " | ".join(tie_notes), "resolution": UNRESOLVED}
 
     for f in TEMPLATE_FIELDS:
         if dims.get(f) not in (None, ""):
@@ -719,6 +734,18 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                            f"clearances) runs on the engine default 3\" — cut length withheld until the "
                            f"clearance is read from the drawing or a reviewer approves the clearance value "
                            f"itself (value and name recorded); accepting the row does not release it"}
+    # Spiral finishing turns are a direct term of the cut length. The engine's
+    # default (2 each end) is nobody's confirmed number: a read that misses the
+    # printed turns would otherwise release a cut the drawing does not support
+    # (a G06 sibling pier, 2026-11-15). A verified shop rule (rule_id) or the
+    # printed turns (OBSERVED) release it; the default only shows as an estimate.
+    turns = provenance.get("spiral_end_turns") or {}
+    if getattr(row, "shape", "") == "SPI" and turns.get("class") == COMPANY_STANDARD \
+            and not turns.get("rule_id") and not turns.get("accepted_by"):
+        return {"token": SHOP_DEFAULT_TOKEN, "field": "spiral_end_turns",
+                "why": f"spiral finishing turns are not stated on the drawing; the spiral length runs on the "
+                       f"engine default {turns.get('value')} each end — cut length withheld until the turns are "
+                       f"read from the drawing or a verified shop rule applies"}
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
@@ -807,7 +834,8 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
     from vistadetail.engine.schema import BarRow
 
     withheld = contract["transverse_withheld"]
-    size = contract["inputs"]["ring_bar_size"]
+    no_size = withheld.get("kind") == "size"
+    size = contract["inputs"].get("ring_bar_size") or ""
     probe = BarRow(mark="", size=size, qty=0, length_in=0.0, shape="Rng", source_rule=_RINGS)
     _apply_refs([probe])                                     # Classic's own ref text for ring rows
     raw = dataclasses.asdict(probe)
@@ -820,7 +848,15 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
     # on a row that carries none, and would bury the reason it is open.
     affected = [a for a in contract["assumptions"]
                 if _RINGS in a["affects"] and a.get("field") == "ring_schedule"]
-    reasons = [f"{TRANSVERSE_UNRESOLVED_TOKEN}: {why}"]
+    token, field = TRANSVERSE_UNRESOLVED_TOKEN, "ring_schedule"
+    if no_size:
+        token, field = RING_SIZE_TOKEN, "ring_bar_size"
+        quoted = "; ".join(f'"{n}"' for n in withheld["evidence"])
+        raw["notes"] = "Hoops — bar size not on the drawing; size, count and cut length withheld"
+        why = (f"hoop bar size is not on the drawing — the hoop note reads {quoted} and gives no size, so no "
+               f"size, count or cut length was generated; the vertical bars are unaffected")
+        affected = []
+    reasons = [f"{token}: {why}"]
     reasons += [f"{a['class'].lower()}: {a['field']} — {a['why']}" for a in affected]
     payload = {
         "row": raw,
@@ -840,12 +876,12 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
         "engine_warnings": warnings,
         "needs_review": True,
         "review_reasons": reasons,
-        "fabrication_withheld": {"token": TRANSVERSE_UNRESOLVED_TOKEN, "field": "ring_schedule", "why": why,
+        "fabrication_withheld": {"token": token, "field": field, "why": why,
                                  "refusal": withheld["refusal"], "evidence": list(withheld["evidence"])},
     }
     return {
         "quantity": None,                     # open: never a count the drawing did not give
-        "bar_size": size,
+        "bar_size": size or None,             # open: never a size the drawing did not give
         "bar_type": "fixed_qty",
         "bar_marks": [],
         "location": raw["ref"],
@@ -947,18 +983,22 @@ def transverse_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -
     import copy as _copy
     ring = next((r for r in rows if isinstance(r, dict) and isinstance(r.get(CLASSIC_ROW_KEY), dict)
                  and ((r[CLASSIC_ROW_KEY].get("fabrication_withheld") or {}).get("token")
-                      == TRANSVERSE_UNRESOLVED_TOKEN)), None)
+                      in (TRANSVERSE_UNRESOLVED_TOKEN, RING_SIZE_TOKEN))), None)
     if ring is None:
         return None
     w = ring[CLASSIC_ROW_KEY]["fabrication_withheld"]
+    reason = (f"ring/tie steel withheld: the tie note is unreadable or contradictory, so no ring count, "
+              f"spacing or cut length was generated ({w['refusal']}). The vertical and brace rows are "
+              f"in the barlist; the {ring['bar_size']} ring row carries its size only")
+    if w.get("token") == RING_SIZE_TOKEN:
+        reason = (f"hoop steel withheld: the hoop note gives no bar size, so no size, count or cut length was "
+                  f"generated ({w['refusal']}). The vertical and brace rows are in the barlist")
     return {
         "plan_code": PLAN_CODE,
         "status": TRANSVERSE_WITHHELD,
         "structure_ref": struct.get("structure_ref"),
         "structure_label": struct.get("structure_label") or struct.get("element_label"),
-        "reason": (f"ring/tie steel withheld: the tie note is unreadable or contradictory, so no ring count, "
-                   f"spacing or cut length was generated ({w['refusal']}). The vertical and brace rows are "
-                   f"in the barlist; the {ring['bar_size']} ring row carries its size only"),
+        "reason": reason,
         "problems": list(w.get("evidence") or []),
         "cage_params": _copy.deepcopy(struct.get("cage_params")),
         "param_extraction": _copy.deepcopy(struct.get("param_extraction")),
