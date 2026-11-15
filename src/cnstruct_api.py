@@ -2625,6 +2625,7 @@ def create_app(
         from .row_evidence import evidence_summary, row_evidence
         from .derived_recalc import (ESTIMATE_LABEL, fabrication_restricted,
                                      withheld_override_fields)
+        from .review_reason_view import review_reason_view
         orig_map: Dict[int, Dict[str, Any]] = {}
         for ov in overrides:
             orig_map.setdefault(ov["row_idx"], {})[ov["field"]] = {
@@ -2653,6 +2654,9 @@ def create_app(
                 "label": ESTIMATE_LABEL if restricted else None,
                 "estimate": (str(r.get("EstimatedCutLength") or "") or None) if restricted else None,
             }
+            # The served note split for display: one summary line, then every clause.
+            # NeedsReviewReason itself is served unchanged (src/review_reason_view.py).
+            r["_review_reason"] = review_reason_view(r)
             # Human review state. Absent means unreviewed — an AI row is never
             # presented as confirmed unless a person confirmed it.
             rv = reviews.get(i)
