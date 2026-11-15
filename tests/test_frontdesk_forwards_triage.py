@@ -306,3 +306,31 @@ def test_a_contractor_rfq_with_alarming_words_is_never_skipped(store):
               headers=[("Authentication-Results", "mx.google.com; dkim=pass header.i=@contractor.example")])
     assert gi.google_account_notice(rfq) is False
     assert poll(store, FakeGmail({"r1": rfq}))["new_drafts"] == 1
+
+
+# ── bid-portal vendor alerts share the inbox but are not RFQs ─────────────────
+PB_OK = "mx.google.com; dkim=pass header.i=@planetbids.com header.s=x header.b=y"
+
+
+def test_bid_portal_alerts_make_no_draft_and_are_not_refetched(store, tmp_path):
+    alert = notice(1, sender="PlanetBids <customercare@planetbids.com>", auth=PB_OK)
+    fake = FakeGmail({"p1": alert})
+    rep = poll(store, fake)
+    assert (rep["new_drafts"], rep["skipped"]) == (0, 1)
+    with sqlite3.connect(tmp_path / "frontdesk.db") as c:
+        assert c.execute("SELECT outcome, raw IS NULL, order_id FROM fd_inbound").fetchall() == \
+            [("skipped:bid_portal_alert", 1, None)]                         # no content kept
+        assert c.execute("SELECT COUNT(*) FROM fd_orders").fetchone()[0] == 0
+    assert poll(store, fake)["duplicates"] == 1
+
+
+def test_a_forwarded_or_forged_portal_alert_is_still_reviewed(store):
+    forged = notice(1, sender="PlanetBids <customercare@planetbids.com>",
+                    auth="mx.google.com; dkim=pass header.i=@evil.example")
+    assert gi.bid_portal_alert(forged) is False
+    # A contractor forwarding an alert and asking for a quote is a real request.
+    fwd = eml("Fwd: Opportunity Alert. Can you quote 10 pcs #4 Gr60 20'-0\" straight for this one?\n",
+              subject="Fwd: Opportunity Alert: Sewer Rehabilitation", sender="Jo <jo@contractor.example>",
+              headers=[("Authentication-Results", "mx.google.com; dkim=pass header.i=@contractor.example")])
+    assert gi.bid_portal_alert(fwd) is False
+    assert poll(store, FakeGmail({"f1": fwd}))["new_drafts"] == 1
