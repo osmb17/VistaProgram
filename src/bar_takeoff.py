@@ -37,6 +37,7 @@ from .schedule_table_extractor import (
 )
 from .parametric_dispatcher import apply_parametric_solvers, SWITCHBOARD_PAD_REVIEW
 from .engine_evidence import DRAWING_EVIDENCE_KEY, record_fields as engine_evidence_record_fields
+from .review_note import compose_review_note
 
 logger = logging.getLogger(__name__)
 
@@ -2179,7 +2180,7 @@ def convert_barlist_to_records(
                            else _parse_row_bbox(bar.get('row_bbox') or bar.get('bbox_xywh'))),
                 confidence=confidence_score,
                 needs_review=needs_review,
-                needs_review_reason=" ".join(review_reasons) if review_reasons else None,
+                needs_review_reason=compose_review_note(review_reasons),
                 resolved_from_source=bar.get('resolved_from_source'),
                 source_evidence_count=len(source_evidence),
                 conflict_count=len(field_conflicts),

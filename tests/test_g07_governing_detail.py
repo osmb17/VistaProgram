@@ -71,7 +71,9 @@ def test_missing_detail_is_listed_and_approval_stays_false():
     assert {d["field"]: (d["governing_ref"], d["value"], d["value_origin"]) for d in da["missing_governing_details"]} \
         == {k: ("1/S3.1", v, o) for k, (v, o) in ALL_DEFERRED.items()}
     reasons = by["400"]["needs_review_reason"]
-    assert "unresolved: cover_in — governed by detail 1/S3.1" in reasons
+    # one line names the missing detail once, with every field it holds (review-note cleanup 2026-11-14)
+    line = next(c for c in reasons.split(" | ") if "governed by detail 1/S3.1" in c)
+    assert line.startswith("unresolved: ") and "cover_in 3.0" in line
     assert "not a verified design value" in reasons and "company_standard: cover_in" not in reasons
 
 
@@ -89,9 +91,12 @@ def test_hooks_laps_and_bends_are_unresolved_never_verified_or_invented():
     assert not any("lap" in str(c["classic_engine_row"]["row"].get("shape", "")).lower() for c in by.values())
     # bends: the T1/T2 chart reason is kept, and the missing detail is added to it
     tie = by["400"]["needs_review_reason"]
-    assert "closed-tie chart (T1/T2) not established" in tie and "also governed by detail 1/S3.1" in tie
-    assert "unresolved: lap_splice — governed by detail 1/S3.1" in by["S600"]["needs_review_reason"]
-    assert "unresolved: long_hook_in — governed by detail 1/S3.1" in by["S600"]["needs_review_reason"]
+    assert "closed-tie chart (T1/T2) not established" in tie
+    tie_line = next(c for c in tie.split(" | ") if "governed by detail 1/S3.1" in c)
+    assert "tie_bend_type 'T1'" in tie_line                       # ... and the chart also waits on 1/S3.1
+    vert_line = next(c for c in by["S600"]["needs_review_reason"].split(" | ") if "governed by detail 1/S3.1" in c)
+    assert "lap_splice: lap / splice requirements are not modelled" in vert_line
+    assert "long_hook_in 0.0" in vert_line
     assert "long_hook_in" not in _cer(by)["inputs"] and "lap_splice" not in _cer(by)["inputs"]
 
 
