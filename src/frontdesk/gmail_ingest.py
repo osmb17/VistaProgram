@@ -196,15 +196,20 @@ def _message_id(raw: bytes) -> Optional[str]:
 # dropped because of what it says, and a forged From without Google's
 # signature is still ingested (and reviewed) like any other email.
 GOOGLE_NOTICE_SENDERS = frozenset({"no-reply@accounts.google.com", "no-reply@google.com"})
+# Bid-portal vendor alerts (new bid, registration confirmation) arrive in the
+# same inbox because the mailbox is registered as a vendor. They are public
+# bid notices for Bid Search, never a customer's RFQ or order, so they get no
+# draft. Same proof as above: the exact sender AND that sender's own signature.
+BID_PORTAL_SENDERS = frozenset({"customercare@planetbids.com"})
 _DKIM_PASS = re.compile(r"\bdkim=pass\b[^;]*?\bheader\.(?:i=@|d=)([a-z0-9.-]+)", re.I)
 
 
-def google_account_notice(raw: bytes) -> bool:
-    """True only for mail Google itself sent and signed (see above)."""
+def _signed_by_sender(raw: bytes, senders: frozenset) -> bool:
+    """True only for mail one of `senders` sent and signed with its own domain."""
     try:
         h = BytesHeaderParser(policy=policy.default).parsebytes(raw)
         addr = parseaddr(str(h.get("From") or ""))[1].strip().lower()
-        if addr not in GOOGLE_NOTICE_SENDERS:
+        if addr not in senders:
             return False
         results = h.get_all("Authentication-Results") or []
         top = str(results[0]) if results else ""         # Gmail adds its own on top
@@ -214,6 +219,16 @@ def google_account_notice(raw: bytes) -> bool:
         return False
     domain = addr.split("@", 1)[1]
     return any(m.group(1).lower() == domain for m in _DKIM_PASS.finditer(top))
+
+
+def google_account_notice(raw: bytes) -> bool:
+    """True only for mail Google itself sent and signed (see above)."""
+    return _signed_by_sender(raw, GOOGLE_NOTICE_SENDERS)
+
+
+def bid_portal_alert(raw: bytes) -> bool:
+    """True only for a vendor alert the bid portal itself sent and signed."""
+    return _signed_by_sender(raw, BID_PORTAL_SENDERS)
 
 
 def poll_once(store: FrontDeskStore, client: GmailReadOnly, auto_read: bool = False) -> Dict[str, Any]:
@@ -245,11 +260,13 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly, auto_read: bool = Fa
                 pass
             rep["duplicates"] += 1
             continue
-        if google_account_notice(raw):
+        notice = ("google_account_notice" if google_account_notice(raw)
+                  else "bid_portal_alert" if bid_portal_alert(raw) else None)
+        if notice:
             # Not an RFQ/order: no draft, no source, no stored content; the
             # ledger row only stops it being fetched again.
             try:
-                store.record_inbound_skip(box, mid, None, sha, len(raw), "google_account_notice", rfc_id)
+                store.record_inbound_skip(box, mid, None, sha, len(raw), notice, rfc_id)
             except Conflict:
                 pass
             rep["skipped"] += 1
