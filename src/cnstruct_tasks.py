@@ -101,6 +101,17 @@ def process_job(job_id: str, db_path: str, out_root: str, model: str,
     ocr = bool(job.get("ocr", False))
     from .llm_claude import DEFAULT_PRO_MODEL
     model_name = model or str(job.get("model") or DEFAULT_PRO_MODEL)
+    # Defence in depth for the model policy: whatever queued this, an
+    # extraction never runs on another model and is never switched to Opus
+    # behind the job's back. Render-only work makes no model call.
+    if not render_only:
+        from . import pro_model_policy
+        blocked = pro_model_policy.extraction_block(model_name)
+        if blocked:
+            logger.error("process_job: model policy refused job %s on %s", job_id, model_name)
+            store.update_job_status(job_id, "failed", message="Model policy: extraction not started", error=blocked)
+            return
+    logger.info("process_job: job %s runs on model %s (render_only=%s)", job_id, model_name, render_only)
     worker_pid = os.getpid()
     pdf_name = pdf_path.name
 

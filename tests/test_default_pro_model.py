@@ -41,23 +41,38 @@ def test_blank_model_also_defaults_to_opus(client, minimal_pdf, queued):
     assert r.status_code == 200 and r.json()["model"] == OPUS
 
 
-def test_explicit_sonnet_still_works(client, minimal_pdf, queued):
+def test_explicit_sonnet_is_refused_under_the_model_policy(client, minimal_pdf, queued):
+    """Was "explicit Sonnet still works" until 2026-11-18: PRO extraction is Opus 5.5 only
+    (src/pro_model_policy.py; full coverage in tests/test_pro_model_policy.py)."""
+    r = _upload(client, minimal_pdf, model=SONNET)
+    assert r.status_code == 400 and SONNET in r.json()["detail"]
+    assert queued == []
+
+
+def test_explicit_sonnet_still_works_when_the_policy_is_opened(client, minimal_pdf, queued, monkeypatch):
+    monkeypatch.setenv("CNSTRUCT_PRO_MODEL_POLICY", "open")
     r = _upload(client, minimal_pdf, model=SONNET)
     assert r.status_code == 200 and r.json()["model"] == SONNET
     assert queued[-1]["model"] == SONNET
 
 
-def test_existing_job_keeps_its_original_model_on_extract(client, tmp_db, tmp_out, minimal_pdf, queued):
-    """A job created as Sonnet (before the switch) extracts with Sonnet, not the new default."""
+def test_existing_sonnet_job_keeps_its_model_record_and_is_not_extracted(client, tmp_db, tmp_out, minimal_pdf, queued,
+                                                                         monkeypatch):
+    """A job created as Sonnet keeps that record. It is no longer extracted on Sonnet, and it
+    is not switched to Opus behind the user's back: /extract refuses and points to reprocess."""
     from src.cnstruct_store import JobStore
+    monkeypatch.setenv("CNSTRUCT_PRO_MODEL_POLICY", "open")
     job = _upload(client, minimal_pdf, model=SONNET).json()
+    monkeypatch.delenv("CNSTRUCT_PRO_MODEL_POLICY")
     pages = tmp_out / job["job_id"] / "pages"
     pages.mkdir(parents=True, exist_ok=True)
-    (pages / "page_001.png").write_bytes(b"png")               # rendered, so /extract is allowed
+    (pages / "page_001.png").write_bytes(b"png")
     JobStore(tmp_db).update_job_status(job["job_id"], "rendered", message="ready")
-    x = client.post(f"/api/v1/jobs/{job['job_id']}/extract")    # no model in the request
-    assert x.status_code == 200, x.text
-    assert queued[-1]["model"] == SONNET and x.json()["model"] == SONNET
+    n = len(queued)
+    x = client.post(f"/api/v1/jobs/{job['job_id']}/extract")
+    assert x.status_code == 409 and len(queued) == n
+    assert JobStore(tmp_db).get_job(job["job_id"])["model"] == SONNET
+
 
 
 def test_unknown_model_is_still_rejected(client, minimal_pdf, queued):
