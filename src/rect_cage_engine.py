@@ -73,6 +73,10 @@ _CUT_GEOMETRY = {
     _TIES: ("section_width_in", "section_depth_in", "cover_in", "tie_ear_in", "tie_bend_type"),
 }
 UNVERIFIED_DIMENSION_TOKEN = "unverified_dimension"
+# engine_review status of a cage whose height is not settled: its printed
+# families are in the barlist, open and withheld (see length_review_item).
+LENGTH_WITHHELD = "CAGE_LENGTH_WITHHELD"
+_LINK = "footing below"                       # vistadetail.engine.pedestal_link.LINK_FOOTING
 
 
 def unverified_geometry(source_rule: str, provenance: Dict[str, Dict[str, Any]],
@@ -141,7 +145,19 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     from src.cage_engine import accepted_end_clearances, apply_accepted_clearance
     accepted_clear = accepted_end_clearances(dims)
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
+    chain = [dict(c) for c in (dims.pop("_height_chain", None) or []) if isinstance(c, dict)]
+    linked = str(dims.get("supporting_footing") or "") == _LINK
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
+    # The cage length is the one fact a rectangular cage may lack and still be
+    # listed: a pedestal on a footing is often dimensioned in parts (the engine
+    # derives the run from them), and with no parts at all the printed families
+    # (verticals, ties) are still real. Any other missing fact refuses as before.
+    length_withheld: Any = None
+    if "cage_length_ft" in missing and (linked or missing == ["cage_length_ft"]):
+        missing.remove("cage_length_ft")
+        if not linked:
+            length_withheld = {"status": UNRESOLVED, "kind": "not_printed",
+                               "refusal": "rect cage contract: required facts missing: ['cage_length_ft']"}
     if missing:
         raise ValueError(f"rect cage contract: required facts missing: {missing}")
 
@@ -214,23 +230,181 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                        + (f", {r['source_ref']}" if r["source_ref"] else "")
                                        + f"): {r['why']}"})
 
+    # Height parts keep what the drawing said: the text, the component, the view
+    # and whether it is exact or a minimum.
+    for seg in chain:
+        pv = provenance.setdefault(seg["field"], {"class": UNRESOLVED, "value": None, "evidence": None})
+        pv.update(verbatim=seg.get("verbatim"), bound=seg.get("qualifier"), component=seg.get("component"),
+                  source_view=seg.get("evidence_view"))
+
     summary = gate_approval(summarize(authority), missing_details)
     contract = {"contract_version": CONTRACT_VERSION, "dimension_authority": summary, "plan_code": PLAN_CODE,
                 "template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
                 "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
+    if chain:
+        contract["height_chain"] = chain
+    if length_withheld or (linked and "cage_length_ft" not in inputs):
+        # A height that is missing, or derived from parts, never approves the cage.
+        contract["dimension_authority"]["approval_ready"] = False
+    if length_withheld:
+        contract["length_withheld"] = length_withheld
     from src.cage_engine import attach_dropped_families
     attach_dropped_families(contract, dims)
     return contract
 
 
+def _linked_run(contract: Dict[str, Any]) -> Any:
+    """The engine's own pedestal -> footing run for this contract (vistadetail
+    pedestal_link, read-only), or None when the cage is not linked to a footing.
+    The same call the Classic rule makes, so PRO and the engine cannot disagree."""
+    inp = contract["inputs"]
+    if str(inp.get("supporting_footing") or "") != _LINK or "cage_length_ft" in inp:
+        return None
+    from vistadetail.engine import pedestal_link as pl
+    ref = pl.make_refs(
+        link=_LINK, top_above_grade_in=inp.get("pedestal_top_above_grade_in", 0.0),
+        footing_bottom_below_grade_in=inp.get("footing_bottom_below_grade_in", 0.0),
+        footing_top_below_grade_in=inp.get("footing_top_below_grade_in", 0.0),
+        footing_thickness_in=inp.get("footing_thickness_in", 0.0),
+        footing_bottom_cover_in=inp.get("footing_bottom_cover_in", 0.0),
+        top_cover_in=inp.get("pedestal_top_cover_in", 0.0),
+        bottom_basis=inp.get("footing_bottom_basis", pl.BASIS_NOT_SELECTED),
+        source=inp.get("pedestal_link_source", pl.SRC_REVIEW_REQUIRED))
+    return None if ref is None else pl.derive_vertical_run(ref)
+
+
+def _chain_text(contract: Dict[str, Any]) -> str:
+    names = {"pedestal_top_above_grade_in": "pedestal top above grade", "footing_bottom_below_grade_in":
+             "footing bottom below grade", "footing_top_below_grade_in": "footing top below grade",
+             "footing_thickness_in": "footing thickness"}
+    return "; ".join(f"{names.get(c['field'], c['field'])} {c['verbatim']}"
+                     + (f" ({c['evidence_view']})" if c.get("evidence_view") else "")
+                     for c in contract.get("height_chain") or [])
+
+
+def _open_row(contract: Dict[str, Any], warnings: List[Dict[str, str]], rule: str, *, size: str, qty: Any,
+              shape: str, notes: str, why: str, field: str, extra: Any = None) -> Dict[str, Any]:
+    """A printed bar family whose length cannot be established: listed with what
+    the drawing gives (size, and the count when printed), no cut length, no
+    weight, withheld. Same record shape as the circular cage's withheld ring row."""
+    import dataclasses
+    from src.cage_engine import _LEGS
+    from vistadetail.engine.calculator import _apply_refs
+    from vistadetail.engine.classic_parity import UPSTREAM_COMMIT
+    from vistadetail.engine.schema import BarRow
+    probe = BarRow(mark="", size=size, qty=0, length_in=0.0, shape=shape, source_rule=rule)
+    _apply_refs([probe])
+    raw = dataclasses.asdict(probe)
+    raw.update(qty=qty, length_in=None, notes=notes)
+    affected = [a for a in contract["assumptions"] if rule in (a.get("affects") or [])
+                and str(a.get("class") or "").upper() == UNRESOLVED]
+    reasons = [f"{UNVERIFIED_DIMENSION_TOKEN}: {why}"]
+    reasons += [f"{a['class'].lower()}: {a['field']} — {a['why']}" for a in affected]
+    payload = {
+        "row": raw, "fmt": {"length": "", "legs": {L: {"in": None, "fmt": ""} for L in _LEGS}},
+        "weight_lb": None, "bend_dims_required": [],
+        "engine": {"template": TEMPLATE_NAME, "template_version": TEMPLATE_VERSION,
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": UPSTREAM_COMMIT, "rule_not_run": rule},
+        "contract_version": contract["contract_version"], "dimension_authority": contract.get("dimension_authority"),
+        "inputs": dict(contract["inputs"]), "provenance": contract["provenance"], "assumptions": affected,
+        "engine_warnings": warnings, "needs_review": True, "review_reasons": reasons,
+        "fabrication_withheld": {"token": UNVERIFIED_DIMENSION_TOKEN, "field": field, "why": why, "open_row": True,
+                                 **(extra or {})},
+    }
+    return {"quantity": qty, "bar_size": size or None, "bar_type": "fixed_qty", "bar_marks": [],
+            "location": raw["ref"], "description": notes,
+            "shape_type": _SHAPE_MAP.get(shape, {"shape_type": None})["shape_type"],
+            "source": SOURCE_TAG, "confidence": 0.0, "needs_review": True,
+            "needs_review_reason": " | ".join(reasons), CLASSIC_ROW_KEY: payload}
+
+
+def _open_family_rows(contract: Dict[str, Any], warnings: List[Dict[str, str]], why: str, field: str,
+                      extra: Any = None) -> List[Dict[str, Any]]:
+    """The verticals and the ties of a cage whose height is not established."""
+    inp = contract["inputs"]
+    hook = float(inp.get("long_hook_in") or 0.0) > 0
+    tie_note = f"Ties {inp['tie_bar_size']} @ {float(inp['tie_spacing_in']):g}\" o.c.; count and cut length open"
+    return [
+        _open_row(contract, warnings, _LONGS, size=str(inp["long_bar_size"]), qty=int(inp["long_count"]),
+                  shape="L" if hook else "Str", why=why, field=field, extra=extra,
+                  notes="Longitudinal bars" + (" (hooked)" if hook else "") + "; cut length open"),
+        _open_row(contract, warnings, _TIES, size=str(inp["tie_bar_size"]), qty=None, shape="Rect", why=why,
+                  field=field, extra=extra, notes=tie_note),
+    ]
+
+
+def length_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -> Any:
+    """Cage-level review item for a rectangular cage listed with open rows, or None.
+
+    Same record shape as a withheld cage, with ``withholds_bars`` False: the rows
+    are in the barlist, and rows other passes read for neighbouring members (the
+    footing's own mat) are not this cage's to withhold."""
+    import copy as _copy
+    open_rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get(CLASSIC_ROW_KEY), dict)
+                 and (r[CLASSIC_ROW_KEY].get("fabrication_withheld") or {}).get("open_row")]
+    if not open_rows:
+        return None
+    w = open_rows[0][CLASSIC_ROW_KEY]["fabrication_withheld"]
+    return {"plan_code": PLAN_CODE, "status": LENGTH_WITHHELD,
+            "structure_ref": struct.get("structure_ref"),
+            "structure_label": struct.get("structure_label") or struct.get("element_label"),
+            "reason": f"cage height not established: {w['why']}. The printed verticals and ties are in the "
+                      f"barlist with no cut length",
+            # the read's own problems ride along (e.g. "an embedment requirement, not the cage extent")
+            "problems": [w["why"]] + [str(x) for src in (struct.get("cage_params_source"), struct.get("param_extraction"))
+                                      if isinstance(src, dict) for x in (src.get("problems") or [])],
+            "cage_params": _copy.deepcopy(struct.get("cage_params")),
+            "param_extraction": _copy.deepcopy(struct.get("param_extraction")),
+            "withheld_callouts": [], "withholds_bars": False, "fabrication_rows": 0, "approval_ready": False}
+
+
 def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Contract → Classic Rectangular Cage → one PRO callout per Classic BarRow."""
+    """Contract → Classic Rectangular Cage → one PRO callout per Classic BarRow.
+
+    Without an established height the engine's length-dependent rules are not
+    used: the verticals and ties are emitted as open rows (``_open_family_rows``).
+    A height the engine derives from printed parts runs, as an estimate only."""
     from vistadetail.engine.templates.rectangular_cage import RectangularCageTemplate
     contract = build_rect_contract(dims)
+    if contract.get("length_withheld"):
+        why = ("no cage length is printed and no height parts were read for this member, so no vertical "
+               "length and no tie count was generated; size, count and spacing are as printed")
+        return _open_family_rows(contract, [], why, "cage_length_ft")
+    link = _linked_run(contract)
     rows, warnings = run_classic_engine(contract["inputs"], RectangularCageTemplate())
     out: List[Dict[str, Any]] = []
+    if link is not None and not link.resolved:
+        # Two routes to the footing bottom that disagree, or a part missing: the
+        # engine derives no run and nothing here picks one.
+        why = (f"cage height not established from the printed parts ({_chain_text(contract)}): "
+               f"{link.review_flag() or 'vertical run unresolved'}; no route is chosen, so no vertical length "
+               f"and no tie count was generated")
+        out = _open_family_rows(contract, warnings, why, "footing_bottom_below_grade_in",
+                                {"conflict": link.conflict or None})
+        rows = [r for r in rows if r.source_rule == _BRACES]
+    bounds = sorted({str(c.get("qualifier")) for c in contract.get("height_chain") or []} - {"exact"})
     for row in rows:
         payload = classic_payload(row, contract, warnings)
+        if link is not None and link.resolved and row.source_rule in (_LONGS, _TIES):
+            # A run added up from printed parts is an estimate, never a cut; a
+            # part printed as a minimum makes the whole height a minimum.
+            limit = ("; it includes a minimum dimension, so the height is a minimum, not an installed "
+                     "dimension") if "min" in bounds else (
+                     "; a part is not stated as exact" if bounds else "")
+            derived = (f"vertical run {link.explain()} is derived from printed parts ({_chain_text(contract)})"
+                       f"{limit}")
+            if row.source_rule == _LONGS:
+                prior = payload.get("fabrication_withheld")
+                why = derived + " — cut length withheld until the height is confirmed"
+                payload["fabrication_withheld"] = {"token": UNVERIFIED_DIMENSION_TOKEN,
+                                                   "field": "footing_bottom_below_grade_in", "why": why,
+                                                   "bound": "min" if "min" in bounds else (bounds[0] if bounds else "exact"),
+                                                   **({"also": prior} if prior else {})}
+                payload["review_reasons"].insert(0, f"{UNVERIFIED_DIMENSION_TOKEN}: {why}")
+            else:
+                payload["review_reasons"].append(f"unresolved: tie count — follows the derived height; {derived}")
+            payload["needs_review"] = True
         if not payload["fabrication_withheld"]:
             # Rectangular only: a cut length built on an unverified dimension is
             # review evidence, not fabrication data (G07: markup length, cover and

@@ -196,8 +196,11 @@ def test_embedment_candidate_is_evidence_not_a_conflict():
 
 
 def test_embedment_note_alone_is_never_a_cage_length():
+    """Until 2026-11-18 this cage was refused whole (zero rows). The embedment note is still
+    never a cage length; the printed verticals and ties are now listed with no length."""
     _, rows, review = _run([_rect("R2b", cage_length="24\" MIN EMBED")])
-    assert rows == [] and len(review) == 1 and "cage_length_ft" in review[0]["reason"]
+    assert rows and all(not r["cut"] and not r["est"] for r in rows)       # no length from the embedment note
+    assert len(review) == 1 and review[0]["status"] == "CAGE_LENGTH_WITHHELD" and review[0]["withholds_bars"] is False
     assert any("embedment / clearance requirement" in p for p in review[0]["problems"] or [])  # the reason is carried
 
 

@@ -935,6 +935,71 @@ def _cover_from_notes(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[st
         return
 
 
+# height_chain "measures" -> the Classic engine's pedestal-link input (vistadetail/engine/pedestal_link.py).
+_HEIGHT_FIELDS = {
+    "pedestal_top_above_grade": "pedestal_top_above_grade_in",
+    "footing_bottom_below_grade": "footing_bottom_below_grade_in",
+    "footing_top_below_grade": "footing_top_below_grade_in",
+    "footing_thickness": "footing_thickness_in",
+}
+_MIN_WORD_RE = re.compile(r"\bmin(?:imum)?\b\.?", re.I)
+_MAX_WORD_RE = re.compile(r"\bmax(?:imum)?\b\.?", re.I)
+
+
+def _height_chain(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[str, str]) -> None:
+    """
+    Printed height parts -> the engine's pedestal -> footing link inputs.
+
+    Each part keeps its verbatim text, the component it belongs to, the view it
+    is printed in and whether it is exact or a minimum / maximum (the read's
+    qualifier, or MIN / MAX in the text itself). Nothing is summed and no
+    governing route is chosen here: the engine derives the run from the parts,
+    and reports it unresolved when two routes disagree. A part printed twice
+    with different values is not passed at all.
+    """
+    segs = [s for s in (params.get("height_chain") or []) if isinstance(s, dict)]
+    meta: List[Dict[str, Any]] = []
+    seen: Dict[str, List[float]] = {}
+    for s in segs:
+        field = _HEIGHT_FIELDS.get(str(s.get("measures") or ""))
+        text = str(s.get("verbatim") or "").strip()
+        value = _dim_in(text)
+        if not field or value is None or value <= 0:
+            continue
+        q = str(s.get("qualifier") or "unknown").lower()
+        if _MIN_WORD_RE.search(text):
+            q = "min"                                   # the printed word wins over the read's label
+        elif _MAX_WORD_RE.search(text):
+            q = "max"
+        elif q not in ("exact", "min", "max"):
+            q = "unknown"
+        seen.setdefault(field, []).append(round(value, 3))
+        meta.append({"field": field, "value_in": round(value, 3), "verbatim": text, "qualifier": q,
+                     "component": str(s.get("component") or "").strip() or None,
+                     "evidence_view": str(s.get("evidence_view") or "").strip() or None})
+    if not meta:
+        return
+    out["_height_chain"] = meta
+    clash = {f for f, vals in seen.items() if len(set(vals)) > 1}
+    for m in meta:
+        f = m["field"]
+        if f in clash:
+            prov[f] = "UNRESOLVED"
+            out.setdefault("_evidence", {})[f] = "printed with different values: " + ", ".join(
+                x["verbatim"] for x in meta if x["field"] == f)
+            continue
+        out[f] = m["value_in"]
+        prov[f] = "OBSERVED" if m["qualifier"] == "exact" else "UNRESOLVED"
+        out.setdefault("_evidence", {})[f] = m["verbatim"] + (
+            "" if m["qualifier"] == "exact" else f" ({ {'min': 'a minimum', 'max': 'a maximum'}.get(m['qualifier'], 'exact or minimum not stated') }, not an installed dimension)")
+    has_top = "pedestal_top_above_grade_in" in out
+    has_bottom = "footing_bottom_below_grade_in" in out or (
+        "footing_top_below_grade_in" in out and "footing_thickness_in" in out)
+    if has_top and has_bottom:
+        out["supporting_footing"], prov["supporting_footing"] = "footing below", "INFERRED"
+        out["pedestal_link_source"], prov["pedestal_link_source"] = "DRAWING", "INFERRED"
+
+
 def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nested reads for the rectangular cage → Classic Rectangular Cage contract
@@ -1020,6 +1085,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         _record_authority(out, key, raw)
     if "cover_in" not in out and prov.get("cover_in") != "UNRESOLVED":
         _cover_from_notes(params, out, prov)
+    _height_chain(params, out, prov)
     long_fams, shared = _extra_bar_families(_entries(params.get("longitudinal_bars")), "longs")
     tie_fams, mixes = _extra_tie_families(params, str(out.get("tie_bar_size") or ""))
     _record_families(out, long_fams, "longs" if shared else None)

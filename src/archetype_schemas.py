@@ -230,6 +230,28 @@ DRILLED_SHAFT_CAGE = _schema(
 # pedestal cage), with verbatim evidence. The engine's T1/T2 tie chart is not a
 # drawing label, so it is deliberately not asked for.
 
+# One printed part of a member's height. A pedestal on a footing is often
+# dimensioned in parts (top above grade; footing bottom below grade, directly
+# or as footing top + thickness) and often as minimums. Each part is read as
+# printed: what it measures, on which component, exact or minimum, and where.
+# Nothing is summed here; a part that is not printed is left out.
+HEIGHT_SEGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "verbatim": {"type": "string", "description": "the dimension exactly as printed, e.g. \"24\\\" Min.\""},
+        "measures": {"type": "string",
+                     "enum": ["pedestal_top_above_grade", "footing_bottom_below_grade", "footing_top_below_grade",
+                              "footing_thickness", "overall_height", "other"],
+                     "description": "what the dimension line spans"},
+        "component": {"type": "string", "description": "the member it belongs to: pedestal / pier / footing / pad"},
+        "qualifier": {"type": "string", "enum": ["exact", "min", "max", "unknown"],
+                      "description": "min when printed MIN / MINIMUM, max when printed MAX, exact when a plain dimension"},
+        "evidence_view": {"type": "string", "description": "the view or detail the dimension is printed in"},
+    },
+    "required": ["verbatim", "measures", "qualifier"],
+}
+
 RECTANGULAR_CAGE = _schema(
     "rectangular_cage",
     "Rectangular or square cage for a pier, column or pedestal: longitudinal "
@@ -240,6 +262,11 @@ RECTANGULAR_CAGE = _schema(
         "section_width": AUTH_DIM("section width, e.g. \"2'-6\\\"\""),
         "section_depth": AUTH_DIM("section depth, e.g. \"2'-6\\\"\""),
         "cage_length": AUTH_DIM("cage / pier length if dimensioned; leave empty if not shown"),
+        "height_chain": {"type": "array", "items": HEIGHT_SEGMENT,
+                         "description": "when no single cage / pier length is printed: every printed vertical "
+                                        "dimension that locates the member's top and bottom, one entry each, "
+                                        "verbatim, including every alternative route the drawing prints. "
+                                        "Do not add them up. Leave empty when cage_length is printed."},
         "longitudinal_bars": {"type": "array", "items": REBAR_CALLOUT,
                               "description": "callouts like \"(12) #6 VERT\""},
         "ties": {"type": "array", "items": REBAR_CALLOUT,

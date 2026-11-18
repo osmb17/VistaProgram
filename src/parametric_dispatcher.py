@@ -1132,6 +1132,13 @@ def apply_parametric_solvers(
         # result (only that withheld ring row carries the token), however matched.
         from .cage_engine import transverse_review_item
         _partial = transverse_review_item(struct, parametric_rows)
+        if _partial is None:
+            # A rectangular cage listed with open rows (height not established).
+            from .rect_cage_engine import length_review_item
+            _partial = length_review_item(struct, parametric_rows)
+            if _partial is not None and schema_review_reason:
+                # what the read itself flagged (e.g. "an embedment requirement, not the cage extent")
+                _partial["problems"] = list(_partial.get("problems") or []) + [schema_review_reason]
         if _partial is not None:
             struct["needs_review"] = True
             struct["engine_refusal"] = _partial
