@@ -280,3 +280,10 @@ def test_saved_production_reads_give_one_cage_with_three_withheld_rows(job):
     recs = _records(ex)
     assert sorted((r["bar_size"], str(r["quantity"])) for r in recs) == [("#3", "7"), ("#4", "2"), ("#6", "4")]
     assert all(r["cut_length_final"] in (None, "") for r in recs)
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")

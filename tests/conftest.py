@@ -99,3 +99,20 @@ def client(app):
 @pytest.fixture(scope="function")
 def minimal_pdf() -> bytes:
     return _minimal_pdf()
+
+
+# ---------------------------------------------------------------------------
+# #3 pole-base rings before the shop confirmed the lap and the bottom ring (2026-11-18)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def unconfirmed_pole_base_ring_rules(monkeypatch):
+    """Run with no verified ring-lap or bottom-ring rule, as the engine behaved before 2026-11-18.
+
+    Tests written before the estimator's answers pin a #3 pole-base ring as
+    "7 rings, lap unconfirmed". They still describe that mechanism;
+    tests/test_cage_pole_base_ring_rules.py covers the rules themselves.
+    """
+    import src.ring_lap as ring_lap
+    monkeypatch.setattr(ring_lap, "VERIFIED_SHOP_LAP_RULES", ())
+    monkeypatch.setattr(ring_lap, "VERIFIED_BOTTOM_RING_RULES", ())
+
