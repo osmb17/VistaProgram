@@ -402,3 +402,10 @@ def test_a_plan_view_item_does_not_own_detail_b_rows():
            "structure_label": "Light Standard Foundation (round pier)", "bar_size": "#6", "quantity": 4}
     kept, items = reconcile_withheld_cages([bar], [item])
     assert kept == [bar] and not items[0].get("cross_pass_rows")
+
+
+# Written before the rack-brace practice was confirmed (2026-11-18): these pin the brace row as a withheld
+# shop default. The verified rule is covered in tests/test_cage_verified_brace_rule.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_brace_rule")

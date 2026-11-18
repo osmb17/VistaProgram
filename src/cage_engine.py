@@ -240,6 +240,36 @@ def _resolve_lap(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
                              "value_origin": res["origin"], "rule_id": res["rule_id"]}
 
 
+_BRACE_FIELDS = ("brace_count", "brace_leg_in", "brace_type")
+
+
+def _apply_verified_brace_rule(provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]]) -> None:
+    """Label the engine's default rack brace with the verified shop rule that confirms it.
+
+    Only when all three brace inputs are the engine's own defaults (nothing on
+    the drawing, nothing supplied) and those defaults are exactly the confirmed
+    practice (src/shop_rules.py). The values do not change: the provenance
+    gains the rule id and who confirmed it, and the row is no longer an
+    unconfirmed shop default (``fabrication_withheld``).
+    """
+    from src import shop_rules
+    rule = shop_rules.verified_brace_rule(_BRACES)
+    if rule is None:
+        return
+    pvs = [provenance.get(f) or {} for f in _BRACE_FIELDS]
+    if not all(pv.get("assumed") and pv.get("class") == COMPANY_STANDARD for pv in pvs):
+        return
+    if not rule.covers_defaults(*(pv.get("value") for pv in pvs)):
+        return
+    for f in _BRACE_FIELDS:
+        provenance[f].update(rule_id=rule.rule_id, verified_by=rule.verified_by, verified_on=rule.verified_on,
+                             value_origin="verified_shop_rule", evidence=rule.source)
+    for a in assumptions:
+        if a.get("field") == "brace_count":
+            a["why"] = rule.label()
+            a["rule_id"] = rule.rule_id
+
+
 def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     """
     Turn solver dims (+ optional ``_provenance`` / ``_evidence``) into the
@@ -317,6 +347,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                 why = f"{evidence.get(field) or 'stated value unusable'}; engine default used"
                 cls = UNRESOLVED
             _assume(field, value, cls, affects, why)
+
+    _apply_verified_brace_rule(provenance, assumptions)
 
     # Ambiguities the drawing reader could not settle (e.g. a tie note with no
     # spacing for the remainder): carried as review reasons on the rows they touch.
@@ -725,6 +757,23 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     pv = provenance.get(field) or {}
     if pv.get("class") != COMPANY_STANDARD and not pv.get("assumed"):
         return None                     # the drawing called for it
+    if rule == _BRACES and pv.get("rule_id"):
+        # A verified shop rule vouches for this brace, and only for the exact
+        # brace it describes (count, size, legs): anything else stays withheld.
+        from src import shop_rules
+        confirmed = shop_rules.verified_brace_rule(rule)
+        if confirmed is not None and confirmed.rule_id == pv["rule_id"] and confirmed.covers_row(row):
+            # The rule vouches for the brace, not for the ring OD its gut is cut
+            # to (OD = hole diameter - 2 x cover). Both must be drawing facts.
+            loose = [f for f in ("hole_diameter_ft", "cover_in")
+                     if (provenance.get(f) or {}).get("class") not in (OBSERVED, INFERRED)]
+            if not loose:
+                return None
+            names = " and ".join({"hole_diameter_ft": "the hole diameter", "cover_in": "the side cover"}[f] for f in loose)
+            return {"token": SHOP_DEFAULT_TOKEN, "field": loose[0], "fields": loose, "rule_id": confirmed.rule_id,
+                    "why": f"the brace itself is the confirmed shop practice ({confirmed.rule_id}), but its gut is "
+                           f"cut to the ring OD and {names} did not come from the drawing — cut length withheld "
+                           f"until the OD is read from the drawing"}
     return {"token": SHOP_DEFAULT_TOKEN, "field": field,
             "why": f"{field} is a shop default, not on the drawing — cut length withheld until "
                    f"an estimator accepts the shop practice for this job"}

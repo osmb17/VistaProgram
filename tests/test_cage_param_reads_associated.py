@@ -111,3 +111,10 @@ def test_recorded_gpt_r3_pole_base_gives_one_cage_and_no_cut(tmp_path, monkeypat
     sizes = [r["BarSize"] for r in rows]
     assert sizes.count("#6") <= 1, rows                           # no duplicate vertical family
     assert not [r for r in rows if r["CutLengthFinal"]], [(r["BarSize"], r["CutLengthFinal"]) for r in rows]
+
+
+# Written before the rack-brace practice was confirmed (2026-11-18): these pin the brace row as a withheld
+# shop default. The verified rule is covered in tests/test_cage_verified_brace_rule.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_brace_rule")
