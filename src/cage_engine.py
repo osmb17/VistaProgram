@@ -243,7 +243,8 @@ def _resolve_lap(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
 _BRACE_FIELDS = ("brace_count", "brace_leg_in", "brace_type")
 
 
-def _apply_verified_brace_rule(provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]]) -> None:
+def _apply_verified_brace_rule(provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]],
+                               inputs: Optional[Dict[str, Any]] = None) -> None:
     """Label the engine's default rack brace with the verified shop rule that confirms it.
 
     Only when all three brace inputs are the engine's own defaults (nothing on
@@ -260,6 +261,14 @@ def _apply_verified_brace_rule(provenance: Dict[str, Dict[str, Any]], assumption
     if not all(pv.get("assumed") and pv.get("class") == COMPANY_STANDARD for pv in pvs):
         return
     if not rule.covers_defaults(*(pv.get("value") for pv in pvs)):
+        return
+    transverse = str((inputs or {}).get("transverse_type") or (provenance.get("transverse_type") or {}).get("value") or "")
+    if transverse in rule.excluded_transverse:
+        # The confirmation does not settle this kind of cage: say so on the row
+        # and leave the brace an unconfirmed shop default (withheld).
+        for a in assumptions:
+            if a.get("field") == "brace_count":
+                a["why"] = rule.open_question
         return
     for f in _BRACE_FIELDS:
         provenance[f].update(rule_id=rule.rule_id, verified_by=rule.verified_by, verified_on=rule.verified_on,
@@ -348,7 +357,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                 cls = UNRESOLVED
             _assume(field, value, cls, affects, why)
 
-    _apply_verified_brace_rule(provenance, assumptions)
+    _apply_verified_brace_rule(provenance, assumptions, inputs)
 
     # Ambiguities the drawing reader could not settle (e.g. a tie note with no
     # spacing for the remainder): carried as review reasons on the rows they touch.
@@ -765,15 +774,23 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
         if confirmed is not None and confirmed.rule_id == pv["rule_id"] and confirmed.covers_row(row):
             # The rule vouches for the brace, not for the ring OD its gut is cut
             # to (OD = hole diameter - 2 x cover). Both must be drawing facts.
-            loose = [f for f in ("hole_diameter_ft", "cover_in")
-                     if (provenance.get(f) or {}).get("class") not in (OBSERVED, INFERRED)]
-            if not loose:
+            # The hole diameter must be a drawing fact, and the side cover must be
+            # drawing text that says it is cover: a bare dimension a read filed
+            # as "cover" is a claim, not evidence (shop_rules.cover_is_labelled).
+            problems: List[Tuple[str, str]] = []
+            if (provenance.get("hole_diameter_ft") or {}).get("class") not in (OBSERVED, INFERRED):
+                problems.append(("hole_diameter_ft", "the hole diameter did not come from the drawing"))
+            cover_ok, cover_why = shop_rules.cover_is_labelled(provenance.get("cover_in"))
+            if not cover_ok:
+                problems.append(("cover_in", cover_why))
+            if not problems:
                 return None
-            names = " and ".join({"hole_diameter_ft": "the hole diameter", "cover_in": "the side cover"}[f] for f in loose)
-            return {"token": SHOP_DEFAULT_TOKEN, "field": loose[0], "fields": loose, "rule_id": confirmed.rule_id,
+            return {"token": SHOP_DEFAULT_TOKEN, "field": problems[0][0], "fields": [f for f, _ in problems],
+                    "rule_id": confirmed.rule_id,
                     "why": f"the brace itself is the confirmed shop practice ({confirmed.rule_id}), but its gut is "
-                           f"cut to the ring OD and {names} did not come from the drawing — cut length withheld "
-                           f"until the OD is read from the drawing"}
+                           f"cut to the ring OD (hole diameter less two side covers) and "
+                           + "; ".join(w for _, w in problems)
+                           + " — cut length withheld until the OD is verified from the drawing"}
     return {"token": SHOP_DEFAULT_TOKEN, "field": field,
             "why": f"{field} is a shop default, not on the drawing — cut length withheld until "
                    f"an estimator accepts the shop practice for this job"}
