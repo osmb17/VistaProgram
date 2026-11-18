@@ -99,3 +99,19 @@ def client(app):
 @pytest.fixture(scope="function")
 def minimal_pdf() -> bytes:
     return _minimal_pdf()
+
+
+# ---------------------------------------------------------------------------
+# Rack braces before the shop confirmed them (2026-11-18)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def unconfirmed_brace_rule(monkeypatch):
+    """Run with no verified rack-brace rule, as the engine behaved before 2026-11-18.
+
+    Tests written before the estimator confirmed the brace practice pin the
+    brace row as a withheld shop default. They still describe that mechanism;
+    tests/test_cage_verified_brace_rule.py covers the rule itself, including
+    the same saved reads with the rule in force.
+    """
+    import src.shop_rules as shop_rules
+    monkeypatch.setattr(shop_rules, "VERIFIED_SHOP_BRACE_RULES", ())

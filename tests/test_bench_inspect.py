@@ -178,3 +178,10 @@ def test_private_benchmark_runs_every_pro_stage_on_the_real_pole_base(tmp_path):
     d = json.loads(Path(row["run_dir"], "cage_definition.json").read_text())
     assert {f["role"] for c in d["cages"] for f in c["families"]} >= {"vertical", "transverse"}
     assert (tmp_path / "out" / "side_by_side" / "pole.md").exists()
+
+
+# Written before the rack-brace practice was confirmed (2026-11-18): these pin the brace row as a withheld
+# shop default. The verified rule is covered in tests/test_cage_verified_brace_rule.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_brace_rule")

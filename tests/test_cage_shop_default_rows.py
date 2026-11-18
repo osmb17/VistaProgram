@@ -88,3 +88,10 @@ def test_braces_the_drawing_specifies_are_not_withheld():
                         "prov": {"brace_count": "OBSERVED", "brace_leg_in": "OBSERVED", "brace_type": "OBSERVED"}})
     assert p["fabrication_withheld"] is None
     assert not any(r.startswith(SHOP_DEFAULT_TOKEN) for r in p["review_reasons"])
+
+
+# Written before the rack-brace practice was confirmed (2026-11-18): these pin the brace row as a withheld
+# shop default. The verified rule is covered in tests/test_cage_verified_brace_rule.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_brace_rule")

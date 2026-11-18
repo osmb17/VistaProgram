@@ -243,3 +243,10 @@ def test_full_chain_keeps_the_dropped_family_in_the_records():
     for r in recs:
         if r["bar_size"] in ("#4", "#5"):
             assert r["cut_length_final"] in (None, ""), r["bar_size"]
+
+
+# Written before the rack-brace practice was confirmed (2026-11-18): these pin the brace row as a withheld
+# shop default. The verified rule is covered in tests/test_cage_verified_brace_rule.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_brace_rule")
