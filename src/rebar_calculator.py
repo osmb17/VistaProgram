@@ -1683,19 +1683,67 @@ _MARKUP_WORDS_RE = re.compile(
     r"|\bestimator'?s?\s+(?:notes?|takeoff|annotations?)\b", re.I)
 
 
+# The reader says a dimension was changed on the sheet: "hand-edited", "typed
+# over the original dimension". That is a report of an EDIT, not of a style: a
+# different font or lettering alone is not matched and withholds nothing. It is
+# not proof the dimension is wrong either; whether the edit is an authorized
+# revision is simply not established, so the cut waits and the estimate stays.
+EDITED_SOURCE = "EDITED_DIMENSION"
+_EDITED_WORDS_RE = re.compile(
+    r"\bhand[\s-]?edit\w*\b"
+    r"|\b(?:edited|typed|written|pasted|placed|overwritten)\s+over\s+(?:the\s+|an?\s+)?original\b", re.I)
+
+
 def _markup_source(callout: Dict[str, Any]) -> Optional[str]:
     src = str(callout.get("evidence_source") or "").strip().upper()
     if src in _MARKUP_SOURCES:
         return src
     said = " ".join(str(callout.get(k) or "") for k in ("location", "notes", "description", "evidence_text"))
-    return "MARKUP" if _MARKUP_WORDS_RE.search(said) else None
+    if _MARKUP_WORDS_RE.search(said):
+        return "MARKUP"
+    return EDITED_SOURCE if _EDITED_WORDS_RE.search(said) or callout.get(_EDIT_REPORT_KEY) else None
+
+
+_EDIT_REPORT_KEY = "_edited_dimension_report"
+
+
+def _share_edited_dimension_report(callouts: List[Dict[str, Any]]) -> None:
+    """A read reports an edited member dimension once, on one row ("the 2ft width
+    label appears hand-edited over the original dimension"); the other rows of
+    the same member built on that dimension say only "same as direction 1".
+
+    Rows of the member that print no length of their own (their length is
+    computed from the member's dimensions) inherit the report, quoted. A row
+    with its own printed length is not touched."""
+    reports: List[str] = []
+    for c in callouts:
+        for sentence in re.split(r"(?<=[.;])\s+", str(c.get("notes") or "")):
+            if _EDITED_WORDS_RE.search(sentence) and sentence.strip() not in reports:
+                reports.append(sentence.strip())
+    if not reports:
+        return
+    for c in callouts:
+        if _markup_source(c) or any(str(c.get(k) or "").strip() for k in ("dim_a", "dim_b", "dim_c")):
+            continue
+        c[_EDIT_REPORT_KEY] = " ".join(reports)
 
 
 def _markup_estimate_basis(bar: Dict[str, Any], callout: Dict[str, Any], src: str) -> str:
     """Why a markup row's estimate is only an estimate: its assumptions, then the
     specific questions an estimator must answer before it can be cut."""
-    assumptions = [f"read from {'handwriting' if src == 'MARKUP' else 'handwriting mixed with print'}"]
+    assumptions = [("a dimension it is built from is reported as edited over the original drawing"
+                    + (f" (reported on another row of this member: \"{callout[_EDIT_REPORT_KEY]}\")"
+                       if callout.get(_EDIT_REPORT_KEY) else "")
+                    if src == EDITED_SOURCE else
+                    f"read from {'handwriting' if src == 'MARKUP' else 'handwriting mixed with print'}")]
     questions = _markup_questions(bar, callout)
+    if src == EDITED_SOURCE:
+        # Nothing was read from handwriting: the open question is the edit itself.
+        questions = [q for q in questions if "which dimensions does it span" not in q][:-1] + [
+            "Is the edited dimension an authorized revision to the issued drawing (who approved it, under which "
+            "revision), and does it apply to this member?"]
+        text = "the calculated length as read; assumes " + "; ".join(assumptions)
+        return text + ". Questions: " + " ".join(f"({n}) {q}" for n, q in enumerate(questions, 1))
     text = "the calculated length from the markup as read; assumes " + "; ".join(assumptions)
     if questions:
         text += ". Questions: " + " ".join(f"({n}) {q}" for n, q in enumerate(questions, 1))
@@ -1738,6 +1786,9 @@ def _withhold_markup_evidence(entry: Optional[Dict[str, Any]], callout: Dict[str
         return entry
     why = ("values come from handwriting on the sheet, not the issued drawing"
            if src == "MARKUP" else
+           "a dimension this length is built from is reported as edited over the original drawing; whether that "
+           "edit is an authorized revision is not established, so the length is an estimate"
+           if src == EDITED_SOURCE else
            "some values come from handwriting on the sheet; the printed drawing does not support the row as read")
     for bar in entry.get("bars") or []:
         if bar.get("classic_engine_row"):
@@ -4610,6 +4661,8 @@ def generate_full_barlist(extracted_data: Dict[str, Any]) -> List[Dict[str, Any]
         # Standard-plan solver rows that state their own shape: same bypass.
         geometry_callouts = [c for c in rebar_callouts if _is_engine_geometry_callout(c)]
         rebar_callouts = [c for c in rebar_callouts if not _is_engine_geometry_callout(c)]
+        # An edited member dimension reported on one row covers the sibling rows built on it.
+        _share_edited_dimension_report(rebar_callouts)
         structure_entries: List[Dict[str, Any]] = []
 
         # ── Pre-processing pass: normalize callouts before any dedup/compute ──

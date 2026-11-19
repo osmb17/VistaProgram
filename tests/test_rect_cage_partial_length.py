@@ -196,6 +196,7 @@ def test_saved_read_gets_the_footing_mat_the_verticals_and_the_ties(tmp_path, mo
     assert [i["status"] for i in items if str(i.get("plan_code") or "").startswith("CAGE")] == [LENGTH_WITHHELD]
     mats = [r for r in rows if r["BarShape"] == "straight" and r["BarSize"] == "#4" and r["Quantity"] == "3"]
     assert len(mats) == 2                                                            # the footing's two mat directions are back
+    assert all(not r["CutLengthFinal"] and r["EstimatedCutLength"] == "1-6" for r in mats)   # listed, estimated, not released
     verts = [r for r in rows if r["BarSize"] == "#4" and r["Quantity"] == "4"]
     assert len(verts) == 1 and not verts[0]["CutLengthFinal"] and not verts[0]["EstimatedCutLength"]
     ties = [r for r in rows if r["BarSize"] == "#3"]
@@ -296,7 +297,7 @@ def test_a_footing_bottom_cover_note_does_not_set_the_pedestal_cover():
 _LIVE = Path("/Users/osmb/VistaSteel/_private_benchmark/cage_mvp_2026-11-15/aghs_paid/live")
 
 
-def test_saved_opus_answer_gives_minimum_estimates_and_releases_only_the_footing_mat(tmp_path, monkeypatch):
+def test_saved_opus_answer_gives_minimum_estimates_and_releases_nothing(tmp_path, monkeypatch):
     from tests.test_page_cage_pipeline_replay import _replay
     if not _LIVE.exists() or not _PDF.exists():
         pytest.skip("private development read not present")
@@ -313,9 +314,15 @@ def test_saved_opus_answer_gives_minimum_estimates_and_releases_only_the_footing
     cage_items = [i for i in items if str(i.get("plan_code") or "").startswith("CAGE")]
     assert [(i["status"], i["withholds_bars"], i["approval_ready"]) for i in cage_items] == [(LENGTH_WITHHELD, False, False)]
     mats = [r for r in rows if r["BarShape"] == "straight" and r["BarSize"] == "#4"]
-    assert [(r["Quantity"], r["CutLengthFinal"]) for r in mats] == [("3", "1-6"), ("3", "1-6")]   # 6 #4 in all
+    # Six #4 in all (3 each way), at the calculated 1-6. Not released: the read's own note says the
+    # footing width that length is built from "appears hand-edited over the original dimension"
+    # (tests/test_edited_dimension_evidence.py). The estimate stays.
+    assert [(r["Quantity"], r["CutLengthFinal"], r["EstimatedCutLength"]) for r in mats] == [("3", "", "1-6"), ("3", "", "1-6")]
+    assert all("markup_not_drawing_evidence" in r["NeedsReviewReason"] and "authorized revision" in r["NeedsReviewReason"]
+               for r in mats)
     cage = [r for r in rows if r not in mats]
     assert cage and all(not r["CutLengthFinal"] for r in cage)            # nothing on the pedestal is cut-ready
+    assert not [r for r in rows if r["CutLengthFinal"]]                   # no cut on this sheet is released
     vert = next(r for r in cage if r["BarSize"] == "#4" and r["Quantity"] == "4")
     assert vert["EstimatedCutLength"] and "minimum" in vert["NeedsReviewReason"]
     assert (vert["DimA"], vert["DimB"]) == ("0-8", "2-2")                 # the engine's estimate, shown, not released
