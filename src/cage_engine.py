@@ -752,6 +752,15 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
         pv = contract["provenance"]["spiral_end_turns"]
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
+    spiral_finish = None
+    if row.shape == "SPI":
+        # Finishing geometry as separate, sourced parameters (src/spiral_finish.py): turns,
+        # hook tails from the scoped shop rule, and the printed-vs-shop difference. Read-only:
+        # the engine's row and the withholding decision are not changed.
+        from src import spiral_finish as _sf
+        spiral_finish = _sf.describe(row, contract)
+        if spiral_finish:
+            reasons.append(_sf.summary_line(spiral_finish))
     withheld = fabrication_withheld(row, contract["provenance"], affected)
     if withheld:
         reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
@@ -780,6 +789,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         "needs_review": bool(reasons),
         "review_reasons": reasons,
         "fabrication_withheld": withheld,
+        **({"spiral_finish": spiral_finish} if spiral_finish else {}),
     }
 
 
