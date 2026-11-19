@@ -146,6 +146,7 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     accepted_clear = accepted_end_clearances(dims)
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     chain = [dict(c) for c in (dims.pop("_height_chain", None) or []) if isinstance(c, dict)]
+    height_basis = dims.pop("_height_basis", None)
     linked = str(dims.get("supporting_footing") or "") == _LINK
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     # The cage length is the one fact a rectangular cage may lack and still be
@@ -243,6 +244,8 @@ def build_rect_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                 "inputs": inputs, "provenance": provenance, "assumptions": assumptions}
     if chain:
         contract["height_chain"] = chain
+    if isinstance(height_basis, dict):
+        contract["height_basis"] = dict(height_basis)
     if length_withheld or (linked and "cage_length_ft" not in inputs):
         # A height that is missing, or derived from parts, never approves the cage.
         contract["dimension_authority"]["approval_ready"] = False
@@ -271,6 +274,22 @@ def _linked_run(contract: Dict[str, Any]) -> Any:
         bottom_basis=inp.get("footing_bottom_basis", pl.BASIS_NOT_SELECTED),
         source=inp.get("pedestal_link_source", pl.SRC_REVIEW_REQUIRED))
     return None if ref is None else pl.derive_vertical_run(ref)
+
+
+SHOP_ADDITION_LABEL = "SHOP ADDITION, NOT ON THE DRAWING (unconfirmed)"
+
+
+def _governing_parts(contract: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The printed parts the derived run actually uses (the governing route only)."""
+    chain = list(contract.get("height_chain") or [])
+    basis = str((contract.get("height_basis") or {}).get("basis") or "")
+    if basis.startswith("direct"):
+        drop = ("footing_top_below_grade_in", "footing_thickness_in")
+    elif basis.startswith("indirect"):
+        drop = ("footing_bottom_below_grade_in",)
+    else:
+        drop = ()
+    return [c for c in chain if c.get("field") not in drop]
 
 
 def _chain_text(contract: Dict[str, Any]) -> str:
@@ -341,16 +360,19 @@ def length_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -> An
     are in the barlist, and rows other passes read for neighbouring members (the
     footing's own mat) are not this cage's to withhold."""
     import copy as _copy
-    open_rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get(CLASSIC_ROW_KEY), dict)
-                 and (r[CLASSIC_ROW_KEY].get("fabrication_withheld") or {}).get("open_row")]
+    def _w(r):
+        return (r[CLASSIC_ROW_KEY].get("fabrication_withheld") or {}) if isinstance(r, dict) and isinstance(
+            r.get(CLASSIC_ROW_KEY), dict) else {}
+    open_rows = [r for r in rows if _w(r).get("open_row") or _w(r).get("derived_height")]
     if not open_rows:
         return None
-    w = open_rows[0][CLASSIC_ROW_KEY]["fabrication_withheld"]
+    w = _w(open_rows[0])
+    tail = ("The printed verticals and ties are in the barlist with no cut length" if w.get("open_row") else
+            "The verticals and ties are in the barlist as estimates; none is released")
     return {"plan_code": PLAN_CODE, "status": LENGTH_WITHHELD,
             "structure_ref": struct.get("structure_ref"),
             "structure_label": struct.get("structure_label") or struct.get("element_label"),
-            "reason": f"cage height not established: {w['why']}. The printed verticals and ties are in the "
-                      f"barlist with no cut length",
+            "reason": f"cage height not established: {w['why']}. {tail}",
             # the read's own problems ride along (e.g. "an embedment requirement, not the cage extent")
             "problems": [w["why"]] + [str(x) for src in (struct.get("cage_params_source"), struct.get("param_extraction"))
                                       if isinstance(src, dict) for x in (src.get("problems") or [])],
@@ -383,27 +405,28 @@ def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
         out = _open_family_rows(contract, warnings, why, "footing_bottom_below_grade_in",
                                 {"conflict": link.conflict or None})
         rows = [r for r in rows if r.source_rule == _BRACES]
-    bounds = sorted({str(c.get("qualifier")) for c in contract.get("height_chain") or []} - {"exact"})
+    basis = contract.get("height_basis") or {}
+    used = _governing_parts(contract)
+    bounds = sorted({str(c.get("qualifier")) for c in used} - {"exact"})
+    bound = basis.get("bound") or ("min" if "min" in bounds else (bounds[0] if bounds else "exact"))
     for row in rows:
         payload = classic_payload(row, contract, warnings)
         if link is not None and link.resolved and row.source_rule in (_LONGS, _TIES):
-            # A run added up from printed parts is an estimate, never a cut; a
-            # part printed as a minimum makes the whole height a minimum.
-            limit = ("; it includes a minimum dimension, so the height is a minimum, not an installed "
-                     "dimension") if "min" in bounds else (
-                     "; a part is not stated as exact" if bounds else "")
+            # A height added up from printed parts is an estimate, never a cut; a
+            # minimum stays a minimum. Every row that depends on it is withheld:
+            # the verticals for their length, the ties for their count.
+            limit = ("; it rests on a minimum, so the height is a lower bound, not an installed dimension"
+                     if bound == "min" else "; a part is not stated as exact" if bound != "exact" else "")
             derived = (f"vertical run {link.explain()} is derived from printed parts ({_chain_text(contract)})"
-                       f"{limit}")
-            if row.source_rule == _LONGS:
-                prior = payload.get("fabrication_withheld")
-                why = derived + " — cut length withheld until the height is confirmed"
-                payload["fabrication_withheld"] = {"token": UNVERIFIED_DIMENSION_TOKEN,
-                                                   "field": "footing_bottom_below_grade_in", "why": why,
-                                                   "bound": "min" if "min" in bounds else (bounds[0] if bounds else "exact"),
-                                                   **({"also": prior} if prior else {})}
-                payload["review_reasons"].insert(0, f"{UNVERIFIED_DIMENSION_TOKEN}: {why}")
-            else:
-                payload["review_reasons"].append(f"unresolved: tie count — follows the derived height; {derived}")
+                       + (f"; {basis['why']}" if basis.get("why") else "") + limit)
+            what = "cut length" if row.source_rule == _LONGS else "tie count"
+            prior = payload.get("fabrication_withheld")
+            why = derived + f" — {what} withheld until an exact fabrication height is authorized"
+            payload["fabrication_withheld"] = {"token": UNVERIFIED_DIMENSION_TOKEN,
+                                               "field": "footing_bottom_below_grade_in", "why": why, "bound": bound,
+                                               "derived_height": True,
+                                               **({"also": prior} if prior else {})}
+            payload["review_reasons"].insert(0, f"{UNVERIFIED_DIMENSION_TOKEN}: {why}")
             payload["needs_review"] = True
         if not payload["fabrication_withheld"]:
             # Rectangular only: a cut length built on an unverified dimension is
@@ -415,10 +438,18 @@ def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
                 payload["review_reasons"].insert(0, f"{unverified['token']}: {unverified['why']}")
                 payload["needs_review"] = True
         legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None})
+        description = row.notes
+        bpv = contract["provenance"].get("brace_count") or {}
+        if row.source_rule == _BRACES and (bpv.get("assumed") or bpv.get("class") == COMPANY_STANDARD):
+            # Not drawing steel: the drawing calls for no brace. Say so where the
+            # row is read, not only in its review note. The engine's own row
+            # (payload["row"]) is left as the engine wrote it.
+            description = f"{SHOP_ADDITION_LABEL}: {row.notes}"
+            payload["shop_addition"] = True
         callout: Dict[str, Any] = {
             "quantity": int(row.qty), "bar_size": row.size, "bar_type": "fixed_qty",
             "bar_marks": [row.mark] if row.mark else [], "location": row.ref,
-            "description": row.notes, "shape_type": legacy["shape_type"],
+            "description": description, "shape_type": legacy["shape_type"],
             "source": SOURCE_TAG, "confidence": 1.0, CLASSIC_ROW_KEY: payload,
         }
         if payload["needs_review"]:

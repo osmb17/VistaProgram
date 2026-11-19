@@ -998,6 +998,65 @@ def _height_chain(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[str, s
     if has_top and has_bottom:
         out["supporting_footing"], prov["supporting_footing"] = "footing below", "INFERRED"
         out["pedestal_link_source"], prov["pedestal_link_source"] = "DRAWING", "INFERRED"
+        basis = _footing_bottom_basis(meta, clash)
+        if basis:
+            out["footing_bottom_basis"], prov["footing_bottom_basis"] = basis["basis"], "INFERRED"
+            out.setdefault("_evidence", {})["footing_bottom_basis"] = basis["why"]
+            out["_height_basis"] = basis
+
+
+_FOOTING_WORDS = re.compile(r"\b(footing|ftg|pad|spread)\b", re.I)
+_BASIS_DIRECT = "direct: grade to footing bottom"                       # vistadetail pedestal_link.BASIS_DIRECT
+_BASIS_INDIRECT = "indirect: grade to footing top + thickness"          # vistadetail pedestal_link.BASIS_INDIRECT
+
+
+def _footing_bottom_basis(meta: List[Dict[str, Any]], clash: set) -> Optional[Dict[str, Any]]:
+    """
+    Which route to the footing bottom governs, when the drawing prints both and
+    they give different depths; None when that cannot be shown.
+
+    Both routes measure grade -> footing bottom (directly, or as footing top +
+    footing thickness). A MINIMUM is a lower bound, not a dimension: "24 MIN" and
+    "6 MIN + 12 MIN" are both satisfied by a footing bottom 24" or more below
+    grade, so two minimums never conflict; the larger one is the governing lower
+    bound. An exact depth that meets the other route's minimum governs as exact.
+    Two exact depths that differ, or an exact depth below the other route's
+    minimum, cannot both hold: that is a conflict and nothing is chosen (the
+    engine reports the run unresolved).
+
+    Only when every part of both routes is printed for the footing itself: a
+    part filed under another member, or under none, is not demonstrably the same
+    endpoint. A maximum or an unqualified part is not resolved either.
+    """
+    by = {m["field"]: m for m in meta if m["field"] not in clash}
+    d, t, th = (by.get(f) for f in ("footing_bottom_below_grade_in", "footing_top_below_grade_in",
+                                    "footing_thickness_in"))
+    if not (d and t and th):
+        return None                                   # one route only: the engine uses it, nothing to decide
+    if not all(_FOOTING_WORDS.search(str(m.get("component") or "")) for m in (d, t, th)):
+        return None
+    if any(m["qualifier"] not in ("exact", "min") for m in (d, t, th)):
+        return None
+    direct, indirect = float(d["value_in"]), float(t["value_in"]) + float(th["value_in"])
+    if abs(direct - indirect) < 1e-6:
+        return None                                   # the routes agree: no basis is needed
+    d_min = d["qualifier"] == "min"
+    i_min = "min" in (t["qualifier"], th["qualifier"])
+    routes = (f"{d['verbatim']} to the footing bottom, and {t['verbatim']} to the footing top plus "
+              f"{th['verbatim']} footing thickness")
+    if d_min and i_min:
+        pick = _BASIS_DIRECT if direct > indirect else _BASIS_INDIRECT
+        return {"basis": pick, "bound": "min", "kind": "compatible_minimums",
+                "why": f"both routes are minimums to the same footing bottom ({routes}); a depth of "
+                       f"{max(direct, indirect):g}\" or more satisfies both, so the larger is the governing lower "
+                       f"bound. It is a minimum, not an installed depth"}
+    if not d_min and i_min and direct >= indirect:
+        return {"basis": _BASIS_DIRECT, "bound": "exact", "kind": "exact_meets_minimum",
+                "why": f"the exact depth meets the other route's minimum ({routes})"}
+    if d_min and not i_min and indirect >= direct:
+        return {"basis": _BASIS_INDIRECT, "bound": "exact", "kind": "exact_meets_minimum",
+                "why": f"the exact depth meets the other route's minimum ({routes})"}
+    return None                                       # exact vs exact, or an exact depth below a minimum: a conflict
 
 
 def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:

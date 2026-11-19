@@ -121,8 +121,11 @@ def test_a_minimum_chain_is_labelled_a_minimum_and_never_an_exact_length():
 
 # ── two chains that disagree: nothing is chosen ───────────────────────────────────
 
-def test_disagreeing_chains_leave_the_verticals_and_ties_open():
-    rows = _solve(_params(height_chain=[TOP, DIRECT_MIN, VIA_TOP_MIN, VIA_THICK_MIN]))
+def test_disagreeing_exact_chains_leave_the_verticals_and_ties_open():
+    """Two EXACT routes to the same footing bottom that give different depths cannot both be
+    true: nothing is chosen. (Two minimums are a different case: see the tests below.)"""
+    rows = _solve(_params(height_chain=[TOP, DIRECT_EXACT, _seg('6"', "footing_top_below_grade", "exact", "footing"),
+                                        _seg('12"', "footing_thickness", "exact", "footing")]))
     by = _by_rule(rows)
     longs, ties = by[LONGS][CLASSIC_ROW_KEY], by[TIES][CLASSIC_ROW_KEY]
     assert (by[LONGS]["quantity"], by[LONGS]["bar_size"]) == (4, "#4")               # printed, so kept
@@ -197,3 +200,127 @@ def test_saved_read_gets_the_footing_mat_the_verticals_and_the_ties(tmp_path, mo
     assert len(verts) == 1 and not verts[0]["CutLengthFinal"] and not verts[0]["EstimatedCutLength"]
     ties = [r for r in rows if r["BarSize"] == "#3"]
     assert len(ties) == 1 and not ties[0]["Quantity"] and not ties[0]["CutLengthFinal"]
+
+
+# ── minimums are lower bounds, not competing exact dimensions ────────────────────────
+# 24" MIN to the footing bottom and (6" MIN + 12" MIN) to the same footing bottom are both
+# satisfied by a footing bottom 24" or more below grade. That is not a conflict: the larger
+# minimum is the governing lower bound. It is still a minimum, never a cut length.
+
+ALL_MIN = [TOP, DIRECT_MIN, VIA_TOP_MIN, VIA_THICK_MIN]
+
+
+def test_two_compatible_minimums_resolve_to_the_larger_lower_bound():
+    by = _by_rule(_solve(_params(height_chain=ALL_MIN)))
+    longs = by[LONGS][CLASSIC_ROW_KEY]
+    assert (longs["row"]["shape"], longs["row"]["leg_a_in"], longs["row"]["leg_b_in"]) == ("L", 8.0, 26.0)
+    w = longs["fabrication_withheld"]
+    assert w["token"] == UNVERIFIED_DIMENSION_TOKEN and w["bound"] == "min"
+    for text in ('24" Min.', '6" Min.', '12" Min.', "lower bound"):
+        assert text in w["why"], text
+    basis = longs["provenance"]["footing_bottom_basis"]
+    assert basis["value"].startswith("direct") and basis["class"] == "INFERRED"
+    assert "conflict" not in w["why"].lower()
+
+
+def test_the_smaller_route_governs_when_it_is_the_larger_minimum():
+    chain = [TOP, _seg('12" Min.', "footing_bottom_below_grade", "min", "footing"), VIA_TOP_MIN, VIA_THICK_MIN]
+    longs = _by_rule(_solve(_params(height_chain=chain)))[LONGS][CLASSIC_ROW_KEY]
+    assert longs["provenance"]["footing_bottom_basis"]["value"].startswith("indirect")
+    assert longs["row"]["leg_b_in"] == 20.0                               # 8" + 18" less the two 3" end clears
+
+
+def test_every_row_that_depends_on_a_minimum_height_is_withheld():
+    by = _by_rule(_solve(_params(height_chain=ALL_MIN)))
+    for rule in (LONGS, TIES):
+        w = by[rule][CLASSIC_ROW_KEY]["fabrication_withheld"]
+        assert w and w["token"] == UNVERIFIED_DIMENSION_TOKEN, rule
+        assert "minimum" in w["why"]
+    assert by[TIES][CLASSIC_ROW_KEY]["row"]["qty"]                        # the count shows, as an estimate
+
+
+def test_an_exact_depth_that_satisfies_the_minimum_route_governs_as_exact():
+    by = _by_rule(_solve(_params(height_chain=[TOP, DIRECT_EXACT, VIA_TOP_MIN, VIA_THICK_MIN])))
+    w = by[LONGS][CLASSIC_ROW_KEY]["fabrication_withheld"]
+    assert w["bound"] == "exact" and "derived" in w["why"]                # still added up from parts: an estimate
+
+
+def test_an_exact_depth_below_the_minimum_route_is_a_real_conflict():
+    chain = [TOP, _seg('12"', "footing_bottom_below_grade", "exact", "footing"), VIA_TOP_MIN, VIA_THICK_MIN]
+    by = _by_rule(_solve(_params(height_chain=chain)))
+    assert by[LONGS][CLASSIC_ROW_KEY]["row"]["length_in"] is None         # 12" exact cannot meet 6" MIN + 12" MIN
+    assert "footing_bottom_basis" not in by[LONGS][CLASSIC_ROW_KEY]["inputs"]
+
+
+@pytest.mark.parametrize("thickness_component", ["pedestal", ""])
+def test_minimums_are_not_merged_unless_both_routes_end_on_the_same_member(thickness_component):
+    """The two routes are only the same measurement when every part belongs to the footing.
+    A thickness filed under another member, or under none, is not demonstrably the same endpoint."""
+    chain = [TOP, DIRECT_MIN, VIA_TOP_MIN, _seg('12" Min.', "footing_thickness", "min", thickness_component)]
+    by = _by_rule(_solve(_params(height_chain=chain)))
+    assert by[LONGS][CLASSIC_ROW_KEY]["row"]["length_in"] is None
+    assert "footing_bottom_basis" not in by[LONGS][CLASSIC_ROW_KEY]["inputs"]
+
+
+# ── the rack brace is a shop addition, and reads as one ────────────────────────────────
+
+def test_rack_brace_row_is_labelled_an_unconfirmed_shop_addition():
+    brace = _by_rule(_solve(_params(height_chain=ALL_MIN)))[BRACES]
+    assert brace["description"].startswith("SHOP ADDITION, NOT ON THE DRAWING (unconfirmed)")
+    assert brace[CLASSIC_ROW_KEY]["shop_addition"] is True
+    assert brace[CLASSIC_ROW_KEY]["fabrication_withheld"]                # never cut-ready as drawing steel
+    assert "SHOP ADDITION" not in brace[CLASSIC_ROW_KEY]["row"]["notes"]  # the engine's own row is untouched
+
+
+def test_a_brace_the_drawing_calls_for_is_not_labelled_a_shop_addition():
+    dims = params_to_solver_dims("CAGE_RECTANGULAR", _params(height_chain=ALL_MIN))
+    dims["brace_count"] = 2
+    dims["_provenance"]["brace_count"] = "OBSERVED"
+    brace = _by_rule(solve_rectangular_cage(dims))[BRACES]
+    assert not brace["description"].startswith("SHOP ADDITION")
+
+
+# ── pedestal cover is never taken from a footing cover note ────────────────────────────
+
+def test_a_footing_bottom_cover_note_does_not_set_the_pedestal_cover():
+    p = _params(height_chain=ALL_MIN, cover_notes=['3" Cover (bottom of pad footing, Detail 1)'],
+                structure_label="Isolated pad foundation: pedestal on spread footing")
+    dims = params_to_solver_dims("CAGE_RECTANGULAR", p)
+    assert dims["_provenance"].get("cover_in") != "OBSERVED" and dims["_provenance"].get("cover_in") != "INFERRED"
+    ties = _by_rule(solve_rectangular_cage(dims))[TIES][CLASSIC_ROW_KEY]
+    assert ties["provenance"]["cover_in"]["class"] in ("COMPANY_STANDARD", "UNRESOLVED")
+
+
+# ── the saved production-model answer (one paid read, 2026-11-19; private gate) ─────────
+
+_LIVE = Path("/Users/osmb/VistaSteel/_private_benchmark/cage_mvp_2026-11-15/aghs_paid/live")
+
+
+def test_saved_opus_answer_gives_minimum_estimates_and_releases_only_the_footing_mat(tmp_path, monkeypatch):
+    from tests.test_page_cage_pipeline_replay import _replay
+    if not _LIVE.exists() or not _PDF.exists():
+        pytest.skip("private development read not present")
+    # The saved run's calls, with its rectangular-cage parameter answer replaced by the one
+    # live answer (the live folder keeps only that call's parsed response).
+    import shutil
+    job = tmp_path / "job"
+    for d in sorted((_JOB / "debug" / "calls").iterdir()):
+        if not d.name.endswith("params_rectangular_cage"):
+            shutil.copytree(d, job / "debug" / "calls" / d.name)
+    live = next(d for d in sorted((_LIVE / "debug" / "calls").iterdir()) if d.name.endswith("params_rectangular_cage"))
+    shutil.copytree(live, job / "debug" / "calls" / ("99999999_999999_9999_" + "params_rectangular_cage"))
+    items, rows = _replay(job, tmp_path, monkeypatch, pdf=_PDF)
+    cage_items = [i for i in items if str(i.get("plan_code") or "").startswith("CAGE")]
+    assert [(i["status"], i["withholds_bars"], i["approval_ready"]) for i in cage_items] == [(LENGTH_WITHHELD, False, False)]
+    mats = [r for r in rows if r["BarShape"] == "straight" and r["BarSize"] == "#4"]
+    assert [(r["Quantity"], r["CutLengthFinal"]) for r in mats] == [("3", "1-6"), ("3", "1-6")]   # 6 #4 in all
+    cage = [r for r in rows if r not in mats]
+    assert cage and all(not r["CutLengthFinal"] for r in cage)            # nothing on the pedestal is cut-ready
+    vert = next(r for r in cage if r["BarSize"] == "#4" and r["Quantity"] == "4")
+    assert vert["EstimatedCutLength"] and "minimum" in vert["NeedsReviewReason"]
+    assert (vert["DimA"], vert["DimB"]) == ("0-8", "2-2")                 # the engine's estimate, shown, not released
+    ties = next(r for r in cage if r["BarSize"] == "#3")
+    assert ties["Quantity"] == "3" and "tie count withheld" in ties["NeedsReviewReason"]
+    assert "names another component" in ties["NeedsReviewReason"]         # the footing cover note is not the pedestal's
+    brace = next(r for r in cage if r["BarShape"] == "u_bar")
+    assert brace["Description"].startswith("SHOP ADDITION, NOT ON THE DRAWING")
