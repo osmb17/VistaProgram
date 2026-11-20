@@ -935,6 +935,130 @@ def _cover_from_notes(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[st
         return
 
 
+# height_chain "measures" -> the Classic engine's pedestal-link input (vistadetail/engine/pedestal_link.py).
+_HEIGHT_FIELDS = {
+    "pedestal_top_above_grade": "pedestal_top_above_grade_in",
+    "footing_bottom_below_grade": "footing_bottom_below_grade_in",
+    "footing_top_below_grade": "footing_top_below_grade_in",
+    "footing_thickness": "footing_thickness_in",
+}
+_MIN_WORD_RE = re.compile(r"\bmin(?:imum)?\b\.?", re.I)
+_MAX_WORD_RE = re.compile(r"\bmax(?:imum)?\b\.?", re.I)
+
+
+def _height_chain(params: Dict[str, Any], out: Dict[str, Any], prov: Dict[str, str]) -> None:
+    """
+    Printed height parts -> the engine's pedestal -> footing link inputs.
+
+    Each part keeps its verbatim text, the component it belongs to, the view it
+    is printed in and whether it is exact or a minimum / maximum (the read's
+    qualifier, or MIN / MAX in the text itself). Nothing is summed and no
+    governing route is chosen here: the engine derives the run from the parts,
+    and reports it unresolved when two routes disagree. A part printed twice
+    with different values is not passed at all.
+    """
+    segs = [s for s in (params.get("height_chain") or []) if isinstance(s, dict)]
+    meta: List[Dict[str, Any]] = []
+    seen: Dict[str, List[float]] = {}
+    for s in segs:
+        field = _HEIGHT_FIELDS.get(str(s.get("measures") or ""))
+        text = str(s.get("verbatim") or "").strip()
+        value = _dim_in(text)
+        if not field or value is None or value <= 0:
+            continue
+        q = str(s.get("qualifier") or "unknown").lower()
+        if _MIN_WORD_RE.search(text):
+            q = "min"                                   # the printed word wins over the read's label
+        elif _MAX_WORD_RE.search(text):
+            q = "max"
+        elif q not in ("exact", "min", "max"):
+            q = "unknown"
+        seen.setdefault(field, []).append(round(value, 3))
+        meta.append({"field": field, "value_in": round(value, 3), "verbatim": text, "qualifier": q,
+                     "component": str(s.get("component") or "").strip() or None,
+                     "evidence_view": str(s.get("evidence_view") or "").strip() or None})
+    if not meta:
+        return
+    out["_height_chain"] = meta
+    clash = {f for f, vals in seen.items() if len(set(vals)) > 1}
+    for m in meta:
+        f = m["field"]
+        if f in clash:
+            prov[f] = "UNRESOLVED"
+            out.setdefault("_evidence", {})[f] = "printed with different values: " + ", ".join(
+                x["verbatim"] for x in meta if x["field"] == f)
+            continue
+        out[f] = m["value_in"]
+        prov[f] = "OBSERVED" if m["qualifier"] == "exact" else "UNRESOLVED"
+        out.setdefault("_evidence", {})[f] = m["verbatim"] + (
+            "" if m["qualifier"] == "exact" else f" ({ {'min': 'a minimum', 'max': 'a maximum'}.get(m['qualifier'], 'exact or minimum not stated') }, not an installed dimension)")
+    has_top = "pedestal_top_above_grade_in" in out
+    has_bottom = "footing_bottom_below_grade_in" in out or (
+        "footing_top_below_grade_in" in out and "footing_thickness_in" in out)
+    if has_top and has_bottom:
+        out["supporting_footing"], prov["supporting_footing"] = "footing below", "INFERRED"
+        out["pedestal_link_source"], prov["pedestal_link_source"] = "DRAWING", "INFERRED"
+        basis = _footing_bottom_basis(meta, clash)
+        if basis:
+            out["footing_bottom_basis"], prov["footing_bottom_basis"] = basis["basis"], "INFERRED"
+            out.setdefault("_evidence", {})["footing_bottom_basis"] = basis["why"]
+            out["_height_basis"] = basis
+
+
+_FOOTING_WORDS = re.compile(r"\b(footing|ftg|pad|spread)\b", re.I)
+_BASIS_DIRECT = "direct: grade to footing bottom"                       # vistadetail pedestal_link.BASIS_DIRECT
+_BASIS_INDIRECT = "indirect: grade to footing top + thickness"          # vistadetail pedestal_link.BASIS_INDIRECT
+
+
+def _footing_bottom_basis(meta: List[Dict[str, Any]], clash: set) -> Optional[Dict[str, Any]]:
+    """
+    Which route to the footing bottom governs, when the drawing prints both and
+    they give different depths; None when that cannot be shown.
+
+    Both routes measure grade -> footing bottom (directly, or as footing top +
+    footing thickness). A MINIMUM is a lower bound, not a dimension: "24 MIN" and
+    "6 MIN + 12 MIN" are both satisfied by a footing bottom 24" or more below
+    grade, so two minimums never conflict; the larger one is the governing lower
+    bound. An exact depth that meets the other route's minimum governs as exact.
+    Two exact depths that differ, or an exact depth below the other route's
+    minimum, cannot both hold: that is a conflict and nothing is chosen (the
+    engine reports the run unresolved).
+
+    Only when every part of both routes is printed for the footing itself: a
+    part filed under another member, or under none, is not demonstrably the same
+    endpoint. A maximum or an unqualified part is not resolved either.
+    """
+    by = {m["field"]: m for m in meta if m["field"] not in clash}
+    d, t, th = (by.get(f) for f in ("footing_bottom_below_grade_in", "footing_top_below_grade_in",
+                                    "footing_thickness_in"))
+    if not (d and t and th):
+        return None                                   # one route only: the engine uses it, nothing to decide
+    if not all(_FOOTING_WORDS.search(str(m.get("component") or "")) for m in (d, t, th)):
+        return None
+    if any(m["qualifier"] not in ("exact", "min") for m in (d, t, th)):
+        return None
+    direct, indirect = float(d["value_in"]), float(t["value_in"]) + float(th["value_in"])
+    if abs(direct - indirect) < 1e-6:
+        return None                                   # the routes agree: no basis is needed
+    d_min = d["qualifier"] == "min"
+    i_min = "min" in (t["qualifier"], th["qualifier"])
+    routes = (f"{d['verbatim']} to the footing bottom, and {t['verbatim']} to the footing top plus "
+              f"{th['verbatim']} footing thickness")
+    if d_min and i_min:
+        pick = _BASIS_DIRECT if direct > indirect else _BASIS_INDIRECT
+        return {"basis": pick, "bound": "min", "kind": "compatible_minimums",
+                "why": f"both routes are minimums to the same footing bottom ({routes}); a depth of "
+                       f"{max(direct, indirect):g}\" or more satisfies both, so the larger is the governing lower "
+                       f"bound. It is a minimum, not an installed depth"}
+    if not d_min and i_min and direct >= indirect:
+        return {"basis": _BASIS_DIRECT, "bound": "exact", "kind": "exact_meets_minimum",
+                "why": f"the exact depth meets the other route's minimum ({routes})"}
+    if d_min and not i_min and indirect >= direct:
+        return {"basis": _BASIS_INDIRECT, "bound": "exact", "kind": "exact_meets_minimum",
+                "why": f"the exact depth meets the other route's minimum ({routes})"}
+    return None                                       # exact vs exact, or an exact depth below a minimum: a conflict
+
+
 def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nested reads for the rectangular cage → Classic Rectangular Cage contract
@@ -1020,6 +1144,7 @@ def _rect_cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         _record_authority(out, key, raw)
     if "cover_in" not in out and prov.get("cover_in") != "UNRESOLVED":
         _cover_from_notes(params, out, prov)
+    _height_chain(params, out, prov)
     long_fams, shared = _extra_bar_families(_entries(params.get("longitudinal_bars")), "longs")
     tie_fams, mixes = _extra_tie_families(params, str(out.get("tie_bar_size") or ""))
     _record_families(out, long_fams, "longs" if shared else None)
