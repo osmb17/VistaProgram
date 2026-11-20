@@ -88,6 +88,7 @@ def reconcile_withheld_cages(bars: List[Any], items: List[Dict[str, Any]]) -> Tu
     if not items:
         return list(bars), items
     items = unique_items(items)
+    partial = [(it, _cage_families(it)) for it in items if it.get("withholds_bars", True) is False]
     kept: List[Any] = []
     for bar in bars:
         g = (lambda k: getattr(bar, k, None)) if not isinstance(bar, dict) else bar.get
@@ -96,13 +97,31 @@ def reconcile_withheld_cages(bars: List[Any], items: List[Dict[str, Any]]) -> Tu
         # conflict, and a loose name match must not strip a neighbour's rows.
         owner = next((it for it in items if it.get("withholds_bars", True)
                       and same_structure(it, g("page_number"), g("structure_ref"), g("structure_label"))), None)
-        if owner is None:
+        if owner is not None:
+            owner.setdefault("cross_pass_rows", []).append(_bar_summary(bar))
+            continue
+        verdict = None if g("classic_engine_row") else next(
+            (v for it, fams in partial
+             if same_structure(it, g("page_number"), g("structure_ref"), g("structure_label"))
+             for v in [_second_read(g, it, fams)] if v), None)
+        if verdict is None:
             kept.append(bar)
             continue
-        owner.setdefault("cross_pass_rows", []).append(_bar_summary(bar))
+        it, kind, family = verdict
+        if kind == "duplicate":
+            it.setdefault("cross_pass_rows", []).append({**_bar_summary(bar), "duplicate_of": family})
+            continue
+        it.setdefault("unresolved_rows", []).append({**_bar_summary(bar), "possible_duplicate_of": family})
+        _hold_possible_duplicate(bar, it, family)
+        kept.append(bar)
     for it in items:
         rows = it.get("cross_pass_rows") or []
-        if rows:
+        if rows and it.get("withholds_bars", True) is False:
+            it["cross_pass_conflict"] = True
+            it["conflict_note"] = (
+                f"another extraction pass read {len(rows)} callout(s) this cage already lists; they are "
+                "kept here as a second observation of the same bars and are not counted again")
+        elif rows:
             it["cross_pass_conflict"] = True
             it["conflict_note"] = (
                 f"another extraction pass produced {len(rows)} row(s) for this cage; they are withheld "
@@ -111,6 +130,80 @@ def reconcile_withheld_cages(bars: List[Any], items: List[Dict[str, Any]]) -> Tu
         it["fabrication_rows"] = 0
         it["approval_ready"] = False
     return kept, items
+
+
+# ── A second read of a PARTLY solved cage (``withholds_bars`` False) ────────────────────────
+# Such a cage keeps its own rows, so nothing above touches a generic read of the same cage:
+# its verticals were listed twice, both cut-ready (integration review 2026-11-19, #58 + #63).
+# Association needs the structure's identity AND the bar family; page and bar size never suffice.
+POSSIBLE_DUPLICATE_TOKEN = "possible_cage_duplicate"
+_LONGITUDINAL_RE = re.compile(r"\bvert|\blongitudinal|\blong\.?\s+bars?\b|\bmain\s+bars?\b", re.I)
+_TRANSVERSE_RE = re.compile(r"\b(?:cross\s*)?(?:ties?|hoops?|rings?|spirals?|stirrups?)\b", re.I)
+_OTHER_MEMBER_RE = re.compile(r"\bmats?\b|\beach\s+way\b|\be\.?\s?w\.?(?=\W|$)|\bgrid\b|\bdowels?\b|\bslab\b|"
+                              r"\bwalls?\b|\bt\s*&\s*b\b|\btop\s+and\s+bottom\b", re.I)
+_TRANSVERSE_SHAPES = frozenset({"ring", "circular_hoop", "rectangular_hoop", "spiral", "tie", "stirrup"})
+_MIN_CALLOUT_CHARS = 6
+
+
+def _size_key(size: Any) -> str:
+    return re.sub(r"\D", "", str(size or ""))
+
+
+def _cage_families(item: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The bar families the cage's own read quoted: family, source field, bar size, callout text."""
+    out = []
+    for v in extracted_values(item):
+        field = str(v.get("field") or "")
+        family = ("longitudinal" if re.match(r"(vertical|longitudinal)", field) else
+                  "transverse" if re.match(r"(ring|tie|spiral|hoop)", field) else "")
+        if family:
+            out.append({"family": family, "field": field, "size": _size_key(v.get("bar_size")),
+                        "text": _norm(v.get("verbatim"))})
+    return out
+
+
+def _row_family(g: Any) -> str:
+    """longitudinal / transverse / other (another member's steel) / '' (the row does not say)."""
+    text = " ".join(str(g(k) or "") for k in ("location", "description", "evidence_text"))
+    lon = bool(_LONGITUDINAL_RE.search(text))
+    tra = bool(_TRANSVERSE_RE.search(text)) or str(g("shape_type") or g("bar_shape") or "") in _TRANSVERSE_SHAPES
+    if lon != tra:
+        return "longitudinal" if lon else "transverse"
+    return "other" if not lon and _OTHER_MEMBER_RE.search(text) else ""
+
+
+def _second_read(g: Any, item: Dict[str, Any], families: List[Dict[str, str]]) -> Optional[Tuple[Dict[str, Any], str, str]]:
+    """Is this row (same structure as partly solved cage ``item``) another read of the cage's bars?
+
+    Returns (item, "duplicate", field) when it quotes the very callout the cage consumed for
+    that family, (item, "possible", family) when the family matches in other words -- or the
+    row names no family and carries a cage bar size -- and None for independent steel."""
+    family, size, text = _row_family(g), _size_key(g("bar_size")), _norm(g("evidence_text"))
+    if family == "other" or not families:
+        return None
+    same = [f for f in families if not family or f["family"] == family]
+    quoted = next((f for f in same if len(text) >= _MIN_CALLOUT_CHARS and f["text"] == text
+                   and (not f["size"] or not size or f["size"] == size)), None)
+    if quoted:
+        return item, "duplicate", quoted["field"]
+    if family:
+        return (item, "possible", family) if same else None
+    hit = next((f for f in families if size and f["size"] == size), None)
+    return (item, "possible", hit["family"]) if hit else None
+
+
+def _hold_possible_duplicate(bar: Any, item: Dict[str, Any], family: str) -> None:
+    """Keep the row for review but never cut-ready (src/fabrication_gate.py blanks its cut)."""
+    cage = item.get("structure_label") or item.get("structure_ref") or "a cage"
+    note = (f"{POSSIBLE_DUPLICATE_TOKEN}: may be a second read of the {family} bars \"{cage}\" already "
+            f"lists (that cage is only partly solved) — cut withheld until a reviewer confirms it is separate steel")
+    get = bar.get if isinstance(bar, dict) else (lambda k: getattr(bar, k, None))
+    reason = " | ".join(x for x in (str(get("needs_review_reason") or "").strip(), note) if x)
+    for k, v in (("needs_review", True), ("needs_review_reason", reason)):
+        if isinstance(bar, dict):
+            bar[k] = v
+        else:
+            setattr(bar, k, v)
 
 
 def unique_items(items: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
