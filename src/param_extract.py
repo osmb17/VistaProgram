@@ -285,6 +285,42 @@ def _drop_echoed_schema_header(archetype: str, params: Any) -> Any:
     return out
 
 
+_ENVELOPE_KEYS = frozenset({"name", "description", "type", "additionalProperties", "required",
+                            "properties", "title", "$schema", "$schema_version"})
+
+
+def _unwrap_echoed_schema_envelope(archetype: str, params: Any) -> tuple:
+    """Return ``(params, unwrapped)``. Recover a read the model answered INSIDE the echoed
+    JSON-schema envelope: ``{"name", "description", "type": "object", "additionalProperties",
+    "properties": {<drawing values>}, "required"}``.
+
+    The prompt prints the schema; 9 of 19 recorded schema reads (Sonnet 4.6, GPT-5.1,
+    provider pilot 2026-11-11) answered in that shape. Read as-is, every fact sat under an
+    unknown ``properties`` key and the read reached the solver empty.
+
+    Structural only, and only when it cannot be anything else:
+      * the schema itself has no property named ``properties``;
+      * every top-level key is an envelope key, and an echoed ``name``/``description``
+        is THIS archetype's (another archetype's envelope is not this read);
+      * every key under ``properties`` is a property of this schema.
+    A value identical to the schema's own descriptor for that key is the schema, not a
+    reading, and is dropped (missing is missing). Values are the model's, verbatim, and
+    go through the same validation and fabrication gates as any read."""
+    schema = ARCHETYPE_PARAM_SCHEMAS[archetype]
+    props = schema.get("properties") or {}
+    if not isinstance(params, dict) or "properties" in props:
+        return params, False
+    inner = params.get("properties")
+    if not isinstance(inner, dict) or not set(params) <= _ENVELOPE_KEYS:
+        return params, False
+    for k in ("name", "description"):
+        if k in params and params[k] != schema.get(k):
+            return params, False
+    if not set(inner) <= set(props):
+        return params, False
+    return {k: v for k, v in inner.items() if v != props[k]}, True
+
+
 def extract_parameters(
     extractor: Any,
     image: Any,
@@ -313,11 +349,15 @@ def extract_parameters(
     prompt = build_extraction_prompt(archetype, schema_version=schema_version)
     params = extractor._call(prompt, image, max_tokens=max_tokens,
                              context=f"params:{archetype}")
+    params, unwrapped = _unwrap_echoed_schema_envelope(archetype, params)
+    if unwrapped:
+        logger.warning("params:%s: read answered inside the echoed schema envelope; "
+                       "its 'properties' values are the read", archetype)
     params = _drop_echoed_schema_header(archetype, params)
     if archetype == "rect_vault" and schema_version == 2:
         from .vault_handoff import resolve_vault
         resolved = resolve_vault(params)
-        return {"archetype": archetype, "params": params,
+        return {"archetype": archetype, "params": params, "envelope_unwrapped": unwrapped,
                 "resolved_params": resolved,
                 "problems": resolved["problems"],
                 "conflicts": resolved["conflicts"],
@@ -333,6 +373,7 @@ def extract_parameters(
     return {
         "archetype": archetype,
         "params": params,
+        "envelope_unwrapped": unwrapped,
         "problems": problems,
         "conflicts": conflicts,
         "needs_review": bool(problems or conflicts),

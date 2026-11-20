@@ -135,9 +135,24 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
         if isinstance(s, dict) and s.get("parametric_plan"):
             summary["cages"] += 1
     rows = [s for s in ex.get("structures") or [] if isinstance(s, dict) and not s.get("view_of")]
+    twice, refused_twins = resolve_cage_read_twice(
+        [s for s in rows if s.get("parametric_plan") and not isinstance(s.get("engine_refusal"), dict)])
+    if twice:
+        summary["cage_read_twice"] = [list(p) for p in twice]
+        logger.warning("Page %d: one printed cage callout solved as two cages %s; every row of those "
+                       "cages withheld, unidentified twin(s) %s refused", page_number, twice, refused_twins)
+    for s in rows:
+        if _name(s) in refused_twins:
+            from .parametric_dispatcher import _withhold_cage
+            _withhold_cage(s, str(s.get("parametric_plan")), "CAGE_READ_TWICE", refused_twins[_name(s)])
+            summary["refused"] += 1
+            if engine_review is not None:
+                engine_review.append({"job_id": job_id, "page_number": page_number, **s["engine_refusal"]})
+    rows = [s for s in rows if _name(s) not in refused_twins]
     if rows:
         cage_records = convert_barlist_to_records(generate_full_barlist({**ex, "structures": rows}), job_id, page_number)
         solved = [s for s in rows if s.get("parametric_plan") and not isinstance(s.get("engine_refusal"), dict)]
+        flag_cage_read_twice(twice, cage_records)
         page_bars, absorbed = absorb_solved_cage_duplicates(solved, page_bars, cage_records)
         if absorbed:
             summary["cross_view_rows"] = absorbed
@@ -201,6 +216,72 @@ def _consumed_callouts(struct: Dict[str, Any]) -> List[Tuple[str, str, str, str]
                 add(c.get("evidence_text"), c.get("bar_size"), name)
     unbuilt = _unbuilt_group_texts(struct)
     return [o for o in out if o[0] not in unbuilt]
+
+
+CAGE_READ_TWICE_TOKEN = "cage_read_twice"
+
+
+def _name(s: Any) -> str:
+    g = (lambda k: s.get(k)) if isinstance(s, dict) else (lambda k: getattr(s, k, None))
+    return str(g("structure_ref") or g("structure_label") or "")
+
+
+# A reference field the model filled with a placeholder names no detail ("Unknown" -> UNKNOWN).
+_PLACEHOLDER_KEYS = frozenset({"UNKNOWN", "DETAILNA", "NOTSHOWN", "DETAILTBD", "NOTVISIBLE", "NOTLABELED"})
+
+
+def resolve_cage_read_twice(solved: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, str]], Dict[str, str]]:
+    """Find solved cages of one page that quote the same printed bar callout.
+
+    A page prints one callout per bar family. Two cages solved under different names that both
+    quote it (normalised verbatim, at least ``_MIN_CALLOUT_CHARS``) are one printed detail read
+    twice, e.g. a whole-page schema read attached to a structure the model named after a
+    neighbouring detail (GPT-5.1 UCSB pole base r3: "Electrical Power Ground Box" carried the
+    pole cage's callouts and released "4 #6 3-6" beside the withheld Detail B).
+
+    Identity comes only from an explicit detail identifier, as in ``associate_cage_views``
+    rule 1b: when exactly one cage of a pair has one, the other is not a second structure and
+    is refused (its facts stay in the review item, it produces no rows, so no bar family is
+    listed twice). The reads are not merged: they are not shown to agree. When both or neither
+    have an identifier, both keep their rows. Every row of every paired cage is withheld
+    (``flag_cage_read_twice``).
+
+    Returns (sorted name pairs, {refused twin name: reason})."""
+    from .parametric_dispatcher import _detail_keys
+    texts: Dict[str, set] = {}
+    ident: Dict[str, bool] = {}
+    for s in solved:
+        texts.setdefault(_name(s), set()).update(t for t, *_ in _consumed_callouts(s))
+        ident[_name(s)] = ident.get(_name(s), False) or bool(set(_detail_keys(s)) - _PLACEHOLDER_KEYS)
+    names = sorted(texts)
+    pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:] if texts[a] & texts[b]]
+    refused: Dict[str, str] = {}
+    for a, b in pairs:
+        if ident[a] != ident[b]:
+            keep, twin = (a, b) if ident[a] else (b, a)
+            refused[twin] = (f"{CAGE_READ_TWICE_TOKEN}: this read quotes the printed callouts of detail {keep!r} "
+                             f"under another name; it is not solved as a second cage. Its facts are kept here "
+                             f"for review; confirm which structure the bars belong to.")
+    return pairs, refused
+
+
+def flag_cage_read_twice(pairs: List[Tuple[str, str]], cage_records: List[Any]) -> None:
+    """Withhold every row of a cage paired by ``resolve_cage_read_twice``; each names the other.
+    Nothing is merged or dropped here."""
+    partners: Dict[str, List[str]] = {}
+    for a, b in pairs:
+        partners.setdefault(a, []).append(b)
+        partners.setdefault(b, []).append(a)
+    for r in cage_records:
+        others = partners.get(_name(r))
+        if not others:
+            continue
+        token = (f"{CAGE_READ_TWICE_TOKEN}: the same printed callout is also read as cage "
+                 f"{'; '.join(sorted(others))} — which structure owns these bars is unresolved")
+        reason = str(getattr(r, "needs_review_reason", "") or "")
+        if CAGE_READ_TWICE_TOKEN not in reason:
+            r.needs_review_reason = f"{reason} | {token}" if reason else token
+        r.needs_review = True
 
 
 _MAIN_GROUPS = ("vertical_bars", "longitudinal_bars")

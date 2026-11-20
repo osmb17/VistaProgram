@@ -1406,6 +1406,7 @@ def prefetch_cage_params(extracted_data: Optional[Dict[str, Any]], page_map: Opt
         s = dict(s)
         s["cage_params"] = {**px["params"], "archetype": archetype}
         s["cage_params_source"] = {"from": "schema_param_extraction", "plan_hint": hint[0],
+                                   "envelope_unwrapped": bool(px.get("envelope_unwrapped")),
                                    "problems": px.get("problems") or [], "conflicts": px.get("conflicts") or []}
         structures.append(s)
     out["structures"] = structures
