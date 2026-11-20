@@ -21,7 +21,7 @@ def test_upload_rejects_non_pdf_extension(client, minimal_pdf):
     resp = client.post(
         "/api/v1/jobs/upload",
         files={"file": ("drawing.docx", io.BytesIO(minimal_pdf), "application/pdf")},
-        data={"model": "claude-sonnet-4-5-20250929"},
+        data={"model": "claude-opus-5-5"},
     )
     assert resp.status_code == 400
     assert "PDF" in resp.json()["detail"]
@@ -32,7 +32,7 @@ def test_upload_rejects_fake_pdf_content(client):
     resp = client.post(
         "/api/v1/jobs/upload",
         files={"file": ("drawing.pdf", io.BytesIO(b"not a real pdf"), "application/pdf")},
-        data={"model": "claude-sonnet-4-5-20250929"},
+        data={"model": "claude-opus-5-5"},
     )
     assert resp.status_code == 400
     assert "PDF" in resp.json()["detail"]
@@ -44,7 +44,7 @@ def test_upload_rejects_file_too_large(client):
     resp = client.post(
         "/api/v1/jobs/upload",
         files={"file": ("drawing.pdf", io.BytesIO(big), "application/pdf")},
-        data={"model": "claude-sonnet-4-5-20250929"},
+        data={"model": "claude-opus-5-5"},
     )
     assert resp.status_code == 413
 
@@ -63,7 +63,7 @@ def test_upload_rejects_invalid_pages(client, minimal_pdf):
     resp = client.post(
         "/api/v1/jobs/upload",
         files={"file": ("drawing.pdf", io.BytesIO(minimal_pdf), "application/pdf")},
-        data={"model": "claude-sonnet-4-5-20250929", "pages": "abc"},
+        data={"model": "claude-opus-5-5", "pages": "abc"},
     )
     assert resp.status_code == 422
 
@@ -87,7 +87,7 @@ def test_upload_rate_limit_triggers(app):
             r = c.post(
                 "/api/v1/jobs/upload",
                 files={"file": ("d.pdf", io.BytesIO(pdf), "application/pdf")},
-                data={"model": "claude-sonnet-4-5-20250929"},
+                data={"model": "claude-opus-5-5"},
             )
             # First 3 may fail for PDF reasons, but NOT 429
             assert r.status_code != 429, f"Got 429 too early (request {_+1})"
@@ -96,7 +96,7 @@ def test_upload_rate_limit_triggers(app):
         r = c.post(
             "/api/v1/jobs/upload",
             files={"file": ("d.pdf", io.BytesIO(pdf), "application/pdf")},
-            data={"model": "claude-sonnet-4-5-20250929"},
+            data={"model": "claude-opus-5-5"},
         )
         assert r.status_code == 429, f"Expected 429 but got {r.status_code}"
 

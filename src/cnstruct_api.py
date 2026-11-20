@@ -1969,7 +1969,13 @@ def create_app(
             pro_auth.check_paid(_principal, auth_cfg)
 
         # ── Model whitelist ───────────────────────────────────────────────────
-        model = (model or "").strip() or DEFAULT_PRO_MODEL
+        # One model for PRO extraction (src/pro_model_policy.py): another model
+        # is refused here, at job creation, never switched quietly.
+        from . import pro_model_policy
+        try:
+            model = pro_model_policy.resolve_new_job_model(model)
+        except pro_model_policy.ModelPolicyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         if model not in _ALLOWED_MODELS:
             raise HTTPException(
                 status_code=400,
@@ -2106,6 +2112,13 @@ def create_app(
                     status_code=409,
                     detail="No rendered pages for this job yet.",
                 )
+
+            # An older job created with another model is not extracted and not
+            # switched: its record stays, and the caller is told to reprocess.
+            from . import pro_model_policy
+            _blocked = pro_model_policy.extraction_block(row.get("model"))
+            if _blocked:
+                raise HTTPException(status_code=409, detail=_blocked)
 
             try:
                 rq_id = enqueue_pipeline_job(
@@ -2571,7 +2584,15 @@ def create_app(
         new_pdf = new_job_dir / orig_pdf.name
         shutil.copy2(str(orig_pdf), str(new_pdf))
 
-        model = payload.model or original.get("model") or DEFAULT_PRO_MODEL
+        # Reprocess makes a NEW job. Under the model policy it is an Opus 5.5 job
+        # whatever the original ran on; the original and its model record stay.
+        from . import pro_model_policy
+        try:
+            model = pro_model_policy.resolve_new_job_model(payload.model)
+        except pro_model_policy.ModelPolicyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not pro_model_policy.policy_enabled():
+            model = payload.model or original.get("model") or DEFAULT_PRO_MODEL
         ocr = payload.ocr if payload.ocr is not None else bool(original.get("ocr", False))
         page_list = _parse_pages_arg(payload.pages or "") or original.get("pages")
 
