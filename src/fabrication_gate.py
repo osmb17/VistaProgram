@@ -46,6 +46,8 @@ CONFLICT_TOKENS: Dict[str, str] = {
                            "but is not cut-ready until its authority is resolved",
     "markup_not_drawing_evidence": "the length comes from handwritten/markup text, not the drawing",
     "unverified_dimension": "a dimension the cut is built from is unverified, conflicting or deferred",
+    "possible_cage_duplicate": "the row may be a second read of bars a partly withheld cage already lists; "
+                               "it is not cut-ready until a reviewer confirms it is separate steel",
 }
 # 2. Uncertain shape
 SHAPE_TOKENS: Dict[str, str] = {
