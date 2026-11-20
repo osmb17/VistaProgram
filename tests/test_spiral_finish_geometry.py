@@ -144,3 +144,48 @@ def test_verticals_and_braces_carry_no_spiral_record():
     for r in rows:
         if r[CLASSIC_ROW_KEY]["row"]["shape"] != "SPI":
             assert "spiral_finish" not in r[CLASSIC_ROW_KEY]
+
+
+# ── a printed count that differs from the shop convention needs a reviewer ───────────────
+# Owner decision, 2026-11-19: the shop's 2 finishing turns are a company convention. When the
+# drawing prints a different count, show both and release no cut until a reviewer authorizes one.
+
+def _no_hook(params):
+    return _strip_only_hook(params)
+
+
+def _strip_only_hook(obj):
+    if isinstance(obj, dict):
+        return {k: _strip_only_hook(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_only_hook(v) for v in obj if not (isinstance(v, str) and "HOOK" in v.upper())]
+    if isinstance(obj, str) and "HOOK" in obj.upper():
+        return ""
+    return obj
+
+
+def test_printed_turns_that_differ_from_the_convention_withhold_the_cut_even_without_a_hook():
+    payload = _spiral(_no_hook(_params()))                               # 1 1/2 printed, no hook on the drawing
+    assert payload["spiral_finish"]["hook"]["printed"] is False
+    w = payload["fabrication_withheld"]
+    assert w and w["field"] == "spiral_end_turns" and w["token"] == "unverified_dimension"
+    for text in ("1.5", "2", sf.verified_turns_rule().rule_id, "reviewer"):
+        assert text in w["why"], text
+    assert payload["row"]["length_in"] == pytest.approx(PRINTED_42)      # the printed count still builds the estimate
+
+
+def test_printed_turns_equal_to_the_convention_are_not_held_for_it():
+    p = _no_hook(_params())
+    p["rings"][0]["verbatim"] = p["rings"][0]["verbatim"].replace("1 1/2 TURNS", "2 TURNS")
+    p["rings"][0]["distribution"] = ""
+    payload = _spiral(p)
+    assert payload["provenance"]["spiral_end_turns"]["value"] == 2.0
+    assert (payload.get("fabrication_withheld") or {}).get("field") != "spiral_end_turns"
+
+
+def test_a_reviewer_authorization_on_the_turns_lifts_that_hold():
+    from src.cage_engine import fabrication_withheld
+    from types import SimpleNamespace
+    row = SimpleNamespace(shape="SPI", source_rule="rule_cage_hoops_standard", size="#4")
+    prov = {"spiral_end_turns": {"class": "OBSERVED", "value": 1.5, "accepted_by": "reviewer-1"}}
+    assert fabrication_withheld(row, prov, []) is None

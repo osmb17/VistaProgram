@@ -99,3 +99,18 @@ def client(app):
 @pytest.fixture(scope="function")
 def minimal_pdf() -> bytes:
     return _minimal_pdf()
+
+
+# ---------------------------------------------------------------------------
+# Spirals before the shop's finishing-turns convention was recorded (2026-11-19)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def no_spiral_turns_convention(monkeypatch):
+    """Run with no company finishing-turns convention, as before 2026-11-19.
+
+    Tests written earlier pin a spiral with printed finishing turns and no hook as cut-ready.
+    With the convention recorded, a printed count that differs from it waits for a reviewer
+    (tests/test_spiral_finish_geometry.py). These tests are about other things (hooks, laps).
+    """
+    import src.spiral_finish as spiral_finish
+    monkeypatch.setattr(spiral_finish, "VERIFIED_SPIRAL_TURNS_RULES", ())

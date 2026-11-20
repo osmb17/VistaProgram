@@ -719,6 +719,25 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                            f"clearances) runs on the engine default 3\" — cut length withheld until the "
                            f"clearance is read from the drawing or a reviewer approves the clearance value "
                            f"itself (value and name recorded); accepting the row does not release it"}
+    # Finishing turns: the drawing's printed count and the company's shop convention are kept
+    # apart (src/spiral_finish.py). When they differ, neither is chosen here: the printed count
+    # builds the estimate, both are shown, and the cut waits for a reviewer's authorization
+    # (owner decision, 2026-11-19).
+    turns = provenance.get("spiral_end_turns") or {}
+    if getattr(row, "shape", "") == "SPI" and turns.get("class") == OBSERVED and not turns.get("accepted_by"):
+        from src import spiral_finish as _sf
+        conv = _sf.verified_turns_rule()
+        try:
+            printed = float(turns.get("value"))
+        except (TypeError, ValueError):
+            printed = None
+        if conv is not None and printed is not None and abs(printed - conv.turns_each_end) > 1e-6:
+            return {"token": UNVERIFIED_DIMENSION_TOKEN, "field": "spiral_end_turns", "fields": ["spiral_end_turns"],
+                    "rule_id": conv.rule_id,
+                    "why": f"spiral_end_turns: the drawing prints {printed:g} finishing turns each end; the company "
+                           f"shop convention {conv.rule_id} is {conv.turns_each_end:g}. The printed {printed:g} "
+                           f"builds the estimate — cut length withheld until a reviewer authorizes which count "
+                           f"to fabricate"}
     field = _SHOP_DEFAULT_ROWS.get(rule)
     if not field:
         return None
