@@ -90,13 +90,23 @@ One row per bar group. This is the primary file consumed by estimators and the w
 - `missing_structure_ref` — no drawing reference found
 - `missing_or_bad_structure_dims` — dimensions absent or unparseable
 - `missing_or_bad_spacing` — spacing absent or invalid
-- `missing_or_bad_cut_length` — cut length could not be computed
+- `missing_or_bad_cut_length` — cut length could not be computed (not written on a row a fabrication restriction withheld; see "Note composition" below)
 - `missing_or_bad_bar_shape` — bar shape unknown
 - `missing_bend_type` — bend type not determined
 - `invalid_bar_size_token` — bar size does not match standard (#2–#18)
 - `missing_location_and_description` — location field empty
 - `zero_quantity` — quantity computed as 0
-- `zero_length` — length computed as 0
+- `zero_length` — length computed as 0 (not written on a row a fabrication restriction withheld)
+- Note composition (2026-11-14, text only; `src/review_note.py`, `cage_engine.withheld_clause`):
+  - On a row a fabrication restriction withheld, `missing_or_bad_cut_length` and `zero_length` are not written.
+    The blank is intended, and the restriction token says why. They still appear on a row whose blank cut
+    nothing explains.
+  - A sentence that repeats an earlier one in the same note is said once.
+  - The fields that one missing detail governs share one `unresolved:` line.
+  - A withheld cage row's governing clause reads `<token>: <plain sentence> — <the rule's reason>`, and the
+    estimate note still follows it.
+  - No token is renamed. Apart from those two words on withheld rows, every token that was in a note stays in
+    it. `Confidence` is scored from the same reasons as before.
 - `pdf_comment_pending` — a reviewer comment on the PDF (sticky note) names this row's drawn length; not applied, text in `ConflictSummary`
 - `transverse_shape_not_drawn` (added 2026-11-11, additive) — the callout's own words name a tie / hoop / stirrup / ring / spiral (not "tie bars") but no shape was drawn or read; the calculator's straight-bar assumption is not used, so the row keeps size, quantity and evidence with blank length and cut-length columns (the unused value is in `FieldProvenanceJson.length`)
 - Fabrication gate (`src/fabrication_gate.py`, 2026-11-12, additive): a row carrying any restriction token has blank cut-length columns in every output. On a cage row the gate also blanks `Length` (there it is the engine's cut, kept as `EstimatedCutLength`) and sets the payload's `fabrication_withheld` (`source: "fabrication_gate"`), so `classic_barlist.json` counts it under `withheld_weight_lb`. `GET /download/barlist_interactive.html` answers 409 for a job whose `barlist.csv` predates the gate (a restricted row still carrying a cut).

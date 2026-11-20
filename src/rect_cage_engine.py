@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Tuple
 
 from src.cage_engine import (
     CLASSIC_ROW_KEY, COMPANY_STANDARD, INFERRED, OBSERVED, PROVENANCE_CLASSES,
-    SOURCE_TAG, UNRESOLVED, _SHAPE_MAP, classic_payload, run_classic_engine,
+    SOURCE_TAG, UNRESOLVED, _SHAPE_MAP, classic_payload, run_classic_engine, withheld_clause,
 )
 
 PLAN_CODE = "CAGE_RECTANGULAR"
@@ -238,7 +238,7 @@ def solve_rectangular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
             unverified = unverified_geometry(row.source_rule, contract["provenance"])
             if unverified:
                 payload["fabrication_withheld"] = unverified
-                payload["review_reasons"].insert(0, f"{unverified['token']}: {unverified['why']}")
+                payload["review_reasons"].insert(0, withheld_clause(unverified, row, contract["provenance"]))
                 payload["needs_review"] = True
         legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None})
         callout: Dict[str, Any] = {

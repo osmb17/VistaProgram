@@ -122,6 +122,8 @@ REQUIREMENT_ONLY = {
     "lap_splice": "lap / splice requirements are not modelled; no lap or splice geometry was generated",
     "bend_details": "bend requirements are not modelled beyond the engine's standard bend charts",
 }
+# Joins a field's own reason to its missing-detail deferral (see _assumption_lines).
+_ALSO = "; also "
 
 
 def mark_governing(governing: Dict[str, Dict[str, Any]], provenance: Dict[str, Dict[str, Any]],
@@ -166,7 +168,7 @@ def mark_governing(governing: Dict[str, Dict[str, Any]], provenance: Dict[str, D
                     # Replace the bare default / deferral text; keep any other
                     # reason the field was already unresolved (e.g. T1/T2 chart).
                     other = a.get("why") and note not in str(a["why"]) and a.get("class") == UNRESOLVED
-                    a["class"], a["why"], hit = UNRESOLVED, (f"{a['why']}; also {why}" if other else why), True
+                    a["class"], a["why"], hit = UNRESOLVED, (f"{a['why']}{_ALSO}{why}" if other else why), True
             if not hit:
                 assumptions.append({"field": field, "value": pv.get("value"), "class": UNRESOLVED,
                                     "affects": list(affects_all), "why": why})
@@ -730,6 +732,124 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                    f"an estimator accepts the shop practice for this job"}
 
 
+# ---------------------------------------------------------------------------
+# Review text: one plain sentence first, each fact once (withholding audit 2026-11-14)
+# ---------------------------------------------------------------------------
+
+_BAR_NOUNS = {_VERTS: "Vertical", _BRACES: "Rack brace", "rule_rect_cage_longs": "Vertical",
+              "rule_rect_cage_ties": "Tie", "rule_rect_cage_braces": "Rack brace"}
+_PLAIN_FIELDS = {
+    "cage_depth_ft": "cage depth", "hole_diameter_ft": "hole diameter", "vert_length_in": "printed bar length",
+    "top_clear_in": "top clearance", "bot_clear_in": "bottom clearance", "cover_in": "cover",
+    "tie_ear_in": "tie ear length", "tie_bend_type": "tie bend chart", "cage_length_ft": "cage length",
+    "long_hook_in": "hook length", "section_width_in": "section width", "section_depth_in": "section depth",
+    "transverse_type": "ring end type", "ring_lap_in": "ring lap", "spiral_end_turns": "spiral end turns",
+    "ring_spacing_in": "ring spacing", "tie_spacing_in": "tie spacing",
+}
+
+
+def _bar_noun(row: Any) -> str:
+    rule = str(getattr(row, "source_rule", "") or "")
+    if rule == _RINGS:
+        return "Spiral" if getattr(row, "shape", "") == "SPI" else "Ring"
+    return _BAR_NOUNS.get(rule, "Bar")
+
+
+def _and_list(items: List[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _inches(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def withheld_headline(withheld: Dict[str, Any], row: Any, provenance: Optional[Dict[str, Any]] = None) -> str:
+    """One plain sentence for a withheld engine row: what is on hold, and the one fact that
+    holds it. Built only from what the withholding rule returned (token, fields) and the
+    row's own rule and shape, so it never says more than the rule established. "" for a
+    token with no sentence; the rule's detailed ``why`` always follows it."""
+    token = withheld.get("token")
+    fields = [f for f in (withheld.get("fields") or [withheld.get("field")]) if f]
+    noun = _bar_noun(row)
+    if token == UNMODELLED_SHAPE_TOKEN:
+        return f"{noun} length on hold: the drawing prints an end hook that PRO does not build yet"
+    if token == FAMILY_NOT_MODELLED_TOKEN:
+        return f"{noun} length on hold: the drawing calls a second bar family that PRO does not build on its own"
+    if token == RING_LAP_TOKEN:
+        return "Ring length on hold: the lap is not on the drawing and no verified shop rule gives it"
+    if token == UNVERIFIED_DIMENSION_TOKEN:
+        names = [_PLAIN_FIELDS.get(f, f.replace("_", " ")) for f in fields] or ["dimensions it is built from"]
+        return f"{noun} length on hold until the {_and_list(names)} {'is' if len(names) == 1 else 'are'} verified"
+    if token == SHOP_DEFAULT_TOKEN and fields and all(f in _END_CLEARANCES for f in fields):
+        # Keeps "clearance ... not stated on the drawing" in this clause: clearance approval
+        # (src/clearance_approval.approved_reason) finds the clause by those words.
+        sides = [_END_CLEARANCE_NAMES[f].split()[0] for f in _END_CLEARANCES if f in fields]
+        values = {v for v in (_inches(((provenance or {}).get(f) or {}).get("value")) for f in fields) if v is not None}
+        default = f"{next(iter(values)):g}\" default" if len(values) == 1 else "engine default"
+        if len(sides) == 1:
+            return (f"{noun} length on hold: the {sides[0]} clearance is not stated on the drawing and its "
+                    f"{default} is not approved")
+        return (f"{noun} length on hold: the {_and_list(sides)} clearances are not stated on the drawing and "
+                f"their {default} is not approved")
+    if token == SHOP_DEFAULT_TOKEN:
+        return f"{noun}s are a shop add-on, not on the drawing: confirm them for this job"
+    return ""
+
+
+def withheld_clause(withheld: Dict[str, Any], row: Any, provenance: Optional[Dict[str, Any]] = None) -> str:
+    """The governing clause of a withheld engine row: its token, one plain sentence, then the
+    rule's detailed ``why`` (unchanged, as stored in ``fabrication_withheld``)."""
+    head = withheld_headline(withheld, row, provenance)
+    return f"{withheld['token']}: {head} — {withheld['why']}" if head else f"{withheld['token']}: {withheld['why']}"
+
+
+def _governed_line(ref: Any, note: Any, members: List[Dict[str, Any]], provenance: Dict[str, Any]) -> str:
+    where = f"detail {ref}" if ref else "an unnamed referenced detail"
+    fields = [str(m["field"]) for m in members]
+    valued = [f"{f} {(provenance.get(f) or {}).get('value')!r}" for f in fields if f not in REQUIREMENT_ONLY]
+    text = (f"unresolved: {_and_list(fields)} {'is' if len(fields) == 1 else 'are'} governed by {where}, "
+            f"which is not in hand (\"{note}\")")
+    if valued:
+        text += f"; company standard values used provisionally, each not a verified design value: {', '.join(valued)}"
+    for f in fields:
+        if f in REQUIREMENT_ONLY:
+            text += f"; {f}: {REQUIREMENT_ONLY[f]} — confirm against the detail"
+    return text
+
+
+def _assumption_lines(affected: List[Dict[str, Any]], provenance: Dict[str, Any]) -> List[str]:
+    """One review line per assumption, except that the fields one missing detail governs
+    (``mark_governing``) share ONE line naming the detail once. G07 printed the 1/S3.1 note
+    six times on one row. A field's own reason (e.g. the T1/T2 chart) keeps its own line; a
+    detail that governs a single field keeps the familiar per-field line."""
+    def key(a: Dict[str, Any]) -> Optional[Tuple[Any, Any]]:
+        pv = provenance.get(str(a.get("field") or "")) or {}
+        if a.get("class") == UNRESOLVED and pv.get("governing_status") == "MISSING":
+            return (pv.get("governing_ref"), pv.get("governing_note"))
+        return None
+    groups: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = {}
+    for a in affected:
+        if key(a):
+            groups.setdefault(key(a), []).append(a)
+    lines: List[str] = []
+    written = set()
+    for a in affected:
+        k = key(a)
+        if not k or len(groups[k]) < 2:
+            lines.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
+            continue
+        own = str(a.get("why") or "").split(_ALSO, 1)
+        if len(own) == 2 and own[0]:
+            lines.append(f"unresolved: {a['field']} — {own[0]}")
+        if k not in written:
+            written.add(k)
+            lines.append(_governed_line(k[0], k[1], groups[k], provenance))
+    return lines
+
+
 def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, Any]:
     """Lossless Classic row payload (+ Classic serializer-style formatted legs)."""
     from vistadetail.engine.bend_types import dims_for
@@ -745,8 +865,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
     reasons: List[str] = []
     if row.review_flag:
         reasons.append(f"engine: {row.review_flag}")
-    for a in affected:
-        reasons.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
+    reasons.extend(_assumption_lines(affected, contract["provenance"]))
     if row.shape == "SPI" and "spiral_end_turns" in contract["provenance"]:
         # Name the finishing turns this spiral was built with and where that
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
@@ -754,7 +873,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
     withheld = fabrication_withheld(row, contract["provenance"], affected)
     if withheld:
-        reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
+        reasons.insert(0, withheld_clause(withheld, row, contract["provenance"]))
     if row.source_rule == _RINGS:
         # The engine's spacing check now validates the spacing(s) that placed
         # these bars (transverse_spacings); a violation belongs on this row.

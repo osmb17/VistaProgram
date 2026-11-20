@@ -4370,8 +4370,9 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
                     "cut_length_raw", "cut_length_final", "cut_length"):
             bar[key] = None
         basis = _withheld_estimate_basis(withheld, shape)
-        _keep_estimate(bar, estimate, basis,
-                       after=f"{withheld.get('token')}: {withheld.get('why')}")
+        # The engine's governing clause ends with the rule's `why` (cage_engine.withheld_clause
+        # opens it with the token and a plain sentence), so the note goes right after the why.
+        _keep_estimate(bar, estimate, basis, after=str(withheld.get("why") or "") or None)
         if shape == "Str":
             # dim_b of a straight Classic row IS the length restated (above),
             # not a bend leg. Leaving it set hands the withheld number straight
