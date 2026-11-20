@@ -402,3 +402,10 @@ def test_a_plan_view_item_does_not_own_detail_b_rows():
            "structure_label": "Light Standard Foundation (round pier)", "bar_size": "#6", "quantity": 4}
     kept, items = reconcile_withheld_cages([bar], [item])
     assert kept == [bar] and not items[0].get("cross_pass_rows")
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")

@@ -197,3 +197,10 @@ def test_classic_barlist_splits_settled_weight_from_withheld_weight(tmp_path):
     assert by_mark["400"]["fabrication_withheld"]["token"] == "shop_default_not_on_drawing"
     assert by_mark["300"]["fabrication_withheld"] is None
     assert s["fabrication_ready_weight_lb"] == by_mark["300"]["weight_lb"]
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")

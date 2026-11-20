@@ -382,6 +382,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
 
     if not is_spiral:
         _flag_schedule_overrun(inputs, provenance, assumptions)
+        if not transverse_withheld:
+            _apply_bottom_ring_rule(inputs, provenance, assumptions)
 
     # Missing governing detail: before the dimension-authority reasons (see rect contract).
     missing_details = mark_governing(governing, provenance, assumptions, (_VERTS, _RINGS, _BRACES))
@@ -482,6 +484,79 @@ def _compare_printed_vert_length(printed_in: float, verbatim: str, inputs: Dict[
 
 
 _HOOK_IN_TEXT_RE = re.compile(r"\bhook|\bbend|\bJ-?\s*BAR|\bL-?\s*BAR|\d+\s*°", re.I)
+
+
+BOTTOM_RING_FIELD = "bottom_ring"
+
+
+def _apply_bottom_ring_rule(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
+                            assumptions: List[Dict[str, Any]]) -> None:
+    """Close the cage with a ring at the bottom where a verified shop rule says so.
+
+    PRO-only: the Classic engine and its schedule rule are not changed. The
+    engine's own ``ring_positions`` says where the drawing's spacing puts the
+    rings; when the last one stops short of the bottom of the vertical run and
+    a verified rule (src/ring_lap.py) covers this ring, the schedule passed to
+    the engine gets one closing zone: every ring the spacing placed stays where
+    it was, plus one ring at the bottom. The schedule as read is kept in the
+    provenance, and the row carries the rule as a review reason.
+
+    It does not settle anything else: an unresolved schedule, depth or lap
+    still withholds the ring cut exactly as before.
+    """
+    from src import ring_lap
+    size = str(inputs.get("ring_bar_size") or "")
+    if not size or inputs.get("cage_depth_ft") in (None, "") or inputs.get("hole_diameter_ft") in (None, ""):
+        return
+    if float(inputs.get("top_zone_len_in") or 0.0) > 0 and not str(inputs.get("ring_schedule") or "").strip():
+        return                                      # legacy two-tier inputs: not a schedule this can extend
+
+    def _val(field: str) -> float:
+        pv = provenance.get(field) or {}
+        v = inputs.get(field, pv.get("value"))
+        return float(v if v not in (None, "") else _ASSUMABLE[field][0])
+
+    od_in = float(inputs["hole_diameter_ft"]) * 12.0 - 2.0 * _val("cover_in")
+    rule = ring_lap.verified_bottom_ring_rule(size, od_in)
+    if rule is None:
+        return
+    from vistadetail.engine.rules.cage_rules import (RingScheduleError, _read_ring_schedule, ring_positions,
+                                                     rings_from_schedule)
+    sched = str(inputs.get("ring_schedule") or "").strip()
+    try:
+        if sched:
+            spec = _read_ring_schedule(sched)
+            if getattr(spec, "extras_each_end", 0) or getattr(spec, "size", None):
+                return                              # shop lingo with its own extras / size: left exactly as typed
+            zones = spec.zones
+        elif inputs.get("ring_spacing_in") not in (None, ""):
+            zones = [(None, float(inputs["ring_spacing_in"]))]
+        else:
+            return
+    except RingScheduleError:
+        return                                      # the engine reports an unreadable schedule itself
+    run = float(inputs["cage_depth_ft"]) * 12.0 - _val("top_clear_in") - _val("bot_clear_in")
+    placed = ring_positions(zones, run)
+    if not placed or run <= 0:
+        return
+    last = max(pos for pos, _, _ in placed)
+    gap = run - last
+    if gap <= 0.01:
+        return                                      # the spacing already ends on the bottom (or runs past it)
+    counts = rings_from_schedule(zones, run)
+    closed = ", ".join(f"{n}@{sp:g}" for n, sp in counts if n) + f", 1@{round(gap, 3):g}"
+    as_read = sched or f"bal@{float(inputs['ring_spacing_in']):g}"
+    inputs["ring_schedule"] = closed
+    provenance[BOTTOM_RING_FIELD] = {
+        "class": COMPANY_STANDARD, "value": round(gap, 3), "rule_id": rule.rule_id,
+        "value_origin": "verified_shop_rule", "verified_by": rule.verified_by, "verified_on": rule.verified_on,
+        "evidence": rule.source, "schedule_as_read": as_read, "schedule_run": closed}
+    assumptions.append({
+        "field": BOTTOM_RING_FIELD, "value": round(gap, 3), "class": COMPANY_STANDARD, "affects": [_RINGS],
+        "rule_id": rule.rule_id,
+        "why": f"one ring added at the bottom of the cage: the spaced rings stop {gap:.2f}\" above the bottom of "
+               f"the verticals; verified shop rule {rule.rule_id} (confirmed by {rule.verified_by}, "
+               f"{rule.verified_on}). Schedule as read: {as_read}"})
 
 
 def _flag_schedule_overrun(inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
@@ -709,6 +784,20 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                 "why": f"ring lap not confirmed ({_lap_why(lap)}); cut length withheld until the lap is "
                        f"stated or a verified shop rule applies — "
                        f"{provisional_note(getattr(row, 'length_in', None), getattr(row, 'leg_k_in', None), od)}"}
+    # A verified shop rule settles the lap (and the closing ring); it does not
+    # settle where the drawing's own rings go. While the ring placement is
+    # UNRESOLVED the count is not established, so the row is not cut-ready just
+    # because its lap is now a confirmed number. (Before the rule existed, the
+    # unconfirmed lap withheld these rows; this keeps them withheld for the
+    # reason that remains. A ring whose lap is printed on the drawing is not
+    # touched: it ships with its count flagged, as it always did.)
+    sched = provenance.get("ring_schedule") or {}
+    by_rule = lap.get("rule_id")        # only rows the lap rule would newly release; a printed lap ships as before
+    if rule == _RINGS and getattr(row, "shape", "") == "Rng" and by_rule and sched.get("class") == UNRESOLVED:
+        return {"token": UNVERIFIED_DIMENSION_TOKEN, "field": "ring_schedule", "fields": ["ring_schedule"],
+                "why": f"ring_schedule: {sched.get('evidence') or 'ring placement not established'} — the lap is "
+                       f"the verified shop rule {by_rule}, but the ring count rests on an unresolved placement; "
+                       f"cut length withheld until the placement is verified"}
     # Same rule as rectangular cages (PR #18): a cut length built on a dimension
     # that is UNRESOLVED, deferred to a referenced detail not in hand, or an
     # unaccepted markup / conflict is not fabrication-ready. A dimension the

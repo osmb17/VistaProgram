@@ -169,3 +169,10 @@ def test_opus_r3_unlinked_generic_read_is_not_counted_beside_the_solved_cage(tmp
     assert sorted((a["bar_size"], str(a["quantity"])) for a in seen) == [("#3", "3"), ("#3", "None"), ("#6", "4")]
     assert {a["structure_ref"] for a in seen} == {"Pole Foundation detail (no detail number visible)"}
     assert all(a["absorbed_by"] == "Detail B" and a["consumed_verbatim"] == a["evidence_text"] for a in seen)
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")
