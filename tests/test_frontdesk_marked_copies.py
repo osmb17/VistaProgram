@@ -1,9 +1,10 @@
-"""Front Desk marked copies: schema (synthetic data only)."""
+"""Front Desk marked copies: schema, store and HTTP routes (synthetic data only)."""
 import functools
 import hashlib
 import inspect
 import json
 import logging
+import os
 import sqlite3
 import stat
 from collections import namedtuple
@@ -18,6 +19,7 @@ from src.frontdesk.marked_copies import (STORAGE_FULL_MSG, MarkedCopyStore, Stor
                                          default_marked_dir, markup_enabled)
 from src.frontdesk.workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, Conflict, FrontDeskError,
                                     FrontDeskStore, Forbidden, NotFound)
+from tests.pro_auth_support import bearer, secured_client
 
 EDITOR = Actor("u_editor", frozenset({ROLE_EDITOR}))
 APPROVER = Actor("u_approver", frozenset({ROLE_EDITOR, ROLE_APPROVER}))
@@ -437,3 +439,284 @@ def test_storage_full_refusal_is_logged_without_file_names(mc, store, tmp_path, 
     msgs = [r.getMessage() for r in caplog.records if "storage nearly full" in r.getMessage()]
     assert len(msgs) == 1 and oid in msgs[0] and "needed_bytes=%d" % len(marked_pdf()) in msgs[0]
     assert "S-1" not in msgs[0] and ".pdf" not in msgs[0]
+
+
+# ── HTTP: routes, switch and upload cap ──────────────────────────────────────
+ORDERS = "/api/v1/admin/frontdesk/orders"
+ENABLED = "/api/v1/admin/frontdesk/marked-copies/enabled"
+MIB = 1024 * 1024
+HUGE = "99999999999999999999"          # above 2**63: SQLite cannot bind it
+
+
+def _env(**extra):
+    return dict(CNSTRUCT_FRONTDESK_ENABLED="1", CNSTRUCT_ADMIN_IDS="admin_d,user_b,user_a",
+                CNSTRUCT_FRONTDESK_APPROVER_IDS="admin_d", CNSTRUCT_FRONTDESK_EDITOR_IDS="user_b",
+                **extra)
+
+
+def _markup(monkeypatch, on: bool, disk_usage=roomy_disk) -> list:
+    """Turn the Markup switch on or off, and make the app build its store with
+    ``disk_usage`` injected, never this machine's real free space. Returns
+    the stores the app builds."""
+    built = []
+
+    def build(*a, **k):
+        built.append(MarkedCopyStore(*a, disk_usage=disk_usage, **k))
+        return built[-1]
+
+    monkeypatch.setattr(marked_copies, "MarkedCopyStore", build)
+    if on:
+        monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
+    else:
+        monkeypatch.delenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", raising=False)
+    return built
+
+
+def _intake(c) -> str:
+    r = c.post(f"{ORDERS}/email", headers=bearer("admin_d"),
+               files={"file": ("rfq.eml", rfq(), "message/rfc822")})
+    assert r.status_code == 200, r.text
+    return r.json()["order_id"]
+
+
+def _copies(oid, index=0) -> str:
+    return f"{ORDERS}/{oid}/attachments/{index}/marked-copies"
+
+
+def _save(c, oid, copy, base, data, who="user_b"):
+    return c.post(f"{_copies(oid)}/{copy}/versions?base_version={base}",
+                  headers={**bearer(who), "Content-Type": "application/pdf"}, content=data)
+
+
+def _file(c, oid, query="", who="user_b"):
+    return c.get(f"{_copies(oid)}/file{query}", headers=bearer(who))
+
+
+def _route_paths(c) -> list:
+    return [getattr(r, "path", "") for r in c.app.routes]
+
+
+def noise_pdf(nbytes: int) -> bytes:
+    """One page carrying an image of random noise: it cannot compress, so the
+    PDF stays about ``nbytes`` long."""
+    side = int((nbytes / 3) ** 0.5) + 1
+    pix = fitz.Pixmap(fitz.csRGB, side, side, os.urandom(side * side * 3), False)
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_image(page.rect, pixmap=pix)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_routes_absent_when_switch_off(monkeypatch, tmp_path):
+    built = _markup(monkeypatch, on=False)
+    with secured_client(monkeypatch, tmp_path / "off", **_env()) as c:
+        oid = _intake(c)
+        assert c.get(ENABLED, headers=bearer("user_b")).status_code == 404
+        assert c.get(_copies(oid), headers=bearer("user_b")).status_code == 404
+        assert _file(c, oid).status_code == 404
+        assert _file(c, oid, "?copy=1").status_code == 404
+        assert _save(c, oid, 1, 0, b"%PDF-1.7\n" + b"0" * (3 * MIB)).status_code == 413
+        off = _route_paths(c)
+    assert built == [] and not (tmp_path / "off" / "frontdesk_marked").exists()
+    assert not [p for p in off if "marked-copies" in p]
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path / "on", **_env()) as c:
+        on = _route_paths(c)
+    # the switch adds exactly these four routes; off, the route count is unchanged
+    assert len(on) == len(off) + 4
+    assert sorted(set(on) - set(off)) == sorted("/api/v1/admin/frontdesk" + p for p in (
+        "/marked-copies/enabled",
+        "/orders/{order_id}/attachments/{index}/marked-copies",
+        "/orders/{order_id}/attachments/{index}/marked-copies/file",
+        "/orders/{order_id}/attachments/{index}/marked-copies/{copy}/versions"))
+
+
+def test_large_save_accepted_only_when_on(monkeypatch, tmp_path):
+    big = noise_pdf(21 * MIB)
+    assert len(big) > 20 * MIB                     # ten times the 2 MiB default body cap
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path / "on", **_env()) as c:
+        oid = _intake(c)
+        r = _save(c, oid, 1, 0, big)
+        assert r.status_code == 200, r.text
+        assert (r.json()["copy"], r.json()["version"], r.json()["conflict"]) == (1, 1, False)
+        assert _file(c, oid, "?copy=1").content == big
+    _markup(monkeypatch, on=False)
+    with secured_client(monkeypatch, tmp_path / "off", **_env()) as c:
+        oid = _intake(c)
+        assert _save(c, oid, 1, 0, big).status_code == 413
+
+
+def test_editor_saves_and_downloads(monkeypatch, tmp_path):
+    built = _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        r = c.get(ENABLED, headers=bearer("user_b"))
+        assert r.status_code == 200 and r.json() == {"enabled": True}
+        r = _save(c, oid, 1, 0, marked_pdf())
+        assert r.status_code == 200, r.text
+        assert r.json() == {"copy": 1, "version": 1, "conflict": False, "label": "S-1 cages.pdf"}
+        for query in ("?copy=1", "?copy=1&version=1"):
+            f = _file(c, oid, query)
+            assert f.status_code == 200 and f.content == marked_pdf()
+            assert f.headers["content-type"] == "application/octet-stream"
+            assert f.headers["content-disposition"].startswith("attachment")
+            assert f.headers["x-content-type-options"] == "nosniff"
+        o = _file(c, oid)
+        assert o.status_code == 200 and o.content == ORIGINAL
+        assert o.headers["content-disposition"].startswith("attachment")
+        assert o.headers["x-content-type-options"] == "nosniff"
+    [mc] = built                                   # beside frontdesk.db, as default_marked_dir says
+    assert mc.files_dir == tmp_path / "frontdesk_marked"
+    assert (mc.files_dir / f"{hashlib.sha256(marked_pdf()).hexdigest()}.pdf").read_bytes() == marked_pdf()
+
+
+def test_service_key_and_strangers_cannot_save(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env(CNSTRUCT_SERVICE_KEY="svc-test-key")) as c:
+        oid = _intake(c)
+        url = f"{_copies(oid)}/1/versions?base_version=0"
+        assert c.post(url, headers={"X-Service-Key": "svc-test-key"},
+                      content=marked_pdf()).status_code == 403            # never the service key
+        assert _save(c, oid, 1, 0, marked_pdf(), who="user_a").status_code == 403   # no Front Desk role
+        assert _save(c, oid, 1, 0, marked_pdf(), who="free_c").status_code == 403   # not staff
+        assert c.post(url, content=marked_pdf()).status_code == 401
+        assert c.get(_copies(oid), headers=bearer("user_a")).status_code == 403
+        assert _file(c, oid, who="user_a").status_code == 403
+        assert c.get(_copies(oid), headers=bearer("admin_d")).json()["copies"] == []
+    assert not list(tmp_path.glob("frontdesk_marked/*.pdf"))
+
+
+def test_storage_full_is_507(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True, disk_usage=full_disk)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        r = _save(c, oid, 1, 0, marked_pdf())
+        assert r.status_code == 507 and r.json()["detail"] == STORAGE_FULL_MSG
+        assert c.get(_copies(oid), headers=bearer("user_b")).json()["copies"] == []
+    assert not list(tmp_path.glob("frontdesk_marked/*.pdf"))
+
+
+def test_http_two_saves_from_the_original_both_download(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        a = _save(c, oid, 1, 0, marked_pdf("a"))
+        b = _save(c, oid, 1, 0, marked_pdf("b"), who="admin_d")
+        assert a.status_code == 200 and b.status_code == 200, b.text
+        assert (a.json()["copy"], a.json()["version"], a.json()["conflict"]) == (1, 1, False)
+        assert (b.json()["copy"], b.json()["version"], b.json()["conflict"]) == (2, 1, True)
+        assert _file(c, oid, "?copy=1").content == marked_pdf("a")
+        assert _file(c, oid, "?copy=2").content == marked_pdf("b")
+        assert _file(c, oid, "?copy=2&version=1").content == marked_pdf("b")
+        assert _file(c, oid).content == ORIGINAL
+
+
+def test_summary_labels_who_saved_without_user_ids(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        assert _save(c, oid, 1, 0, marked_pdf("a")).status_code == 200
+        assert _save(c, oid, 1, 1, marked_pdf("b"), who="admin_d").status_code == 200
+        r = c.get(_copies(oid), headers=bearer("user_b"))
+        assert r.status_code == 200, r.text
+    s = r.json()
+    assert s["original"] == {"filename": "S-1 cages.pdf", "size_bytes": len(ORIGINAL),
+                             "sha256": hashlib.sha256(ORIGINAL).hexdigest()}
+    [cp] = s["copies"]
+    assert set(cp) == {"copy", "label", "forked_from_copy", "forked_from_version", "created_at",
+                       "versions"}
+    assert [set(v) for v in cp["versions"]] == [{"version", "base_version", "sha256", "size_bytes",
+                                                 "saved_by_label", "saved_at"}] * 2
+    assert [v["saved_by_label"] for v in cp["versions"]] == ["Editor", "Owner"]
+    assert [v["version"] for v in cp["versions"]] == [1, 2]
+    assert "user_b" not in r.text and "admin_d" not in r.text
+
+
+def test_file_refuses_a_version_without_a_copy(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        assert _file(c, oid, "?copy=1").status_code == 404          # nothing saved yet
+        assert _save(c, oid, 1, 0, marked_pdf()).status_code == 200
+        assert _file(c, oid, "?version=1").status_code == 400       # never falls back to the original
+        assert _file(c, oid, "?copy=1&version=2").status_code == 404
+        assert _file(c, oid, "?copy=2").status_code == 404
+        assert c.get(f"{ORDERS}/fd_nope/attachments/0/marked-copies",
+                     headers=bearer("user_b")).status_code == 404
+        assert _file(c, oid).content == ORIGINAL
+
+
+def test_out_of_range_numbers_are_4xx_not_500(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        assert _save(c, oid, 1, 0, marked_pdf()).status_code == 200
+        base = _copies(oid)
+        gets = [_copies(oid, HUGE), f"{_copies(oid, HUGE)}/file", _copies(oid, -1),
+                f"{_copies(oid, 2**31)}/file", f"{base}/file?copy={HUGE}",
+                f"{base}/file?copy=1&version={HUGE}", f"{base}/file?copy=-1"]
+        for url in gets:
+            r = c.get(url, headers=bearer("user_b"))
+            assert r.status_code == 422, (url, r.status_code)
+        posts = [f"{_copies(oid, HUGE)}/1/versions?base_version=0",
+                 f"{base}/{HUGE}/versions?base_version=0",
+                 f"{base}/1/versions?base_version={HUGE}",
+                 f"{base}/1/versions?base_version=-1",
+                 f"{base}/1/versions"]                              # a save must state its base
+        for url in posts:
+            r = c.post(url, headers=bearer("user_b"), content=marked_pdf("x"))
+            assert r.status_code == 422, (url, r.status_code)
+        [cp] = c.get(base, headers=bearer("user_b")).json()["copies"]
+        assert [v["version"] for v in cp["versions"]] == [1]               # nothing more was stored
+
+
+def test_refused_saves_answer_4xx_with_the_reason_and_store_nothing(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        for copy, base, data, code, detail in [
+                (1, 0, b"", 400, "The marked copy is not a PDF."),
+                (1, 0, b"not a pdf", 400, "The marked copy is not a PDF."),
+                (1, 0, b"%PDF-1.7 broken", 400, "The marked copy could not be opened as a PDF."),
+                (1, 5, marked_pdf(), 400, "Unknown base version."),
+                (7, 0, marked_pdf(), 404, "No such marked copy.")]:
+            r = _save(c, oid, copy, base, data)
+            assert (r.status_code, r.json()["detail"]) == (code, detail)
+        r = c.post(f"{ORDERS}/fd_nope/attachments/0/marked-copies/1/versions?base_version=0",
+                   headers=bearer("user_b"), content=marked_pdf())
+        assert r.status_code == 404
+        version = c.get(f"{ORDERS}/{oid}", headers=bearer("admin_d")).json()["version"]
+        r = c.post(f"{ORDERS}/{oid}/reject", headers=bearer("admin_d"),
+                   json={"expected_version": version, "reason": "synthetic"})
+        assert r.status_code == 200, r.text
+        r = _save(c, oid, 1, 0, marked_pdf())
+        assert (r.status_code, r.json()["detail"]) == (409, "A rejected order cannot be marked up.")
+        assert c.get(_copies(oid), headers=bearer("user_b")).json()["copies"] == []
+    assert not list(tmp_path.glob("frontdesk_marked/*.pdf"))
+
+
+@pytest.mark.parametrize("path,exempt", [
+    ("/api/v1/admin/frontdesk/orders/fd_20300110_ab12/attachments/0/marked-copies/1/versions", True),
+    ("/api/v1/admin/frontdesk/orders/fd.x-y_Z9/attachments/12/marked-copies/34/versions", True),
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/1/versions/", False),
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/1/versions\n", False),
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/x/versions", False),
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies", False),
+    ("/api/v1/admin/frontdesk/orders/fd_1/sources/file", False),
+    ("/api/v1/admin/frontdesk/orders/fd 1/attachments/0/marked-copies/1/versions", False),
+    ("/api/v1/admin/frontdesk/orders/" + "a" * 129 + "/attachments/0/marked-copies/1/versions", False),
+    ("/x/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/1/versions", False),
+])
+def test_save_path_gets_the_upload_cap_only_when_on(monkeypatch, path, exempt):
+    from src.pro_auth import BodySizeLimitMiddleware
+    for name in ("CNSTRUCT_MAX_UPLOAD_MB", "CNSTRUCT_MAX_BODY_KB", "CNSTRUCT_FRONTDESK_MARKUP_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+    limit = BodySizeLimitMiddleware._limit
+    assert limit(path) == 2048 * 1024
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
+    assert limit(path) == (51 * MIB if exempt else 2048 * 1024)
+    monkeypatch.setenv("CNSTRUCT_MAX_UPLOAD_MB", "60")
+    assert limit(path) == (61 * MIB if exempt else 2048 * 1024)

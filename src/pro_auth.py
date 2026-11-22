@@ -462,13 +462,21 @@ class _BodyTooLarge(HTTPException):
         super().__init__(status_code=413, detail="Request body too large")
 
 
+# Front Desk marked-copy save (a whole marked-up PDF as the raw body). Only this
+# path gets the upload cap, and only while CNSTRUCT_FRONTDESK_MARKUP_ENABLED is on.
+# The switch is read here, inline: pro_auth never imports src.frontdesk.
+MARKED_COPY_SAVE_RE = re.compile(
+    r"^/api/v1/admin/frontdesk/orders/[A-Za-z0-9_.-]{1,128}/attachments/\d+/marked-copies/\d+/versions$")
+
+
 class BodySizeLimitMiddleware:
     """Pure-ASGI cap on request bodies for /api/v1.
 
     Checks Content-Length up front and counts the bytes actually streamed (a
     chunked body has no Content-Length), so neither multipart parsing nor JSON
     decoding can be fed an unbounded body. Uploads get CNSTRUCT_MAX_UPLOAD_MB
-    (the handler's own limit) plus 1 MiB of multipart framing; every other
+    (the handler's own limit) plus 1 MiB of multipart framing, and so does a
+    Front Desk marked-copy save while Markup is switched on; every other
     request gets CNSTRUCT_MAX_BODY_KB (default 2048 KiB).
     """
 
@@ -477,8 +485,13 @@ class BodySizeLimitMiddleware:
 
     @staticmethod
     def _limit(path: str) -> int:
+        upload = (_int_env("CNSTRUCT_MAX_UPLOAD_MB", 50) + 1) * 1024 * 1024
         if path == "/api/v1/jobs/upload":
-            return (_int_env("CNSTRUCT_MAX_UPLOAD_MB", 50) + 1) * 1024 * 1024
+            return upload
+        # fullmatch(): "$" alone would also accept a trailing "\n".
+        if (_truthy(os.getenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", ""))
+                and MARKED_COPY_SAVE_RE.fullmatch(path)):
+            return upload
         return _int_env("CNSTRUCT_MAX_BODY_KB", 2048) * 1024
 
     async def __call__(self, scope, receive, send):

@@ -15,18 +15,28 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .. import pro_auth
+from .marked_copies import MarkedCopyStore
 from .pro_takeoff import ProJobs, send_to_pro, with_pro_status
 from .workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, FrontDeskError,
                        FrontDeskStore)
 
 PREFIX = "/api/v1/admin/frontdesk"
+
+# Marked-copy numbers in paths and queries are bounded: SQLite cannot bind an int
+# above 2**63-1, so an unbounded number would end as a 500 instead of a 422.
+_MAX_NUMBER = 2**31 - 1
+_PathNumber = Annotated[int, PathParam(ge=0, le=_MAX_NUMBER)]
+_QueryNumber = Annotated[int, Query(ge=0, le=_MAX_NUMBER)]
+_OptionalQueryNumber = Annotated[Optional[int], Query(ge=0, le=_MAX_NUMBER)]
 
 
 def _ids(name: str) -> set:
@@ -115,9 +125,11 @@ class VersionIn(BaseModel):
 
 
 def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
-                 page_reader=None, ai_model: Optional[str] = None) -> APIRouter:
+                 page_reader=None, ai_model: Optional[str] = None,
+                 marked: Optional[MarkedCopyStore] = None) -> APIRouter:
     """``pro`` connects Send to PRO Takeoff to PRO's upload path; without it
-    (tests, tools) those routes answer 503."""
+    (tests, tools) those routes answer 503. The marked-copy routes exist only
+    when ``marked`` is given (CNSTRUCT_FRONTDESK_MARKUP_ENABLED)."""
     r = APIRouter(prefix=PREFIX)
 
     def call(fn, *a, **k):
@@ -287,6 +299,59 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
     @r.post("/orders/{order_id}/ready")
     def ready(order_id: str, body: VersionIn, request: Request):
         return call(store.mark_ready, actor_for(request), order_id, body.expected_version)
+
+    # ── Marked copies (Markup) ──────────────────────────────────────────
+    if marked is not None:
+        def _marked_view(summary: Dict[str, Any]) -> Dict[str, Any]:
+            """Who saved each version as a label, never a raw user id (a copy's
+            creator is the person who saved its version 1)."""
+            for cp in summary["copies"]:
+                cp.pop("created_by")
+                for ver in cp["versions"]:
+                    ver["saved_by_label"] = actor_label(ver.pop("saved_by"))
+            return summary
+
+        @r.get("/marked-copies/enabled")
+        def marked_copies_enabled(request: Request):
+            """Markup is switched on. With the switch off this route does not exist (404)."""
+            actor_for(request)
+            return {"enabled": True}
+
+        @r.get("/orders/{order_id}/attachments/{index}/marked-copies")
+        def marked_copies_summary(order_id: str, index: _PathNumber, request: Request):
+            """The attachment's original and each marked copy with its versions."""
+            actor_for(request)
+            return _marked_view(call(marked.summary, order_id, index))
+
+        @r.get("/orders/{order_id}/attachments/{index}/marked-copies/file")
+        def marked_copy_file(order_id: str, index: _PathNumber, request: Request,
+                             copy: _OptionalQueryNumber = None,
+                             version: _OptionalQueryNumber = None):
+            """No ``copy``: the original. ``copy`` alone: its latest version.
+            Always a download, like the original attachment."""
+            actor_for(request)
+            if copy is None and version is not None:
+                raise HTTPException(status_code=400, detail="A version needs its marked copy number.")
+            data = call(marked.read, order_id, index, copy, version)
+            # A neutral ASCII name: no customer file name in a response header.
+            name = f"attachment-{index}"
+            if copy is not None:
+                name += f"-marked-copy-{copy}" + (f"-v{version}" if version is not None else "") + ".pdf"
+            return Response(content=data, media_type="application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                     "X-Content-Type-Options": "nosniff"})
+
+        @r.post("/orders/{order_id}/attachments/{index}/marked-copies/{copy}/versions")
+        async def save_marked_version(order_id: str, index: _PathNumber, copy: _PathNumber,
+                                      base_version: _QueryNumber, request: Request):
+            """The marked-up PDF is the raw request body. A save based on an older
+            version than the copy's latest becomes a new conflict copy; nothing
+            is overwritten. Front Desk editors and approvers only, signed in."""
+            actor = actor_for(request)
+            data = await request.body()
+            # PDF check, hashing, fsync and the SQLite write lock stay off the event loop.
+            return await run_in_threadpool(call, marked.save, actor, order_id, index, copy,
+                                           base_version, data)
 
     return r
 

@@ -17,8 +17,9 @@ no Pinnacle connection, no inbox/phone access, and no model call.
 * It shares nothing else: its own SQLite file (`frontdesk.db`, next to the
   main `cnstruct.db`), its own tables, no imports from the takeoff pipeline,
   no change to `barlist.csv` or `docs/OUTPUT_CONTRACT.md`.
-* The only edit outside the package is a 6-line, env-gated `include_router`
-  at the end of `create_app` in `src/cnstruct_api.py`. With
+* The edits outside the package are the env-gated Front Desk block at the end
+  of `create_app` in `src/cnstruct_api.py` and, for Markup only, the
+  marked-copy save path's body cap in `src/pro_auth.py`. With
   `CNSTRUCT_FRONTDESK_ENABLED` unset (the default) the routes do not exist.
 
 If Front Desk later needs its own deploy cadence, the package can be lifted
@@ -228,6 +229,72 @@ original PDF attachment of an order/RFQ into a NEW PRO job:
   `fd_pro_links` (`pro_links`, `pro_links_sha256`).
 - PRO's per-user upload rate limit (`CNSTRUCT_MAX_UPLOADS_PER_HOUR`) applies.
 
+## Marked copies (Markup) (`src/frontdesk/marked_copies.py`) — off by default
+
+An estimator marks up an order's PDF attachment in cnstruct's Markup view;
+each save is stored as a new version of a **marked copy**. The contractor's
+original attachment is never changed.
+
+**Switch.** `CNSTRUCT_FRONTDESK_MARKUP_ENABLED` (`1`/`true`/`yes`/`on`), on top
+of `CNSTRUCT_FRONTDESK_ENABLED`. Unset (the default): none of the routes below
+exist (they answer 404), the route count is unchanged, no marked-copy store is
+built, no folder is created, and the save path keeps the default body cap.
+Turning it off keeps everything saved; turning it on again shows it again.
+Switched on, Front Desk gains exactly four routes:
+
+| Method | Path (under `/api/v1/admin/frontdesk`) | Who | Answer |
+|---|---|---|---|
+| GET | `/marked-copies/enabled` | editor | `{"enabled": true}` (the screen's probe; 404 = off) |
+| GET | `/orders/{id}/attachments/{index}/marked-copies` | editor | The original (file name, size, SHA-256) and each copy with its versions. Who saved a version is `saved_by_label` ("Owner", "Editor", …), never a user id. |
+| GET | `/orders/{id}/attachments/{index}/marked-copies/file?copy=&version=` | editor | The bytes, always as a download (`application/octet-stream`, `nosniff`). No `copy` = the original; `copy` alone = its latest version; a `version` without a `copy` is 400. |
+| POST | `/orders/{id}/attachments/{index}/marked-copies/{copy}/versions?base_version=` | editor, signed-in person (never the service key) | Body = the whole marked-up PDF (raw). Answers `{copy, version, conflict, label}`. |
+
+"editor" means either Front Desk role (approvers can also edit); staff
+admins with neither role get 403. Numbers in paths and queries must be
+0 … 2³¹−1 (422 otherwise).
+
+**Saving.**
+- `base_version` is the version the person opened; 0 = the original, nothing
+  saved yet. A save on the copy's latest version becomes the next version.
+- A save based on an older version (two tabs, two people, or a second save
+  from the original) becomes version 1 of a new **conflict copy**, labelled
+  `<label> (conflict YYYY-MM-DD)`; both saves survive. A `base_version` above
+  the latest is 400.
+- The body must be a PDF that opens with at least one page (400 otherwise).
+- Body cap: `CNSTRUCT_MAX_UPLOAD_MB` (default 50) + 1 MiB on the save path
+  only, and only while the switch is on (`pro_auth` reads the switch itself;
+  it never imports Front Desk). Every other request keeps
+  `CNSTRUCT_MAX_BODY_KB` (default 2048 KiB).
+- A save that would leave less than 20% of the volume free is refused with
+  507 `Storage is nearly full; nothing was saved`. Every refusal stores
+  nothing: no row, no file.
+
+**Storage.**
+- Files: `<frontdesk.db dir>/frontdesk_marked/<sha256>.pdf` (production:
+  `/data/frontdesk_marked/`), folder `0700`, files `0600`. Each is written to
+  a temp file, fsynced, then renamed. Identical bytes share one file.
+- Rows: `fd_marked_copies` (one per copy: label, fork point, creator) and
+  `fd_marked_versions` (one per save: base version, SHA-256, size, who,
+  when). Both are write-once: triggers refuse UPDATE and DELETE, and no route
+  deletes anything.
+- A read re-hashes the file and answers 409 when the file is missing or no
+  longer matches its row's SHA-256.
+
+**Audit and logs.** `marked_copy_saved` and `marked_copy_conflict` carry
+ids, numbers and hashes only, never a file name. A storage-full refusal logs
+the order id, attachment index, free fraction and bytes needed only. The
+file route's download names are neutral (`attachment-<index>`,
+`attachment-<index>-marked-copy-<copy>[-v<version>].pdf`), never the
+customer's file name.
+
+**Backups.** Every `frontdesk.db` backup (scheduled, off-site, manual)
+carries the marked-copy rows. The marked **files** are not in those backups
+yet: until the backup tools mirror them in `<backup dir>/frontdesk_marked/`
+and count and digest them, the Fly volume snapshots are their only other copy.
+
+**Turn off:** unset `CNSTRUCT_FRONTDESK_MARKUP_ENABLED`; marked copies stay
+stored.
+
 ## Front Desk roadmap (2026-11-12)
 
 1. **Done:** owner-only pilot; scheduled + off-site backups; contact split;
@@ -311,12 +378,16 @@ fly secrets set CNSTRUCT_ADMIN_IDS="user_<staff1>,user_<staff2>" CNSTRUCT_FRONTD
   `CNSTRUCT_SERVICE_KEY` and `CNSTRUCT_DEV_OPEN` all unset. No other user and
   no service principal can reach Front Desk.
 
-## Enabling (owner decision — not done)
+## Enabling (owner decision — owner-only pilot active since 2026-11-12)
 
 `CNSTRUCT_FRONTDESK_ENABLED` is unset by default; with it unset no Front Desk
-route is registered and no `frontdesk.db` is created. Before setting it:
-retention policy decided and role lists set. Scheduled backups start with
-the flag (see above).
+route is registered and no `frontdesk.db` is created. Production has run the
+**owner-only pilot** since 2026-11-12: the flag is set on `cnstruct-pro-api`
+with the owner-only role configuration above. Retention is still the proposal
+above, not active. Any user beyond the owner is a separate owner decision.
+Scheduled backups start with the flag (see above). Turn off:
+`fly secrets unset -a cnstruct-pro-api CNSTRUCT_FRONTDESK_ENABLED`.
+Markup has its own switch on top of this one (see "Marked copies (Markup)").
 The Pinnacle adapter remains a dry-run mock regardless of this flag.
 
 ## Known limitations
