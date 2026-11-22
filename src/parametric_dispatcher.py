@@ -626,9 +626,22 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
     info["dimension_referents"] = referents
     info["problems"] += ref_problems
     dims = params_to_solver_dims(plan, params)
+    renamed: Dict[str, str] = {}
+    if archetype == "rectangular_cage":
+        # An elevation-only pole base (one printed width, no section): a registered shop
+        # rule builds it round. The same readings go to the circular contract, every row
+        # carries the rule id, and no cut is released under an unconfirmed rule.
+        from .shop_shape_rules import pole_base_round_rule, round_cage_dims
+        shape_rule, _why_not = pole_base_round_rule(params)
+        if shape_rule is not None:
+            dims = round_cage_dims(params, dims, shape_rule)
+            plan = "CAGE_DRILLED_PIER"
+            renamed = {"section_width_in": "hole_diameter_ft", "cage_length_ft": "cage_depth_ft"}
+            info["plan_hint"], info["shop_shape_rule"] = plan, dims["_shop_shape_rule"]
     info["blocking"] = _cage_input_problems(params, dims)
     info["problems"] += info["blocking"]
-    info["unverified"] = _cage_unverified_dimensions(params, plan) + ref_unverified
+    info["unverified"] = [(renamed.get(k, k), w) for k, w in
+                          _cage_unverified_dimensions(params, _CAGE_ARCHETYPE_PLANS[archetype]) + ref_unverified]
     for key, why in info["unverified"]:
         if key in dims:
             dims.setdefault("_provenance", {})[key] = "UNRESOLVED"

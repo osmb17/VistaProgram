@@ -65,6 +65,7 @@ SHAPE_TOKENS: Dict[str, str] = {
 GEOMETRY_TOKENS: Dict[str, str] = {
     "shop_default_not_on_drawing": "the row exists only because of a shop default",
     "ring_lap_unconfirmed": "the ring lap is a placeholder, not on the drawing",
+    "shop_rule_unconfirmed": "the row is built under a shop rule the estimator has not confirmed in writing",
     "tie_length_inconsistent_with_section": "the tie length does not fit the section it wraps",
     "symbolic_length_unresolved": "the length is a symbol that was not resolved",
     "run_length_not_on_view": "the dimension the bar runs along is not on this view",

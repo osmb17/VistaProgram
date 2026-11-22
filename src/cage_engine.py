@@ -83,6 +83,10 @@ TRANSVERSE_WITHHELD = "TRANSVERSE_WITHHELD"
 # Validator warnings about the transverse spacing (vistadetail cage_rules.rule_validate_cage).
 _SPACING_WARNINGS = ("Ring spacing", "Spiral pitch")
 
+# A cage built under a shop rule nobody has confirmed in writing (src/shop_shape_rules.py):
+# every row is shown with its estimate and none is released.
+SHOP_RULE_UNCONFIRMED_TOKEN = "shop_rule_unconfirmed"
+
 # Missing field → (engine default used, provenance class, rows it affects, why).
 # Engine defaults are the template's own (cage.py); they are restated here only
 # to label them, never to compute with.
@@ -266,6 +270,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     accepted_clear = accepted_end_clearances(dims)
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     has_conf = bool(dims.pop("has_confinement_zone", False))
+    shape_rule = dims.pop("_shop_shape_rule", None)   # src/shop_shape_rules.round_cage_dims
 
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     if dims.get("ring_spacing_in") in (None, "") and not str(dims.get("ring_schedule") or "").strip():
@@ -332,6 +337,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                 why = f"{evidence.get(field) or 'stated value unusable'}; engine default used"
                 cls = UNRESOLVED
             _assume(field, value, cls, affects, why)
+
+    if isinstance(shape_rule, dict) and shape_rule.get("rule_id"):
+        apply_shape_rule(shape_rule, inputs, provenance, assumptions)
 
     # Ambiguities the drawing reader could not settle (e.g. a tie note with no
     # spacing for the remainder): carried as review reasons on the rows they touch.
@@ -414,8 +422,51 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         # Withheld steel blocks approval of the cage, whatever the dimensions say.
         contract["dimension_authority"]["approval_ready"] = False
         contract["transverse_withheld"] = transverse_withheld
+    if SHAPE_FIELD in provenance:
+        contract["shop_shape_rule"] = shape_rule
+        if not provenance[SHAPE_FIELD].get("confirmed"):
+            contract["dimension_authority"]["approval_ready"] = False
     attach_dropped_families(contract, dims)
     return contract
+
+
+SHAPE_FIELD = "cage_shape"          # src/shop_shape_rules.SHAPE_FIELD
+RING_COUNT_FIELD = "ring_count"     # src/shop_shape_rules.RING_COUNT_FIELD
+
+
+def apply_shape_rule(rule: Dict[str, Any], inputs: Dict[str, Any], provenance: Dict[str, Dict[str, Any]],
+                     assumptions: List[Dict[str, Any]]) -> None:
+    """Label a cage that is round by a shop rule, not by the drawing.
+
+    The shape goes on the provenance with the rule id (COMPANY_STANDARD, never
+    OBSERVED), as a review reason on every row. The side cover is the rule's
+    only when the drawing prints none: a printed cover is already in ``inputs``
+    and is left exactly as read. While the rule is unconfirmed every row is
+    withheld (``fabrication_withheld``)."""
+    rid, label = str(rule["rule_id"]), str(rule.get("label") or rule["rule_id"])
+    provenance[SHAPE_FIELD] = {
+        "class": COMPANY_STANDARD, "value": rule.get("shape"), "rule_id": rid, "value_origin": "shop_rule",
+        "confirmed": bool(rule.get("confirmed")), "stated_by": rule.get("stated_by"),
+        "stated_on": rule.get("stated_on"), "evidence": rule.get("source"),
+        "open_questions": list(rule.get("open_questions") or [])}
+    assumptions.append({
+        "field": SHAPE_FIELD, "value": rule.get("shape"), "class": COMPANY_STANDARD, "rule_id": rid,
+        "affects": [_VERTS, _RINGS, _BRACES],
+        "why": f"the drawing shows this pole base as an elevation only and does not state its section; "
+               f"built as a {rule.get('shape')} cage by {label}, not from the drawing"})
+    cover = rule.get("cover_each_side_in")
+    pv = provenance.get("cover_in") or {}
+    if cover is None or not pv.get("assumed") or pv.get("class") != COMPANY_STANDARD:
+        return                          # a printed (or addressed) cover: the rule supplies nothing
+    inputs["cover_in"] = float(cover)
+    provenance["cover_in"] = {"class": COMPANY_STANDARD, "value": float(cover), "evidence": rule.get("source"),
+                              "assumed": True, "rule_id": rid, "value_origin": "shop_rule",
+                              "confirmed": bool(rule.get("confirmed"))}
+    for a in assumptions:
+        if a.get("field") == "cover_in":
+            a.update({"value": float(cover), "rule_id": rid,
+                      "why": f"side cover not printed; {float(cover):g}\" each side by {label}: ring OD = the "
+                             f"printed width less {2 * float(cover):g}\""})
 
 
 def attach_dropped_families(contract: Dict[str, Any], dims: Dict[str, Any]) -> None:
@@ -761,6 +812,19 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     already filters ``contract["assumptions"]`` by ``source_rule``).
     """
     rule = str(getattr(row, "source_rule", "") or "")
+    shape = provenance.get(SHAPE_FIELD) or {}
+    if shape.get("rule_id") and not shape.get("confirmed"):
+        # The whole cage exists in this shape because of a shop rule that is
+        # stated but not confirmed in writing: rows for review, no cut released.
+        why = (f"{SHAPE_FIELD}: built as a {shape.get('value')} cage by shop rule {shape['rule_id']} "
+               f"(stated by {shape.get('stated_by')}, {shape.get('stated_on')}), which the estimator has not "
+               f"confirmed in writing; the drawing does not state the section")
+        count = provenance.get(RING_COUNT_FIELD) or {}
+        if rule == _RINGS and count.get("why"):
+            why += f"; {count['why']}"
+        return {"token": SHOP_RULE_UNCONFIRMED_TOKEN, "field": SHAPE_FIELD, "rule_id": shape["rule_id"],
+                "why": why + " — cut length withheld until the estimator confirms the rule; the length shown "
+                             "is an estimate only"}
     for a in assumptions or []:
         field = str(a.get("field") or "")
         if field in _UNMODELLED_SHAPE_FIELDS and rule in (a.get("affects") or [rule]):
@@ -1098,6 +1162,34 @@ def transverse_review_item(struct: Dict[str, Any], rows: List[Dict[str, Any]]) -
     }
 
 
+def _ring_count_under_shape_rule(row: Any, contract: Dict[str, Any]) -> Any:
+    """The ring count of a cage built under a shop shape rule, from the printed notes.
+
+    The engine places one ring at 0 (the top of the vertical run) and then one
+    per printed spacing; that is its own count and is not changed. Ties the
+    drawing prints as a count in a band with no spacing ("(3) TIES WITHIN 6\" OF
+    TOP OF FOOTING") have no zone in the engine, so their printed count is added
+    here. Whether they include the ring at 0, and how they are spaced, is the
+    estimator's to say: the basis is recorded and the row stays withheld
+    (``fabrication_withheld`` quotes it)."""
+    rule = contract["shop_shape_rule"]
+    bands = rule.get("counted_tie_bands") or {}
+    spaced, banded = int(row.qty), int(bands.get("count") or 0)
+    sched = contract["inputs"].get("ring_schedule") or (
+        f"@{float(contract['inputs']['ring_spacing_in']):g}" if contract["inputs"].get("ring_spacing_in") else "")
+    why = f"ring count {spaced + banded} = {spaced} spaced (one ring at 0, then at the printed spacing: {sched})"
+    if banded:
+        why += (f" + {banded} printed as a count (" + " | ".join(f'"{n}"' for n in bands.get("notes") or [])
+                + f"); whether those {banded} include the ring at 0, and their spacing, is not confirmed")
+    contract["provenance"][RING_COUNT_FIELD] = {
+        "class": UNRESOLVED, "value": spaced + banded, "rule_id": rule["rule_id"], "spaced": spaced,
+        "banded": banded, "evidence": " | ".join(bands.get("notes") or []) or None, "why": why}
+    if not banded:
+        return row
+    return dataclasses.replace(row, qty=spaced + banded,
+                               notes=f"{row.notes} + {banded} printed by count (split not confirmed)")
+
+
 def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Contract → Classic engine → one PRO callout per Classic BarRow.
 
@@ -1109,6 +1201,8 @@ def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
     rows, warnings = run_classic_engine(contract["inputs"], _template_without(_RINGS) if partial else None)
     out: List[Dict[str, Any]] = []
     for row in rows:
+        if contract.get("shop_shape_rule") and row.source_rule == _RINGS and row.shape == "Rng":
+            row = _ring_count_under_shape_rule(row, contract)
         payload = classic_payload(row, contract, warnings)
         legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None, "bar_shape": row.shape.lower(), "bend_type": row.shape.lower()})
         callout: Dict[str, Any] = {
