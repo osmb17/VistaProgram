@@ -259,20 +259,50 @@ class FrontDeskStore:
                     requested_by TEXT NOT NULL,
                     requested_at TEXT NOT NULL,
                     finished_at TEXT,
-                    failure TEXT
+                    failure TEXT,
+                    source_copy INTEGER,
+                    source_version INTEGER
                 );
-                CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active
-                    ON fd_pro_links(order_id, attachment_idx) WHERE status IN ('pending','linked');
                 CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_job
                     ON fd_pro_links(pro_job_id) WHERE pro_job_id IS NOT NULL;
-                CREATE TRIGGER IF NOT EXISTS fd_pro_links_final BEFORE UPDATE ON fd_pro_links
-                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
-                      OR NEW.order_id <> OLD.order_id OR NEW.attachment_idx <> OLD.attachment_idx
-                      OR NEW.attachment_sha256 <> OLD.attachment_sha256
-                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
-                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_pro_links_no_delete BEFORE DELETE ON fd_pro_links
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
+            """)
+            # Marked copies: write-once versions of a PDF attachment that an
+            # estimator marks up; the original attachment is never touched.
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_marked_copies (
+                    order_id TEXT NOT NULL,
+                    attachment_idx INTEGER NOT NULL,
+                    copy_no INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    from_sha256 TEXT NOT NULL,
+                    forked_from_copy INTEGER,
+                    forked_from_version INTEGER,
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (order_id, attachment_idx, copy_no)
+                );
+                CREATE TABLE IF NOT EXISTS fd_marked_versions (
+                    order_id TEXT NOT NULL,
+                    attachment_idx INTEGER NOT NULL,
+                    copy_no INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    base_version INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    saved_by TEXT NOT NULL,
+                    saved_at TEXT NOT NULL,
+                    PRIMARY KEY (order_id, attachment_idx, copy_no, version)
+                );
+                CREATE TRIGGER IF NOT EXISTS fd_marked_copies_no_update BEFORE UPDATE ON fd_marked_copies
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_copies_no_delete BEFORE DELETE ON fd_marked_copies
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_versions_no_update BEFORE UPDATE ON fd_marked_versions
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_versions_no_delete BEFORE DELETE ON fd_marked_versions
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
             """)
             # AI page reading. fd_page_reads: one stored reading per (file hash,
             # page, reading configuration), so the same page is never paid for
@@ -315,6 +345,34 @@ class FrontDeskStore:
             # attachments of added sources: additive, NULL = the order's first source
             if "source_id" not in {r[1] for r in conn.execute("PRAGMA table_info(fd_attachments)")}:
                 conn.execute("ALTER TABLE fd_attachments ADD COLUMN source_id TEXT")
+            # Send to Takeoff source: NULL/NULL = the original attachment, else
+            # a marked copy version. Databases made before marked copies get the
+            # columns by ALTER, the old one-per-attachment index is replaced by
+            # one per source, and the freeze trigger is rebuilt to cover them.
+            # Fresh and old databases end in the same state.
+            link_cols = {r[1] for r in conn.execute("PRAGMA table_info(fd_pro_links)")}
+            for col in ("source_copy", "source_version"):
+                if col not in link_cols:
+                    conn.execute(f"ALTER TABLE fd_pro_links ADD COLUMN {col} INTEGER")
+            conn.execute("DROP INDEX IF EXISTS fd_pro_links_active")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active_src ON fd_pro_links("
+                "order_id, attachment_idx, IFNULL(source_copy,0), IFNULL(source_version,0)) "
+                "WHERE status IN ('pending','linked')")
+            trg = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
+                               "AND name='fd_pro_links_final'").fetchone()
+            if trg is not None and "source_copy" not in (trg[0] or ""):
+                conn.execute("DROP TRIGGER fd_pro_links_final")
+            conn.execute("""
+                CREATE TRIGGER IF NOT EXISTS fd_pro_links_final BEFORE UPDATE ON fd_pro_links
+                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
+                      OR NEW.order_id <> OLD.order_id OR NEW.attachment_idx <> OLD.attachment_idx
+                      OR NEW.attachment_sha256 <> OLD.attachment_sha256
+                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
+                      OR NEW.source_copy IS NOT OLD.source_copy
+                      OR NEW.source_version IS NOT OLD.source_version
+                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END
+            """)
         finally:
             conn.close()
 
@@ -720,7 +778,8 @@ class FrontDeskStore:
     def _link_out(r: sqlite3.Row) -> Dict[str, Any]:
         return {k: r[k] for k in ("link_id", "order_id", "attachment_idx", "attachment_sha256", "filename",
                                   "status", "pro_job_id", "pro_input_sha256", "requested_by",
-                                  "requested_at", "finished_at", "failure")}
+                                  "requested_at", "finished_at", "failure", "source_copy",
+                                  "source_version")}
 
     def pro_links(self, order_id: str) -> List[Dict[str, Any]]:
         """Every Send-to-PRO attempt on this order, oldest first."""
