@@ -102,7 +102,9 @@ def test_correct_opus_read_still_builds_the_g06_barlist(tmp_path):
     assert (rows["S400"]["qty"], rows["S400"]["length_in"]) == (18, 115.0)
     assert (rows["400"]["leg_a_in"], rows["400"]["leg_b_in"], rows["400"]["leg_c_in"]) == (115.0, 24.0, 3.0)
     assert (rows["401"]["qty"], rows["401"]["leg_b_in"]) == (2, 23.0)
-    assert round(sum(b.classic_engine_row["weight_lb"] for b in bars), 1) == 296.7
+    # 296.7 before 2026-11-22: 2 finishing turns each end (one more turn) + two 4 1/2" #4 hook tails
+    # + 2'-0" brace legs on a spiral cage.
+    assert round(sum(b.classic_engine_row["weight_lb"] for b in bars), 1) == 304.1
     assert by["S400"].classic_engine_row["dimension_authority"]["approval_ready"] is False
     assert "mill stock length" in by["400"].needs_review_reason
     assert "company_standard: brace_count" in by["401"].needs_review_reason

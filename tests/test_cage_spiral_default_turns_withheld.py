@@ -55,3 +55,11 @@ def test_printed_turns_do_not_trip_the_default_rule():
     assert payload["provenance"]["spiral_end_turns"]["class"] == "OBSERVED"
     w = payload.get("fabrication_withheld") or {}
     assert w.get("field") != "spiral_end_turns"
+
+
+# Written before the spiral hook tails and the 2-turn convention were applied (2026-11-22): these pin the
+# mechanisms that still apply when no confirmed rule covers a spiral (an unmodelled printed hook, a default
+# turn count). The rules are covered in tests/test_spiral_finish_geometry.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("no_spiral_shop_rules")

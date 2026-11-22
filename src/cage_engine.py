@@ -370,8 +370,11 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
                                      inputs, provenance, assumptions, markup=printed.get("markup"))
 
     is_spiral = str(inputs.get("transverse_type") or "").lower() == "spiral"
-    if is_spiral and "spiral_end_turns" not in inputs:
-        _assume(*_SPIRAL_TURNS)
+    if is_spiral:
+        from src import spiral_finish as _sf
+        if not _sf.apply_turns_convention(inputs, provenance, assumptions) and "spiral_end_turns" not in inputs:
+            _assume(*_SPIRAL_TURNS)
+        _sf.apply_spiral_brace_estimate(inputs, provenance, assumptions)
     if not is_spiral:
         _resolve_lap(inputs, provenance, dims.pop("_ring_lap_reading", None), governing, _assume)
 
@@ -827,7 +830,7 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                              "is an estimate only"}
     for a in assumptions or []:
         field = str(a.get("field") or "")
-        if field in _UNMODELLED_SHAPE_FIELDS and rule in (a.get("affects") or [rule]):
+        if field in _UNMODELLED_SHAPE_FIELDS and rule in (a.get("affects") or [rule]) and not a.get("modelled_by"):
             return {"token": UNMODELLED_SHAPE_TOKEN, "field": field,
                     "why": f"{field}: the drawing prints a bend on this bar that the engine's shape "
                            f"does not include, so the engine length is short of the fabricated bar — "
@@ -887,6 +890,26 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
                            f"clearances) runs on the engine default 3\" — cut length withheld until the "
                            f"clearance is read from the drawing or a reviewer approves the clearance value "
                            f"itself (value and name recorded); accepting the row does not release it"}
+    # Finishing turns (owner, 2026-11-22): the spiral is built on Vista's confirmed convention
+    # (src/spiral_finish.apply_turns_convention). A different count printed on the drawing is kept
+    # on the provenance as evidence; until an authorized reviewer confirms the convention for the
+    # job, the cut is withheld. Never silently overridden, never chosen by the model.
+    leg = provenance.get("brace_leg_in") or {}
+    if rule == _BRACES and leg.get("value_origin") == "spiral_estimate" and not leg.get("accepted_by"):
+        return {"token": SHOP_DEFAULT_TOKEN, "field": "brace_leg_in",
+                "why": f"brace_leg_in: {leg.get('evidence')} — cut length withheld until a reviewer confirms "
+                       f"the leg for this job"}
+    turns = provenance.get("spiral_end_turns") or {}
+    if getattr(row, "shape", "") == "SPI" and turns.get("printed") and not turns.get("accepted_by"):
+        pr = turns["printed"]
+        shown = (f"prints {float(pr['value']):g}" if pr.get("value") is not None
+                 else "states finishing turns that could not be settled")
+        return {"token": UNVERIFIED_DIMENSION_TOKEN, "field": "spiral_end_turns", "fields": ["spiral_end_turns"],
+                "rule_id": turns.get("rule_id"),
+                "why": f"spiral_end_turns: the drawing {shown} finishing turns each end ({pr.get('class')}); the "
+                       f"confirmed shop convention {turns.get('rule_id')} is {float(turns['value']):g} and builds the "
+                       f"spiral — cut length withheld until an authorized reviewer confirms the convention governs "
+                       f"on this job"}
     # Spiral finishing turns are a direct term of the cut length. The engine's
     # default (2 each end) is nobody's confirmed number: a read that misses the
     # printed turns would otherwise release a cut the drawing does not support
@@ -932,6 +955,15 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         # value came from (OBSERVED drawing fact vs COMPANY_STANDARD default).
         pv = contract["provenance"]["spiral_end_turns"]
         reasons.append(f"spiral finishing turns: {float(pv['value']):g} each end ({pv['class']})")
+    spiral_finish = None
+    if row.shape == "SPI":
+        # Finishing geometry as separate, sourced parameters (src/spiral_finish.py): turns,
+        # hook tails from the scoped shop rule, and the printed-vs-shop difference. Read-only:
+        # the engine's row and the withholding decision are not changed.
+        from src import spiral_finish as _sf
+        spiral_finish = _sf.describe(row, contract)
+        if spiral_finish:
+            reasons.append(_sf.summary_line(spiral_finish))
     withheld = fabrication_withheld(row, contract["provenance"], affected)
     if withheld:
         reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
@@ -960,6 +992,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         "needs_review": bool(reasons),
         "review_reasons": reasons,
         "fabrication_withheld": withheld,
+        **({"spiral_finish": spiral_finish} if spiral_finish else {}),
     }
 
 
@@ -1203,6 +1236,9 @@ def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
     for row in rows:
         if contract.get("shop_shape_rule") and row.source_rule == _RINGS and row.shape == "Rng":
             row = _ring_count_under_shape_rule(row, contract)
+        if row.shape == "SPI":
+            from src import spiral_finish as _sf
+            row = _sf.apply_hook_rule(row, contract)       # confirmed hook tails are part of the length
         payload = classic_payload(row, contract, warnings)
         legacy = _SHAPE_MAP.get(row.shape, {"shape_type": None, "bar_shape": row.shape.lower(), "bend_type": row.shape.lower()})
         callout: Dict[str, Any] = {

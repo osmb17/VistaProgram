@@ -102,6 +102,21 @@ def minimal_pdf() -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Spirals before the shop's finishing-turns convention was recorded (2026-11-19)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def no_spiral_turns_convention(monkeypatch):
+    """Run with no company finishing-turns convention, as before 2026-11-19.
+
+    Tests written earlier pin a spiral with printed finishing turns and no hook as cut-ready.
+    With the convention recorded, a printed count that differs from it waits for a reviewer
+    (tests/test_spiral_finish_geometry.py). These tests are about other things (hooks, laps).
+    """
+    import src.spiral_finish as spiral_finish
+    monkeypatch.setattr(spiral_finish, "VERIFIED_SPIRAL_TURNS_RULES", ())
+
+
+# ---------------------------------------------------------------------------
 # #3 pole-base rings before the shop confirmed the lap and the bottom ring (2026-11-18)
 # ---------------------------------------------------------------------------
 @pytest.fixture
@@ -116,3 +131,19 @@ def unconfirmed_pole_base_ring_rules(monkeypatch):
     monkeypatch.setattr(ring_lap, "VERIFIED_SHOP_LAP_RULES", ())
     monkeypatch.setattr(ring_lap, "VERIFIED_BOTTOM_RING_RULES", ())
 
+
+
+# ---------------------------------------------------------------------------
+# Spirals before the hook tails and the finishing-turns convention were applied (2026-11-22)
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def no_spiral_shop_rules(monkeypatch):
+    """Run with no spiral hook rule and no finishing-turns convention, as before 2026-11-22.
+
+    Tests written earlier exercise the mechanisms that still apply without a covering rule: a
+    printed hook the engine does not model withholds the cut; a default turn count withholds it.
+    The rules themselves are covered in tests/test_spiral_finish_geometry.py.
+    """
+    import src.spiral_finish as spiral_finish
+    monkeypatch.setattr(spiral_finish, "VERIFIED_SPIRAL_HOOK_RULES", ())
+    monkeypatch.setattr(spiral_finish, "VERIFIED_SPIRAL_TURNS_RULES", ())

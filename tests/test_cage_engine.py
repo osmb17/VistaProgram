@@ -135,12 +135,13 @@ def test_g06_final_rows_keep_classic_geometry():
     sr = s.classic_engine_row["row"]
     assert (sr["shape"], sr["bend_type"], sr["leg_a_in"], sr["leg_b_in"], sr["leg_c_in"]) == ("SPI", "SPI", 115.0, 24.0, 3.0)
     assert (s.dim_a, s.dim_b, s.dim_c) == ("9-7", "2-0", "0-3")
-    # rack brace: two separate 1'-0" legs + 1'-11" middle, Classic bend type 2
+    # rack brace: two separate legs + 1'-11" middle, Classic bend type 2. Spiral cage (2026-11-22): legs are
+    # the held 2'-0" estimate from the estimator's spiral-pier sheets (ring cages keep 1'-0").
     br = b.classic_engine_row["row"]
     assert (b.quantity, b.bend_chart_type, br["shape"], br["bend_type"]) == ("2", "2", "U", "2")
-    assert (br["leg_a_in"], br["leg_b_in"], br["leg_g_in"]) == (12.0, 23.0, 12.0)
-    assert (b.dim_a, b.dim_b, b.dim_g) == ("1-0", "1-11", "1-0")
-    assert br["length_in"] == 47.0
+    assert (br["leg_a_in"], br["leg_b_in"], br["leg_g_in"]) == (24.0, 23.0, 24.0)
+    assert (b.dim_a, b.dim_b, b.dim_g) == ("2-0", "1-11", "2-0")
+    assert br["length_in"] == 71.0                                   # 2 x 2'-0" + 1'-11" = 5'-11"
     # bend sketch inputs: every dimension the bend chart needs is populated
     for rec in (s, b):
         p = rec.classic_engine_row
@@ -221,10 +222,11 @@ def test_classic_barlist_export(tmp_path):
     doc = json.loads((tmp_path / "classic_barlist.json").read_text())
     st = doc["structures"][0]
     rows = {r[0]: r for r in st["rows"]}
-    assert rows["401"][:6] == ["401", "#4", 2, "3'-11\"", "U", "2"]
-    assert rows["401"][6:9] == ["1'-0\"", "1'-11\"", ""] and rows["401"][10] == "1'-0\""   # A, B, C .. G
+    assert rows["401"][:6] == ["401", "#4", 2, "5'-11\"", "U", "2"]              # spiral cage: held 2'-0" legs
+    assert rows["401"][6:9] == ["2'-0\"", "1'-11\"", ""] and rows["401"][10] == "2'-0\""   # A, B, C .. G
     assert rows["400"][4:6] == ["SPI", "SPI"]
-    assert abs(st["total_weight_lb"] - 296.7) < 0.1
+    # 296.7 before 2026-11-22: 2 finishing turns each end (one more turn) and 2'-0" spiral-cage brace legs.
+    assert abs(st["total_weight_lb"] - 303.61) < 0.1
     import pandas as pd
     assert list(pd.read_csv(tmp_path / "barlist.csv").columns)[:3] == ["JobID", "PageNumber", "StructureKey"]
 
@@ -272,7 +274,7 @@ def test_routed_g06_with_drawing_clearances_is_exact_9_7():
     assert [r.classic_engine_row["row"] for r in by.values()] == engine
     s, b = by["400"].classic_engine_row["row"], by["401"].classic_engine_row["row"]
     assert (s["shape"], s["leg_a_in"], s["leg_b_in"], s["leg_c_in"]) == ("SPI", 115.0, 24.0, 3.0)
-    assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 12.0, 23.0, 12.0)
+    assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 24.0, 23.0, 24.0)   # spiral cage
 
 
 def test_routed_g06_without_clearances_withholds_the_default_length():
@@ -381,6 +383,7 @@ def _spiral_callout(dims):
     return [c for c in solve_circular_cage(dims) if c["classic_engine_row"]["row"]["shape"] == "SPI"][0]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_spiral_review_reports_1_5_when_run_with_1_5():
     c = _spiral_callout(G06)                                   # G06 locked: 1.5 turns, OBSERVED
     flag = c["classic_engine_row"]["row"]["review_flag"]
@@ -388,12 +391,14 @@ def test_spiral_review_reports_1_5_when_run_with_1_5():
     assert "spiral finishing turns: 1.5 each end (OBSERVED)" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_spiral_review_reports_2_when_run_with_2():
     c = _spiral_callout(dict(G06, spiral_end_turns=2))
     assert "finishing turns: 2 each end as run" in c["classic_engine_row"]["row"]["review_flag"]
     assert "spiral finishing turns: 2 each end (OBSERVED)" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_default_finishing_turns_are_labelled_company_standard():
     dims = {k: v for k, v in G06.items() if k != "spiral_end_turns"}
     c = _spiral_callout(dims)
@@ -401,12 +406,14 @@ def test_default_finishing_turns_are_labelled_company_standard():
     assert "company_standard: spiral_end_turns" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_no_hardcoded_settled_text_survives():
     for turns in (1.0, 1.5, 2.0):
         flag = _spiral_callout(dict(G06, spiral_end_turns=turns))["classic_engine_row"]["row"]["review_flag"]
         assert "settled" not in flag and f"finishing turns: {turns:g} each end as run" in flag
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_finishing_turn_text_fix_leaves_geometry_unchanged():
     r = _spiral_callout(G06)["classic_engine_row"]["row"]
     assert (round(r["length_in"], 4), r["leg_a_in"], r["leg_b_in"], r["leg_c_in"], r["qty"], r["mark"]) == \

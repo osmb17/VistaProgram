@@ -242,3 +242,18 @@ def test_schema_fallback_route_reads_the_callout_evidence_too():
     sp = _spiral(rows)
     assert HOOK_NOTE in s["rebar_callouts"][1]["evidence_text"]
     assert sp.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_hook"
+
+
+# Written before the finishing-turns convention was recorded (2026-11-19): these pin a spiral with printed
+# turns and no hook as cut-ready. The convention is covered in tests/test_spiral_finish_geometry.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("no_spiral_turns_convention")
+
+
+# Written before the spiral hook tails and the 2-turn convention were applied (2026-11-22): these pin the
+# mechanisms that still apply when no confirmed rule covers a spiral (an unmodelled printed hook, a default
+# turn count). The rules are covered in tests/test_spiral_finish_geometry.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("no_spiral_shop_rules")
