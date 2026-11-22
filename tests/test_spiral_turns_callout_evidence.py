@@ -68,9 +68,10 @@ def _est(sp):
     return sp.classic_engine_row["row"].get("length_display") or sp.estimated_cut_length
 
 
-def test_the_full_read_builds_the_printed_turns():
+def test_the_full_read_keeps_the_printed_turns_as_evidence():
+    # With the 2-turn convention (src/spiral_finish.py) the printed 1 1/2 is evidence, not the build value.
     sp = _spiral(_rows(_read()))
-    assert any("1.5 each end (OBSERVED)" in ln for ln in _turns_line(sp))
+    assert "the drawing prints 1.5 finishing turns each end" in sp.needs_review_reason
 
 
 def test_turns_quoted_only_in_the_callout_evidence_reach_the_spiral():
@@ -100,7 +101,7 @@ def test_turns_recovered_from_the_callout_never_release_a_spiral_whose_hook_note
     assert sp.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_turns"
 
 
-def test_no_turns_anywhere_still_runs_on_the_marked_default():
+def test_no_turns_anywhere_runs_on_the_confirmed_convention():
     def strip_all(s):
         _params_without_turns(s)
         for c in s["rebar_callouts"]:
@@ -109,7 +110,9 @@ def test_no_turns_anywhere_still_runs_on_the_marked_default():
                 e["text"] = e["text"].replace("; " + TURNS, "")
     sp = _spiral(_rows(_read(strip_all)))
     assert any("COMPANY_STANDARD" in ln for ln in _turns_line(sp))
-    assert not sp.cut_length_final
+    assert sp.classic_engine_row["provenance"]["spiral_end_turns"].get("rule_id") == "VISTA-SPIRAL-TURNS-001"
+    assert "the drawing prints" not in sp.needs_review_reason          # nothing printed, nothing held for turns
+    assert (sp.classic_engine_row.get("fabrication_withheld") or {}).get("field") != "spiral_end_turns"
 
 
 def test_the_models_narrative_is_not_a_source():
