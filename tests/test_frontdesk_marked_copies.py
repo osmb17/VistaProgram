@@ -3,6 +3,7 @@ import functools
 import hashlib
 import inspect
 import json
+import logging
 import sqlite3
 import stat
 from collections import namedtuple
@@ -380,3 +381,59 @@ def test_markup_enabled_reads_the_env_flag(monkeypatch):
 
 def test_default_marked_dir_sits_beside_the_database(tmp_path):
     assert default_marked_dir(tmp_path / "frontdesk.db") == tmp_path / "frontdesk_marked"
+
+
+def test_two_saves_from_the_original_both_survive(mc, store):
+    oid = order_with_pdf(store)
+    a = mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    b = mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("b"))
+    assert a == {"copy": 1, "version": 1, "conflict": False, "label": "S-1 cages.pdf"}
+    assert b == {"copy": 2, "version": 1, "conflict": True,
+                 "label": f"S-1 cages.pdf (conflict {date.today().isoformat()})"}
+    s = mc.summary(oid, 0)["copies"]
+    assert (s[1]["forked_from_copy"], s[1]["forked_from_version"]) == (1, 0)
+    assert mc.read(oid, 0, 1) == marked_pdf("a") and mc.read(oid, 0, 2) == marked_pdf("b")
+    assert mc.read(oid, 0) == ORIGINAL
+
+
+def test_conflict_copy_v1_row_stores_base_zero(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("b"))
+    mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("c"))
+    assert mc.summary(oid, 0)["copies"][1]["versions"][0]["base_version"] == 0
+
+
+@pytest.mark.parametrize("base", [-1, 5])
+def test_unknown_base_on_existing_copy_is_refused(mc, store, base):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    with pytest.raises(FrontDeskError) as e:
+        mc.save(EDITOR, oid, 0, copy=1, base_version=base, data=marked_pdf("b"))
+    assert str(e.value) == "Unknown base version." and e.value.status_code == 400
+    assert marked_rows(store) == 1
+
+
+def test_conflict_save_audits_marked_copy_conflict(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("b"))
+    ev = [a for a in store.audit(oid) if a["action"].startswith("marked_copy_")]
+    assert [a["action"] for a in ev] == ["marked_copy_saved", "marked_copy_conflict"]
+    d = ev[1]["details"]
+    assert set(d) == {"attachment_index", "copy", "version", "base_version", "forked_from_copy",
+                      "forked_from_version", "sha256", "size_bytes"}
+    assert (d["copy"], d["version"], d["base_version"], d["forked_from_copy"],
+            d["forked_from_version"]) == (2, 1, 0, 1, 0)
+    assert "S-1" not in json.dumps(d)
+
+
+def test_storage_full_refusal_is_logged_without_file_names(mc, store, tmp_path, caplog):
+    oid = order_with_pdf(store)
+    full = MarkedCopyStore(store, tmp_path / "marked_full", disk_usage=full_disk)
+    with caplog.at_level(logging.WARNING, logger="cnstruct.frontdesk"):
+        with pytest.raises(StorageFull):
+            full.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    msgs = [r.getMessage() for r in caplog.records if "storage nearly full" in r.getMessage()]
+    assert len(msgs) == 1 and oid in msgs[0] and "needed_bytes=%d" % len(marked_pdf()) in msgs[0]
+    assert "S-1" not in msgs[0] and ".pdf" not in msgs[0]

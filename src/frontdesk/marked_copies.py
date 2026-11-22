@@ -9,6 +9,7 @@ reserved for "the original" (``base_version`` 0 = nothing saved yet).
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
 import tempfile
@@ -19,6 +20,8 @@ from typing import Any, Dict, Optional
 from .parsers import now_iso
 from .workflow import (ROLE_EDITOR, Actor, Conflict, Forbidden, FrontDeskError, FrontDeskStore,
                        NotFound)
+
+log = logging.getLogger("cnstruct.frontdesk")
 
 FREE_SPACE_FLOOR = 0.20
 STORAGE_FULL_MSG = "Storage is nearly full; nothing was saved"
@@ -64,12 +67,15 @@ class MarkedCopyStore:
     def _path(self, sha: str) -> Path:
         return self.files_dir / f"{sha}.pdf"
 
-    def _check_space(self, nbytes: int) -> None:
+    def _check_space(self, nbytes: int, order_id: str, index: int) -> None:
         probe = self.files_dir
         while not probe.exists() and probe != probe.parent:
             probe = probe.parent
         u = self._disk_usage(str(probe))
-        if u.total <= 0 or (u.free - nbytes) / u.total < self.free_floor:
+        frac = (u.free - nbytes) / u.total if u.total > 0 else 0.0
+        if frac < self.free_floor:
+            log.warning("frontdesk marked copy refused: storage nearly full order=%s attachment=%s "
+                        "free_fraction_after=%.3f needed_bytes=%d", order_id, index, frac, nbytes)
             raise StorageFull(STORAGE_FULL_MSG)
 
     def _write_file(self, sha: str, data: bytes) -> bool:
@@ -157,67 +163,68 @@ class MarkedCopyStore:
             raise Forbidden("A marked copy must be saved by a signed-in person.")
         _check_pdf(data)
         data = bytes(data)
-        self._check_space(len(data))
+        index = int(index)
+        self._check_space(len(data), order_id, index)
         sha = hashlib.sha256(data).hexdigest()
-        index, copy, base_version = int(index), int(copy), int(base_version)
-        created = False
-        try:
-            with self.store._conn(write=True) as c:
-                row = self.store._row(c, order_id)
-                if row["status"] == "rejected":
-                    raise Conflict("A rejected order cannot be marked up.")
-                att = c.execute("SELECT filename, sha256 FROM fd_attachments WHERE order_id=? AND idx=?",
-                                (order_id, index)).fetchone()
-                if att is None:
-                    raise NotFound("No such attachment.")
-                latest = c.execute("SELECT MAX(version) FROM fd_marked_versions WHERE order_id=? "
-                                   "AND attachment_idx=? AND copy_no=?",
-                                   (order_id, index, copy)).fetchone()[0]
-                # Decide first, write second: every refusal happens before the
-                # file or any row exists.
-                new_copy = None   # (copy_no, label, forked_from_copy, forked_from_version)
-                if latest is None:
-                    if copy != 1:
-                        raise NotFound("No such marked copy.")
-                    if base_version != 0:
-                        raise FrontDeskError("Unknown base version.")
-                    version, conflict = 1, False
-                    label = att["filename"] or f"attachment {index}"
-                    new_copy = (copy, label, None, None)
+        copy, base_version = int(copy), int(base_version)
+        # A file left behind by a failure after it was written is an accepted orphan:
+        # files are shared by sha256, so deleting one could orphan a row another save
+        # committed meanwhile.
+        with self.store._conn(write=True) as c:
+            row = self.store._row(c, order_id)
+            if row["status"] == "rejected":
+                raise Conflict("A rejected order cannot be marked up.")
+            att = c.execute("SELECT filename, sha256 FROM fd_attachments WHERE order_id=? AND idx=?",
+                            (order_id, index)).fetchone()
+            if att is None:
+                raise NotFound("No such attachment.")
+            latest = c.execute("SELECT MAX(version) FROM fd_marked_versions WHERE order_id=? "
+                               "AND attachment_idx=? AND copy_no=?",
+                               (order_id, index, copy)).fetchone()[0]
+            # Decide first, write second: every refusal happens before the
+            # file or any row exists.
+            fork = None
+            new_copy = None   # (copy_no, label, forked_from_copy, forked_from_version)
+            if latest is None:
+                if copy != 1:
+                    raise NotFound("No such marked copy.")
+                if base_version != 0:
+                    raise FrontDeskError("Unknown base version.")
+                version, conflict = 1, False
+                label = att["filename"] or f"attachment {index}"
+                new_copy = (copy, label, None, None)
+            else:
+                if base_version < 0 or base_version > latest:
+                    raise FrontDeskError("Unknown base version.")
+                parent = c.execute("SELECT label FROM fd_marked_copies WHERE order_id=? AND "
+                                   "attachment_idx=? AND copy_no=?",
+                                   (order_id, index, copy)).fetchone()["label"]
+                if base_version == latest:
+                    version, conflict, label = latest + 1, False, parent
                 else:
-                    if base_version < 1 or base_version > latest:
-                        raise FrontDeskError("Unknown base version.")
-                    parent = c.execute("SELECT label FROM fd_marked_copies WHERE order_id=? AND "
-                                       "attachment_idx=? AND copy_no=?",
-                                       (order_id, index, copy)).fetchone()["label"]
-                    if base_version == latest:
-                        version, conflict, label = latest + 1, False, parent
-                    else:
-                        copy_no = c.execute("SELECT MAX(copy_no) FROM fd_marked_copies WHERE order_id=? "
-                                            "AND attachment_idx=?", (order_id, index)).fetchone()[0] + 1
-                        label = f"{parent} (conflict {date.today().isoformat()})"
-                        new_copy = (copy_no, label, copy, base_version)
-                        version, conflict, copy = 1, True, copy_no
-                created = self._write_file(sha, data)
-                ts = now_iso()
-                if new_copy is not None:
-                    c.execute("INSERT INTO fd_marked_copies(order_id,attachment_idx,copy_no,label,"
-                              "from_sha256,forked_from_copy,forked_from_version,created_by,created_at) "
-                              "VALUES (?,?,?,?,?,?,?,?,?)",
-                              (order_id, index, new_copy[0], new_copy[1], att["sha256"],
-                               new_copy[2], new_copy[3], actor.user_id, ts))
-                c.execute("INSERT INTO fd_marked_versions(order_id,attachment_idx,copy_no,version,"
-                          "base_version,sha256,size_bytes,saved_by,saved_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                          (order_id, index, copy, version, base_version, sha, len(data),
-                           actor.user_id, ts))
-                self.store._audit(c, order_id, actor, "marked_copy_saved", row["status"], row["status"],
-                                  {"attachment_index": index, "copy": copy, "version": version,
-                                   "base_version": base_version, "sha256": sha, "size_bytes": len(data)})
-        except BaseException:
-            if created:                 # nothing was committed: drop the file this call made
-                try:
-                    self._path(sha).unlink()
-                except OSError:
-                    pass
-            raise
+                    copy_no = c.execute("SELECT MAX(copy_no) FROM fd_marked_copies WHERE order_id=? "
+                                        "AND attachment_idx=?", (order_id, index)).fetchone()[0] + 1
+                    label = f"{parent} (conflict {date.today().isoformat()})"
+                    new_copy = (copy_no, label, copy, base_version)
+                    version, conflict, fork, copy = 1, True, (copy, base_version), copy_no
+            self._write_file(sha, data)
+            ts = now_iso()
+            if new_copy is not None:
+                c.execute("INSERT INTO fd_marked_copies(order_id,attachment_idx,copy_no,label,"
+                          "from_sha256,forked_from_copy,forked_from_version,created_by,created_at) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)",
+                          (order_id, index, new_copy[0], new_copy[1], att["sha256"],
+                           new_copy[2], new_copy[3], actor.user_id, ts))
+            c.execute("INSERT INTO fd_marked_versions(order_id,attachment_idx,copy_no,version,"
+                      "base_version,sha256,size_bytes,saved_by,saved_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (order_id, index, copy, version, 0 if conflict else base_version, sha,
+                       len(data), actor.user_id, ts))
+            details = {"attachment_index": index, "copy": copy, "version": version,
+                       "base_version": 0 if conflict else base_version,
+                       "sha256": sha, "size_bytes": len(data)}
+            if conflict:   # the fork point lives in fd_marked_copies and here, not in the v1 row
+                details.update(forked_from_copy=fork[0], forked_from_version=fork[1])
+            self.store._audit(c, order_id, actor,
+                              "marked_copy_conflict" if conflict else "marked_copy_saved",
+                              row["status"], row["status"], details)
         return {"copy": copy, "version": version, "conflict": conflict, "label": label}
