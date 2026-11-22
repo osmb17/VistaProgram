@@ -224,7 +224,8 @@ def test_classic_barlist_export(tmp_path):
     assert rows["401"][:6] == ["401", "#4", 2, "3'-11\"", "U", "2"]
     assert rows["401"][6:9] == ["1'-0\"", "1'-11\"", ""] and rows["401"][10] == "1'-0\""   # A, B, C .. G
     assert rows["400"][4:6] == ["SPI", "SPI"]
-    assert abs(st["total_weight_lb"] - 296.7) < 0.1
+    # 296.7 before 2026-11-22: the spiral now runs on the confirmed 2 finishing turns each end (one more turn).
+    assert abs(st["total_weight_lb"] - 300.94) < 0.1
     import pandas as pd
     assert list(pd.read_csv(tmp_path / "barlist.csv").columns)[:3] == ["JobID", "PageNumber", "StructureKey"]
 
@@ -381,6 +382,7 @@ def _spiral_callout(dims):
     return [c for c in solve_circular_cage(dims) if c["classic_engine_row"]["row"]["shape"] == "SPI"][0]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_spiral_review_reports_1_5_when_run_with_1_5():
     c = _spiral_callout(G06)                                   # G06 locked: 1.5 turns, OBSERVED
     flag = c["classic_engine_row"]["row"]["review_flag"]
@@ -388,12 +390,14 @@ def test_spiral_review_reports_1_5_when_run_with_1_5():
     assert "spiral finishing turns: 1.5 each end (OBSERVED)" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_spiral_review_reports_2_when_run_with_2():
     c = _spiral_callout(dict(G06, spiral_end_turns=2))
     assert "finishing turns: 2 each end as run" in c["classic_engine_row"]["row"]["review_flag"]
     assert "spiral finishing turns: 2 each end (OBSERVED)" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_default_finishing_turns_are_labelled_company_standard():
     dims = {k: v for k, v in G06.items() if k != "spiral_end_turns"}
     c = _spiral_callout(dims)
@@ -401,12 +405,14 @@ def test_default_finishing_turns_are_labelled_company_standard():
     assert "company_standard: spiral_end_turns" in c["needs_review_reason"]
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_no_hardcoded_settled_text_survives():
     for turns in (1.0, 1.5, 2.0):
         flag = _spiral_callout(dict(G06, spiral_end_turns=turns))["classic_engine_row"]["row"]["review_flag"]
         assert "settled" not in flag and f"finishing turns: {turns:g} each end as run" in flag
 
 
+@pytest.mark.usefixtures("no_spiral_shop_rules")   # engine echo of the turns it ran with
 def test_finishing_turn_text_fix_leaves_geometry_unchanged():
     r = _spiral_callout(G06)["classic_engine_row"]["row"]
     assert (round(r["length_in"], 4), r["leg_a_in"], r["leg_b_in"], r["leg_c_in"], r["qty"], r["mark"]) == \

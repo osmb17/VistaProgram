@@ -14,11 +14,11 @@ because the hook is not modelled. The estimator's sheet has 270'-2", which is ex
 Confirmed by the estimator (answers returned 2026-11-18): 2 finishing turns top and bottom;
 135 degree end hooks; hook tail 4" for #3, 4.5" for #4, 5" for #5.
 
-What this change does: it keeps each parameter separate with its source, adds the hook tails as
-their own component from the scoped shop rule, and puts the printed-versus-shop difference on
-the row. What it does not do: it never replaces a printed finishing-turn count with the shop's,
-never invents a hook tail for a bar size the rule does not cover, and never releases the cut.
-The Classic engine's own row is unchanged.
+Owner decision, 2026-11-22: 2 finishing turns at each end is Vista's confirmed MVP shop
+convention. The calculation always uses it (rule VISTA-SPIRAL-TURNS-001), never the model's
+choice. A different count printed on the drawing is kept as evidence and the cut waits for an
+authorized reviewer; it is never silently overridden. Finishing turns, laps and hook tails stay
+separate parameters. No hook tail is invented for a bar size the hook rule does not cover.
 """
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def test_shop_rules_record_who_when_source_and_only_what_was_confirmed():
         assert rule.rule_id and rule.verified_by and rule.verified_on and rule.source
     assert hook.angle_deg == 135 and hook.tail_in == {"#3": 4.0, "#4": 4.5, "#5": 5.0}
     assert hook.tail_for("#6") is None                                   # not confirmed: never extrapolated
-    assert turns.turns_each_end == 2.0 and turns.applies_when == "drawing_silent"
+    assert turns.turns_each_end == 2.0 and turns.applies_when == "always"
 
 
 # ── the printed drawing: every parameter separate, with its source ───────────────────────
@@ -74,9 +74,11 @@ def test_parameters_are_kept_apart_and_sourced():
     f = _spiral(_params())["spiral_finish"]
     assert (f["pitch_in"], f["od_in"], f["height_in"]) == (3.0, 24.0, 115.0)
     assert f["active_turns"] == pytest.approx(115.0 / 3.0)
-    assert f["finishing_turns_each_end"] == {"value": 1.5, "source": "drawing"}
-    assert f["total_turns"] == 42
-    assert f["body_length_in"] == pytest.approx(PRINTED_42)
+    ft = f["finishing_turns_each_end"]
+    assert (ft["value"], ft["source"]) == (2.0, "shop_convention")
+    assert ft["printed"]["value"] == 1.5                                 # the drawing's count is kept as evidence
+    assert f["total_turns"] == 43
+    assert f["body_length_in"] == pytest.approx(SHOP_43)
 
 
 def test_hook_tails_are_their_own_component_from_the_scoped_rule():
@@ -90,40 +92,40 @@ def test_hook_tails_are_their_own_component_from_the_scoped_rule():
 
 def test_length_with_hooks_adds_only_the_two_tails():
     f = _spiral(_params())["spiral_finish"]
-    assert f["length_with_hooks_in"] == pytest.approx(PRINTED_42 + 9.0)
+    assert f["length_with_hooks_in"] == pytest.approx(SHOP_43 + 9.0)
 
 
-def test_printed_turns_are_used_and_the_shop_practice_is_shown_as_a_difference():
+def test_the_convention_builds_the_row_and_the_printed_count_is_kept_as_evidence():
     payload = _spiral(_params())
     f = payload["spiral_finish"]
     shop = f["shop_practice"]
     assert shop["turns_each_end"] == 2.0 and shop["total_turns"] == 43
-    assert shop["body_length_in"] == pytest.approx(SHOP_43)              # the estimator's 270'-2"
-    assert shop["differs_from_drawing"] is True and shop["applied"] is False
-    assert payload["row"]["length_in"] == pytest.approx(PRINTED_42)      # the printed 1 1/2 turns still build the row
-    assert payload["provenance"]["spiral_end_turns"]["class"] == "OBSERVED"
-    assert any("1.5" in q and "2" in q for q in f["open_questions"])
+    assert shop["differs_from_drawing"] is True and shop["applied"] is True
+    assert payload["row"]["length_in"] == pytest.approx(SHOP_43 + 9.0)   # 2 each end + two 4 1/2" #4 hook tails
+    pv = payload["provenance"]["spiral_end_turns"]
+    assert pv["value"] == 2.0 and pv["rule_id"] == sf.verified_turns_rule().rule_id
+    assert pv["printed"]["value"] == 1.5
 
 
 def test_the_cut_stays_withheld_and_the_row_says_why():
     payload = _spiral(_params())
     assert payload["fabrication_withheld"]                               # nothing here releases a spiral
     line = next(r for r in payload["review_reasons"] if r.startswith("spiral finish:"))
-    for text in ("42 turns", "1.5", "4.5\"", sf.verified_hook_rule().rule_id, "43 turns"):
+    for text in ("43 turns", "1.5", "4.5\"", sf.verified_hook_rule().rule_id, sf.verified_turns_rule().rule_id):
         assert text in line, text
 
 
-# ── the drawing is silent: the shop rule names the default, it does not release it ───────────
+# ── the drawing is silent: the confirmed convention governs ─────────────────────────────
 
-def test_silent_drawing_shows_the_shop_turns_as_the_source_of_the_default():
+def test_silent_drawing_runs_on_the_confirmed_convention_and_is_not_held_for_it():
     payload = _spiral(_strip(_params(), ("TURN", "HOOK")))
     f = payload["spiral_finish"]
-    assert f["finishing_turns_each_end"]["value"] == 2.0
-    assert f["finishing_turns_each_end"]["source"] == "engine_default"
-    assert f["shop_practice"]["differs_from_drawing"] is False and f["shop_practice"]["agrees_with_default"] is True
-    assert "rule_id" not in payload["provenance"]["spiral_end_turns"]    # the rule vouches for nothing by itself
+    assert (f["finishing_turns_each_end"]["value"], f["finishing_turns_each_end"]["source"]) == (2.0, "shop_convention")
+    assert "printed" not in f["finishing_turns_each_end"]
+    assert payload["provenance"]["spiral_end_turns"]["rule_id"] == sf.verified_turns_rule().rule_id
     assert f["hook"]["printed"] is False and f["hook"]["allowance_in"] == 0.0
-    assert f["length_with_hooks_in"] == pytest.approx(SHOP_43)
+    assert payload["row"]["length_in"] == pytest.approx(SHOP_43)
+    assert (payload.get("fabrication_withheld") or {}).get("field") != "spiral_end_turns"
 
 
 # ── a bar size the rule does not cover ──────────────────────────────────────────────────
@@ -169,9 +171,9 @@ def test_printed_turns_that_differ_from_the_convention_withhold_the_cut_even_wit
     assert payload["spiral_finish"]["hook"]["printed"] is False
     w = payload["fabrication_withheld"]
     assert w and w["field"] == "spiral_end_turns" and w["token"] == "unverified_dimension"
-    for text in ("1.5", "2", sf.verified_turns_rule().rule_id, "reviewer"):
+    for text in ("1.5", "2", sf.verified_turns_rule().rule_id, "authorized reviewer"):
         assert text in w["why"], text
-    assert payload["row"]["length_in"] == pytest.approx(PRINTED_42)      # the printed count still builds the estimate
+    assert payload["row"]["length_in"] == pytest.approx(SHOP_43)         # the convention builds the estimate
 
 
 def test_printed_turns_equal_to_the_convention_are_not_held_for_it():
@@ -187,5 +189,66 @@ def test_a_reviewer_authorization_on_the_turns_lifts_that_hold():
     from src.cage_engine import fabrication_withheld
     from types import SimpleNamespace
     row = SimpleNamespace(shape="SPI", source_rule="rule_cage_hoops_standard", size="#4")
-    prov = {"spiral_end_turns": {"class": "OBSERVED", "value": 1.5, "accepted_by": "reviewer-1"}}
+    prov = {"spiral_end_turns": {"class": "COMPANY_STANDARD", "value": 2.0, "rule_id": sf.verified_turns_rule().rule_id,
+                                 "printed": {"value": 1.5, "class": "OBSERVED"}, "accepted_by": "reviewer-1"}}
     assert fabrication_withheld(row, prov, []) is None
+
+
+def test_without_the_authorization_the_printed_difference_holds_the_cut():
+    from src.cage_engine import fabrication_withheld
+    from types import SimpleNamespace
+    row = SimpleNamespace(shape="SPI", source_rule="rule_cage_hoops_standard", size="#4")
+    prov = {"spiral_end_turns": {"class": "COMPANY_STANDARD", "value": 2.0, "rule_id": sf.verified_turns_rule().rule_id,
+                                 "printed": {"value": 1.5, "class": "OBSERVED"}}}
+    assert fabrication_withheld(row, prov, [])["field"] == "spiral_end_turns"
+
+
+def test_conflicting_printed_counts_are_kept_and_held():
+    p = _no_hook(_params())
+    p["notes"] = list(p["notes"]) + ["SPIRAL: 2 TURNS TOP AND BOTTOM"]   # two different printed counts
+    payload = _spiral(p)
+    assert payload["row"]["length_in"] == pytest.approx(SHOP_43)
+    assert payload["fabrication_withheld"]["field"] == "spiral_end_turns"
+    assert payload["provenance"]["spiral_end_turns"]["printed"]["class"] == "UNRESOLVED"
+
+
+def test_the_convention_does_not_touch_laps_or_hook_tails():
+    f = _spiral(_params())["spiral_finish"]
+    assert f["hook"]["allowance_in"] == 9.0                              # hooks: their own rule, unchanged
+    rows = solve_circular_cage(params_to_solver_dims("CAGE_DRILLED_PIER", _params()))
+    for r in rows:
+        assert "ring_lap_in" not in (r[CLASSIC_ROW_KEY].get("provenance") or {}) or \
+            r[CLASSIC_ROW_KEY]["provenance"]["ring_lap_in"].get("rule_id") != sf.verified_turns_rule().rule_id
+
+
+# ── confirmed hook tails are part of the spiral's length ───────────────────────────────
+# Owner, 2026-11-22: hooks by bar size, #3 = 4", #4 = 4 1/2", #5 = 5" (VISTA-SPIRAL-HOOK-001, 135 deg).
+
+@pytest.mark.parametrize("size,tail", [("#3", 4.0), ("#4", 4.5), ("#5", 5.0)])
+def test_a_printed_hook_the_rule_covers_is_in_the_length_and_does_not_hold_the_cut(size, tail):
+    p = _strip(_params(), ("TURN",))                                     # silent turns: only the hook is in question
+    p["rings"][0]["bar_size"] = size
+    p["rings"][0]["verbatim"] = p["rings"][0]["verbatim"].replace("#4", size)
+    payload = _spiral(p)
+    f = payload["spiral_finish"]
+    assert f["hook"]["printed"] and f["hook"]["tail_in"] == tail and f["hook"]["in_length"] is True
+    assert payload["row"]["length_in"] == pytest.approx(f["body_length_in"] + 2 * tail)
+    assert payload["provenance"]["spiral_end_hook"]["rule_id"] == sf.verified_hook_rule().rule_id
+    assert not payload["fabrication_withheld"], payload["fabrication_withheld"]
+
+
+def test_a_hook_at_another_printed_angle_is_not_covered_and_stays_held():
+    p = _strip(_params(), ("TURN",))
+    p["notes"] = [n.replace("135", "90") for n in p["notes"]]
+    payload = _spiral(p)
+    assert "spiral_end_hook" not in payload["provenance"]
+    assert payload["fabrication_withheld"]["field"] == "spiral_end_hook"
+
+
+def test_an_uncovered_bar_size_gets_no_tail_and_stays_held():
+    p = _strip(_params(), ("TURN",))
+    p["rings"][0]["bar_size"] = "#6"
+    p["rings"][0]["verbatim"] = p["rings"][0]["verbatim"].replace("#4", "#6")
+    payload = _spiral(p)
+    assert payload["fabrication_withheld"]["field"] == "spiral_end_hook"
+    assert payload["row"]["length_in"] == pytest.approx(payload["spiral_finish"]["body_length_in"])

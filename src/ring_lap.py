@@ -69,9 +69,53 @@ class ShopLapRule:
         return float(self.lap_db) * db
 
 
-# No shop lap rule has been confirmed yet (2026-11-06). Add one only with the
-# confirmation recorded on the rule itself.
-VERIFIED_SHOP_LAP_RULES: Tuple[ShopLapRule, ...] = ()
+# Confirmed 2026-11-18 on two pole-base cages (#3 ring, 1'-6" OD): "Make lap
+# 2-0"; "2 foot lap". Scoped to what was confirmed: #3 rings up to 2'-0" OD.
+# Not confirmed for any other bar size or for drilled-shaft rings.
+_POLE_BASE_SOURCE = "answers in Dane_cage_jobs_and_questions_2026-11-15.docx, returned 2026-11-18"
+_POLE_BASE_BY = "Dane (Vista Steel estimator)"
+VERIFIED_SHOP_LAP_RULES: Tuple[ShopLapRule, ...] = (
+    ShopLapRule(rule_id="VISTA-LAP-001", verified_by=_POLE_BASE_BY, verified_on="2026-11-18",
+                source=_POLE_BASE_SOURCE, bar_sizes=("#3",), max_od_in=24.0, lap_in=24.0),
+)
+
+
+@dataclass(frozen=True)
+class ShopBottomRingRule:
+    """One confirmed "a ring at the bottom of the cage, always" practice.
+
+    When the spaced rings stop short of the bottom of the vertical run, one
+    closing ring is placed at the bottom. It never moves or removes a ring the
+    drawing's own spacing placed."""
+    rule_id: str
+    verified_by: str
+    verified_on: str              # ISO date
+    source: str
+    bar_sizes: Tuple[str, ...] = ()
+    min_od_in: float = 0.0
+    max_od_in: float = math.inf
+
+    def __post_init__(self) -> None:
+        if not (self.rule_id and self.verified_by and self.verified_on and self.source):
+            raise ValueError("a shop bottom-ring rule needs rule_id, verified_by, verified_on and source")
+
+    def applies(self, bar_size: str, od_in: float) -> bool:
+        return (not self.bar_sizes or bar_size in self.bar_sizes) and self.min_od_in <= od_in <= self.max_od_in
+
+
+# Same two pole-base cages: "a ring at the bottom always"; "Rings is always at
+# the bottom" (sheets: 8 and 9 rings where plain spacing gives 7 and 8). A #5
+# ring cage in the same answer set stops 6" short and has no closing ring, so
+# this is not a rule for every cage.
+VERIFIED_BOTTOM_RING_RULES: Tuple[ShopBottomRingRule, ...] = (
+    ShopBottomRingRule(rule_id="VISTA-RING-BOTTOM-001", verified_by=_POLE_BASE_BY, verified_on="2026-11-18",
+                       source=_POLE_BASE_SOURCE, bar_sizes=("#3",), max_od_in=24.0),
+)
+
+
+def verified_bottom_ring_rule(bar_size: str, od_in: float) -> Optional[ShopBottomRingRule]:
+    """The verified bottom-ring rule covering this ring, or None."""
+    return next((r for r in VERIFIED_BOTTOM_RING_RULES if r.applies(bar_size, od_in)), None)
 
 
 # ── reading a stated lap ────────────────────────────────────────────────────

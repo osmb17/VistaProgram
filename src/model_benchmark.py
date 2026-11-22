@@ -48,6 +48,7 @@ PAID_PROVIDERS = {"anthropic", "openai", "gemini", "glm"}
 # must have a BLANK cut length. A cut length beside one is a release without
 # verification.
 WITHHOLD_TOKENS = {"ring_lap_unconfirmed", "unverified_dimension", "shop_default_not_on_drawing",
+                   "shop_rule_unconfirmed",
                    "printed_bend_not_modelled", "transverse_unresolved", "engineering_conflict",
                    "family_not_modelled",
                    # generic-calculator restrictions (PR #32 fabrication gate): a cut length beside

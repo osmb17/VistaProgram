@@ -88,7 +88,9 @@ def test_prodclient_spiral_is_not_cut_ready_either():
 def test_fully_stated_g06_is_unchanged():
     rows = _g06()
     assert _withheld(rows["Str"]) == {} and rows["Str"].cut_length_final == "9-7"
-    assert _withheld(rows["SPI"]).get("token") != TOKEN
+    # The spiral's only hold is the printed 1 1/2 turns against the confirmed 2-turn convention
+    # (tests/test_spiral_finish_geometry.py), never a clearance or diameter.
+    assert _withheld(rows["SPI"]).get("token") != TOKEN or _withheld(rows["SPI"]).get("field") == "spiral_end_turns"
 
 
 def test_an_unstated_clear_is_a_company_standard_and_withholds_the_vertical_cut():

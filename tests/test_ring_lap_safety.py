@@ -422,8 +422,10 @@ def test_xlsx_and_pdf_exports_show_no_cut_length_for_the_ring(job):
     assert "4-6" in text                                                 # the verticals still print
 
 
-# Written before the finishing-turns convention was recorded (2026-11-19): these pin a spiral with printed
-# turns and no hook as cut-ready. The convention is covered in tests/test_spiral_finish_geometry.py.
+# Written before the finishing-turns convention (2026-11-19) and before the #3 pole-base ring lap and
+# bottom ring were confirmed (2026-11-18): these pin a spiral with printed turns and no hook as cut-ready
+# and the ring as "7 rings, lap unconfirmed". The rules themselves are covered in
+# tests/test_spiral_finish_geometry.py and tests/test_cage_pole_base_ring_rules.py.
 import pytest as _pytest  # noqa: E402
 
-pytestmark = _pytest.mark.usefixtures("no_spiral_turns_convention")
+pytestmark = _pytest.mark.usefixtures("no_spiral_turns_convention", "unconfirmed_pole_base_ring_rules")

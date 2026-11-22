@@ -183,3 +183,10 @@ def test_a_same_size_second_group_the_cage_does_not_build_is_kept():
         [("#3", "7"), ("#4", "2"), ("#6", "4")]
     assert {r["consumed_verbatim"] for r in summary["cross_view_rows"]} and \
         extra_text not in {r["consumed_verbatim"] for r in summary["cross_view_rows"]}
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")

@@ -521,3 +521,10 @@ def test_the_static_interactive_html_is_a_snapshot_and_never_shows_an_approved_c
     r = api.get("/api/v1/jobs/J1/download/barlist_interactive.html", headers=bearer(ADMIN))
     assert r.status_code == 200 and r.content == snapshot
     assert (out / "barlist.csv").read_bytes() == disk_csv          # files on disk are never rewritten
+
+
+# Written before the #3 pole-base ring lap and bottom ring were confirmed (2026-11-18): these pin the ring as
+# "7 rings, lap unconfirmed". The verified rules are covered in tests/test_cage_pole_base_ring_rules.py.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.usefixtures("unconfirmed_pole_base_ring_rules")

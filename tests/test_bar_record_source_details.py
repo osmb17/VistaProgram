@@ -79,7 +79,9 @@ def test_recorded_opus_g06_response_builds_the_classic_barlist():
         "SPI", 115.0, 24.0, 3.0)
     assert (rows["401"]["qty"], rows["401"]["bend_type"], rows["401"]["leg_a_in"], rows["401"]["leg_b_in"],
             rows["401"]["leg_g_in"]) == (2, "2", 12.0, 23.0, 12.0)
-    assert round(sum(r.classic_engine_row["weight_lb"] for r in recs), 1) == 296.7
+    # 296.7 before 2026-11-22; the spiral now runs on the confirmed 2 finishing turns each end (one more
+    # turn, 75.4") plus two 4 1/2" #4 hook tails: +84.4" of #4 = +4.7 lb.
+    assert round(sum(r.classic_engine_row["weight_lb"] for r in recs), 1) == 301.4
     da = by["S400"].classic_engine_row["dimension_authority"]
     assert da["approval_ready"] is False
     assert by["400"].needs_review and "mill stock length" in by["400"].needs_review_reason

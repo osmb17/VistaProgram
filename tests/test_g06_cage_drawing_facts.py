@@ -68,14 +68,14 @@ def test_conflicting_turns_are_left_unset_and_flagged():
                for a in out.get("_ambiguities") or [])
 
 
-def test_spiral_row_uses_the_drawn_turns():
+def test_spiral_keeps_the_drawn_turns_as_evidence_and_runs_on_the_convention():
     spiral = _records()["400"]
-    assert "spiral finishing turns: 1.5 each end (OBSERVED)" in spiral.needs_review_reason
-    # Engine length with the drawn 1 1/2 turns (was 270-2 with the default 2).
-    # The drawing also prints 135° end hooks the engine does not model, so the
-    # length is provisional and the cut is withheld (test_cage_spiral_end_hook).
-    assert spiral.classic_engine_row["fmt"]["length"].startswith("263'-10")
-    assert spiral.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_hook"
+    # Owner, 2026-11-22: Vista's 2 finishing turns each end build the spiral; the drawn 1 1/2 is kept
+    # as evidence and holds the cut for an authorized reviewer. The printed 135 deg hooks are in the
+    # length by the confirmed #4 tail (4 1/2" each end): 270'-2" + 9" = 270'-11".
+    assert "the drawing prints 1.5 finishing turns each end" in spiral.needs_review_reason
+    assert spiral.classic_engine_row["fmt"]["length"].startswith("270'-11")
+    assert spiral.classic_engine_row["fabrication_withheld"]["field"] == "spiral_end_turns"
 
 
 # ── drawing evidence on cage rows ─────────────────────────────────────────
