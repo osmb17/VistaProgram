@@ -585,6 +585,67 @@ def _spiral_hook_from_callouts(dims: Dict[str, Any], struct: Dict[str, Any]) -> 
         dims.setdefault("_ambiguities", []).append(hook)
 
 
+def _spiral_turns_from_callouts(dims: Dict[str, Any], struct: Dict[str, Any]) -> None:
+    """Printed spiral finishing turns quoted only in the structure's callout evidence.
+
+    The bridge reads the turns from ``cage_params`` (notes + ring verbatims). Saved
+    production reads of one drilled-pier family quote "1 1/2 TURNS TOP AND BOTTOM OF
+    SPIRAL" in the spiral's ``rebar_callouts[].evidence_text`` every time, but the cage
+    parameter reply sometimes leaves it out; the spiral then ran on the engine default.
+    That evidence is drawing text, so it is a second source, read clause by clause: a
+    clause counts when it states turns and names the spiral, or sits in a spiral callout
+    and names no other bar. Callout ``notes`` are the model's narrative and are not read.
+
+    One value across both sources is the drawing's value (OBSERVED). Different values are
+    a conflict: the value is dropped and an UNRESOLVED ambiguity withholds the cut.
+    """
+    from .param_solver_bridge import _OTHER_BAR_RE, _SPIRAL_RE, _TURNS_RE, _turns_value
+    if str(dims.get("transverse_type") or "").lower() != "spiral":
+        return
+    if any(isinstance(a, dict) and a.get("field") == "spiral_end_turns" for a in dims.get("_ambiguities") or []):
+        return
+    found: Dict[float, str] = {}
+    for c in struct.get("rebar_callouts") or []:
+        if not isinstance(c, dict):
+            continue
+        texts = [str(c.get("evidence_text") or "")]
+        texts += [str(e.get("text") or "") for e in c.get("source_evidence") or [] if isinstance(e, dict)]
+        for text in texts:
+            spiral_text = bool(_SPIRAL_RE.search(text))
+            for clause in re.split(r"[;\n]", text):
+                if not (_SPIRAL_RE.search(clause) or (spiral_text and not _OTHER_BAR_RE.search(clause))):
+                    continue
+                for m in _TURNS_RE.finditer(clause):
+                    v = _turns_value(m.group(1))
+                    if v is not None and v > 0:
+                        found.setdefault(v, clause.strip())
+    if not found:
+        return
+    prov = dims.setdefault("_provenance", {})
+    stated = dims.get("spiral_end_turns") if prov.get("spiral_end_turns") == "OBSERVED" else None
+    values = set(found) | ({float(stated)} if stated is not None else set())
+    if len(values) == 1:
+        if stated is None:
+            (v, clause), = found.items()
+            dims["spiral_end_turns"] = v
+            prov["spiral_end_turns"] = "OBSERVED"
+            dims.setdefault("_evidence", {})["spiral_end_turns"] = clause
+            # The value is the drawing's, so the estimate uses it. The cut is still withheld:
+            # a cage reply that dropped this note may have dropped others (a sibling read lost
+            # the printed 135° end hook too, and its spiral would have been released short).
+            dims.setdefault("_ambiguities", []).append({
+                "field": "spiral_end_turns", "class": "UNRESOLVED",
+                "why": f'spiral finishing turns {v:g} each end read from the spiral callout ("{clause}"); the '
+                       f"cage parameter read did not carry this note, so other spiral notes (end hooks) may be "
+                       f"missing from it — cut withheld until a reviewer confirms the spiral notes"})
+        return
+    dims.pop("spiral_end_turns", None)
+    prov.pop("spiral_end_turns", None)
+    dims.setdefault("_ambiguities", []).append({
+        "field": "spiral_end_turns", "class": "UNRESOLVED",
+        "why": "the drawing states different spiral finishing turns: " + ", ".join(f"{t:g}" for t in sorted(values))})
+
+
 def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str], Dict[str, Any]]:
     """
     Main-Vision ``cage_params`` → (solver dims, plan code, extraction info).
@@ -864,6 +925,7 @@ def apply_parametric_solvers(
             if isinstance(struct.get("cage_views"), dict):
                 _apply_view_facts(struct, solver_dims, cage_info)
             _spiral_hook_from_callouts(solver_dims, struct)
+            _spiral_turns_from_callouts(solver_dims, struct)
             struct["cage_params_extraction"] = cage_info
             cage_plan = direct_plan_code
             cage_blocking = list(cage_info.get("blocking") or [])
@@ -935,6 +997,7 @@ def apply_parametric_solvers(
                             cage_plan = hint[0]
                             if isinstance(solver_dims, dict):
                                 _spiral_hook_from_callouts(solver_dims, struct)
+                                _spiral_turns_from_callouts(solver_dims, struct)
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
                             if cage_blocking:
                                 struct["param_extraction"]["problems"] += cage_blocking
