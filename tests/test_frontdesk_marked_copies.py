@@ -1,9 +1,28 @@
 """Front Desk marked copies: schema (synthetic data only)."""
+import functools
+import hashlib
+import inspect
+import json
 import sqlite3
+import stat
+from collections import namedtuple
+from datetime import date
+from email.message import EmailMessage
 
+import fitz  # type: ignore
 import pytest
 
-from src.frontdesk.workflow import FrontDeskStore
+from src.frontdesk import marked_copies
+from src.frontdesk.marked_copies import (STORAGE_FULL_MSG, MarkedCopyStore, StorageFull,
+                                         default_marked_dir, markup_enabled)
+from src.frontdesk.workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, Conflict, FrontDeskError,
+                                    FrontDeskStore, Forbidden, NotFound)
+
+EDITOR = Actor("u_editor", frozenset({ROLE_EDITOR}))
+APPROVER = Actor("u_approver", frozenset({ROLE_EDITOR, ROLE_APPROVER}))
+SERVICE = Actor("service", frozenset({ROLE_EDITOR}), is_human=False)
+NOBODY = Actor("u_none", frozenset())
+
 
 OLD_LINKS_DDL = """
     CREATE TABLE fd_pro_links (
@@ -134,3 +153,230 @@ def test_link_out_has_source_fields(store):
         link(c, "pl1", 2, 3)
         out = FrontDeskStore._link_out(c.execute("SELECT * FROM fd_pro_links").fetchone())
     assert out["source_copy"] == 2 and out["source_version"] == 3
+
+
+# ── MarkedCopyStore: save, read, summary ─────────────────────────────────────
+def synthetic_pdf(freetext=None) -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "SYNTHETIC DRAWING S-1")
+    if freetext:
+        page.add_freetext_annot(fitz.Rect(72, 100, 300, 140), freetext)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+ORIGINAL = synthetic_pdf()
+
+
+@functools.lru_cache(maxsize=None)
+def marked_pdf(note="check cover") -> bytes:      # cached: fitz output is not byte-stable
+    return synthetic_pdf(note)
+
+
+def zero_page_pdf() -> bytes:
+    """A syntactically valid PDF whose page tree is empty."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [] /Count 0 >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 3\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+
+
+def rfq() -> bytes:
+    m = EmailMessage()
+    m["From"] = "Jo Example <jo@example-builders.test>"
+    m["Subject"] = "RFQ synthetic marked copies"
+    m["Message-ID"] = "<synthetic-marked@example-builders.test>"
+    m["Date"] = "Mon, 01 Jan 2030 08:00:00 -0800"
+    m.set_content("Please quote the attached.\n")
+    m.add_attachment(ORIGINAL, maintype="application", subtype="pdf", filename="S-1 cages.pdf")
+    return bytes(m)
+
+
+def order_with_pdf(store) -> str:
+    return store.intake_email(EDITOR, rfq(), today=date(2030, 1, 10))["order_id"]
+
+
+@pytest.fixture
+def mc(store, tmp_path):
+    return MarkedCopyStore(store, tmp_path / "marked", disk_usage=roomy_disk)
+
+
+Usage = namedtuple("Usage", "total used free")
+
+
+def roomy_disk(path):          # tests never depend on the real disk's free space
+    return Usage(10**12, 10**11, 9 * 10**11)
+
+
+def full_disk(path):
+    return Usage(1000, 850, 150)
+
+
+def marked_rows(store):
+    with sqlite3.connect(store.db_path) as c:
+        return c.execute("SELECT COUNT(*) FROM fd_marked_versions").fetchone()[0]
+
+
+def pdf_files(m):
+    return list(m.files_dir.glob("*.pdf")) if m.files_dir.exists() else []
+
+
+def test_first_save_creates_copy_1_version_1_and_keeps_original(mc, store):
+    oid = order_with_pdf(store)
+    before = store.attachment(oid, 0)["data"]
+    out = mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    assert out == {"copy": 1, "version": 1, "conflict": False, "label": "S-1 cages.pdf"}
+    assert store.attachment(oid, 0)["data"] == before
+    assert mc.read(oid, 0, 1) == marked_pdf()
+    f = mc.files_dir / f"{hashlib.sha256(marked_pdf()).hexdigest()}.pdf"
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600 and stat.S_IMODE(mc.files_dir.stat().st_mode) == 0o700
+
+
+def test_next_save_on_current_base_is_version_2(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    out = mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("b"))
+    assert (out["copy"], out["version"], out["conflict"]) == (1, 2, False)
+    assert mc.read(oid, 0, 1) == marked_pdf("b")            # no version = latest
+    assert mc.read(oid, 0, 1, 1) == marked_pdf("a")
+
+
+def test_stale_base_makes_conflict_copy(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("b"))
+    out = mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("c"))
+    assert out == {"copy": 2, "version": 1, "conflict": True,
+                   "label": f"S-1 cages.pdf (conflict {date.today().isoformat()})"}
+    s = mc.summary(oid, 0)["copies"]
+    assert [c["copy"] for c in s] == [1, 2]
+    assert [v["version"] for v in s[0]["versions"]] == [1, 2]
+    assert (s[1]["forked_from_copy"], s[1]["forked_from_version"]) == (1, 1)
+    assert mc.read(oid, 0, 2) == marked_pdf("c")
+
+
+@pytest.mark.parametrize("case,exc", [
+    ("empty", FrontDeskError), ("not_pdf", FrontDeskError), ("broken", FrontDeskError),
+    ("zero_pages", FrontDeskError), ("base_above_latest", FrontDeskError),
+    ("missing_copy", NotFound), ("rejected", Conflict), ("service", Forbidden),
+    ("no_roles", Forbidden), ("full_disk", StorageFull)])
+def test_refused_saves_store_nothing(mc, store, tmp_path, case, exc):
+    oid = order_with_pdf(store)
+    actor, data, copy, base, target = EDITOR, marked_pdf(), 1, 0, mc
+    if case == "empty":
+        data = b""
+    elif case == "not_pdf":
+        data = b"not a pdf"
+    elif case == "broken":
+        data = b"%PDF-1.7 broken"
+    elif case == "zero_pages":
+        data = zero_page_pdf()
+    elif case == "base_above_latest":
+        base = 5
+    elif case == "missing_copy":
+        copy = 2
+    elif case == "rejected":
+        store.reject(APPROVER, oid, store.get(oid)["version"], "synthetic")
+    elif case == "service":
+        actor = SERVICE
+    elif case == "no_roles":
+        actor = NOBODY
+    elif case == "full_disk":
+        target = MarkedCopyStore(store, tmp_path / "marked_full", disk_usage=full_disk)
+    with pytest.raises(exc) as e:
+        target.save(actor, oid, 0, copy=copy, base_version=base, data=data)
+    if case == "full_disk":
+        assert str(e.value) == STORAGE_FULL_MSG and e.value.status_code == 507
+    assert marked_rows(store) == 0
+    assert pdf_files(mc) == [] and pdf_files(target) == []
+
+
+def test_unknown_order_or_attachment_is_not_found(mc, store):
+    oid = order_with_pdf(store)
+    with pytest.raises(NotFound):
+        mc.save(EDITOR, "fd_nope", 0, copy=1, base_version=0, data=marked_pdf())
+    with pytest.raises(NotFound):
+        mc.save(EDITOR, oid, 9, copy=1, base_version=0, data=marked_pdf())
+    assert marked_rows(store) == 0 and pdf_files(mc) == []
+
+
+def test_same_bytes_twice_share_one_file(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf())
+    assert marked_rows(store) == 2 and len(pdf_files(mc)) == 1
+
+
+def test_read_refuses_a_tampered_file(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    pdf_files(mc)[0].write_bytes(marked_pdf("tampered"))
+    with pytest.raises(Conflict, match="does not match its SHA-256"):
+        mc.read(oid, 0, 1)
+
+
+def test_read_original_and_unknown_targets(mc, store):
+    oid = order_with_pdf(store)
+    assert mc.read(oid, 0) == ORIGINAL
+    with pytest.raises(NotFound):
+        mc.read(oid, 0, 1)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    with pytest.raises(NotFound):
+        mc.read(oid, 0, 1, 7)
+
+
+def test_audit_has_ids_not_names(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    ev = [a for a in store.audit(oid) if a["action"] == "marked_copy_saved"]
+    assert len(ev) == 1
+    assert set(ev[0]["details"]) == {"attachment_index", "copy", "version", "base_version",
+                                     "sha256", "size_bytes"}
+    assert "S-1" not in json.dumps(ev[0]["details"])
+
+
+def test_summary_lists_original_and_copies(mc, store):
+    oid = order_with_pdf(store)
+    assert mc.summary(oid, 0)["copies"] == []
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf("a"))
+    mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=marked_pdf("b"))
+    s = mc.summary(oid, 0)
+    assert s["original"] == {"filename": "S-1 cages.pdf", "size_bytes": len(ORIGINAL),
+                             "sha256": hashlib.sha256(ORIGINAL).hexdigest()}
+    c = s["copies"][0]
+    assert (c["copy"], c["label"], c["created_by"]) == (1, "S-1 cages.pdf", "u_editor")
+    assert c["forked_from_copy"] is None and c["forked_from_version"] is None and c["created_at"]
+    assert [v["version"] for v in c["versions"]] == [1, 2]
+    assert [v["base_version"] for v in c["versions"]] == [0, 1]
+    v2 = c["versions"][1]
+    assert v2["sha256"] == hashlib.sha256(marked_pdf("b")).hexdigest()
+    assert v2["size_bytes"] == len(marked_pdf("b")) and v2["saved_by"] == "u_editor" and v2["saved_at"]
+
+
+def test_plain_insert_never_replaces_an_existing_key(mc, store):
+    oid = order_with_pdf(store)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=marked_pdf())
+    with sqlite3.connect(store.db_path) as c:
+        for sql in ("INSERT INTO fd_marked_versions VALUES (?,0,1,1,0,'x',1,'u','t')",
+                    "INSERT INTO fd_marked_copies VALUES (?,0,1,'L','x',NULL,NULL,'u','t')"):
+            with pytest.raises(sqlite3.IntegrityError):
+                c.execute(sql, (oid,))
+    src = inspect.getsource(marked_copies).upper()
+    assert "OR REPLACE" not in src and "ON CONFLICT" not in src
+
+
+def test_markup_enabled_reads_the_env_flag(monkeypatch):
+    monkeypatch.delenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", raising=False)
+    assert markup_enabled() is False
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
+    assert markup_enabled() is True
+
+
+def test_default_marked_dir_sits_beside_the_database(tmp_path):
+    assert default_marked_dir(tmp_path / "frontdesk.db") == tmp_path / "frontdesk_marked"
