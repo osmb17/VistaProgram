@@ -135,12 +135,13 @@ def test_g06_final_rows_keep_classic_geometry():
     sr = s.classic_engine_row["row"]
     assert (sr["shape"], sr["bend_type"], sr["leg_a_in"], sr["leg_b_in"], sr["leg_c_in"]) == ("SPI", "SPI", 115.0, 24.0, 3.0)
     assert (s.dim_a, s.dim_b, s.dim_c) == ("9-7", "2-0", "0-3")
-    # rack brace: two separate 1'-0" legs + 1'-11" middle, Classic bend type 2
+    # rack brace: two separate legs + 1'-11" middle, Classic bend type 2. Spiral cage (2026-11-22): legs are
+    # the held 2'-0" estimate from the estimator's spiral-pier sheets (ring cages keep 1'-0").
     br = b.classic_engine_row["row"]
     assert (b.quantity, b.bend_chart_type, br["shape"], br["bend_type"]) == ("2", "2", "U", "2")
-    assert (br["leg_a_in"], br["leg_b_in"], br["leg_g_in"]) == (12.0, 23.0, 12.0)
-    assert (b.dim_a, b.dim_b, b.dim_g) == ("1-0", "1-11", "1-0")
-    assert br["length_in"] == 47.0
+    assert (br["leg_a_in"], br["leg_b_in"], br["leg_g_in"]) == (24.0, 23.0, 24.0)
+    assert (b.dim_a, b.dim_b, b.dim_g) == ("2-0", "1-11", "2-0")
+    assert br["length_in"] == 71.0                                   # 2 x 2'-0" + 1'-11" = 5'-11"
     # bend sketch inputs: every dimension the bend chart needs is populated
     for rec in (s, b):
         p = rec.classic_engine_row
@@ -221,11 +222,11 @@ def test_classic_barlist_export(tmp_path):
     doc = json.loads((tmp_path / "classic_barlist.json").read_text())
     st = doc["structures"][0]
     rows = {r[0]: r for r in st["rows"]}
-    assert rows["401"][:6] == ["401", "#4", 2, "3'-11\"", "U", "2"]
-    assert rows["401"][6:9] == ["1'-0\"", "1'-11\"", ""] and rows["401"][10] == "1'-0\""   # A, B, C .. G
+    assert rows["401"][:6] == ["401", "#4", 2, "5'-11\"", "U", "2"]              # spiral cage: held 2'-0" legs
+    assert rows["401"][6:9] == ["2'-0\"", "1'-11\"", ""] and rows["401"][10] == "2'-0\""   # A, B, C .. G
     assert rows["400"][4:6] == ["SPI", "SPI"]
-    # 296.7 before 2026-11-22: the spiral now runs on the confirmed 2 finishing turns each end (one more turn).
-    assert abs(st["total_weight_lb"] - 300.94) < 0.1
+    # 296.7 before 2026-11-22: 2 finishing turns each end (one more turn) and 2'-0" spiral-cage brace legs.
+    assert abs(st["total_weight_lb"] - 303.61) < 0.1
     import pandas as pd
     assert list(pd.read_csv(tmp_path / "barlist.csv").columns)[:3] == ["JobID", "PageNumber", "StructureKey"]
 
@@ -273,7 +274,7 @@ def test_routed_g06_with_drawing_clearances_is_exact_9_7():
     assert [r.classic_engine_row["row"] for r in by.values()] == engine
     s, b = by["400"].classic_engine_row["row"], by["401"].classic_engine_row["row"]
     assert (s["shape"], s["leg_a_in"], s["leg_b_in"], s["leg_c_in"]) == ("SPI", 115.0, 24.0, 3.0)
-    assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 12.0, 23.0, 12.0)
+    assert (b["bend_type"], b["leg_a_in"], b["leg_b_in"], b["leg_g_in"]) == ("2", 24.0, 23.0, 24.0)   # spiral cage
 
 
 def test_routed_g06_without_clearances_withholds_the_default_length():

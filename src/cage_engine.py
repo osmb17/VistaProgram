@@ -374,6 +374,7 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         from src import spiral_finish as _sf
         if not _sf.apply_turns_convention(inputs, provenance, assumptions) and "spiral_end_turns" not in inputs:
             _assume(*_SPIRAL_TURNS)
+        _sf.apply_spiral_brace_estimate(inputs, provenance, assumptions)
     if not is_spiral:
         _resolve_lap(inputs, provenance, dims.pop("_ring_lap_reading", None), governing, _assume)
 
@@ -893,6 +894,11 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     # (src/spiral_finish.apply_turns_convention). A different count printed on the drawing is kept
     # on the provenance as evidence; until an authorized reviewer confirms the convention for the
     # job, the cut is withheld. Never silently overridden, never chosen by the model.
+    leg = provenance.get("brace_leg_in") or {}
+    if rule == _BRACES and leg.get("value_origin") == "spiral_estimate" and not leg.get("accepted_by"):
+        return {"token": SHOP_DEFAULT_TOKEN, "field": "brace_leg_in",
+                "why": f"brace_leg_in: {leg.get('evidence')} — cut length withheld until a reviewer confirms "
+                       f"the leg for this job"}
     turns = provenance.get("spiral_end_turns") or {}
     if getattr(row, "shape", "") == "SPI" and turns.get("printed") and not turns.get("accepted_by"):
         pr = turns["printed"]

@@ -252,3 +252,47 @@ def test_an_uncovered_bar_size_gets_no_tail_and_stays_held():
     payload = _spiral(p)
     assert payload["fabrication_withheld"]["field"] == "spiral_end_hook"
     assert payload["row"]["length_in"] == pytest.approx(payload["spiral_finish"]["body_length_in"])
+
+
+# ── rack braces on spiral cages: 2'-0" legs as an estimate, held ─────────────────────────
+# Owner, 2026-11-22. The estimator's sheets show 1'-0" legs on every ring cage and 2'-0" on every
+# spiral pier; what sets the leg (spiral vs hoops, height, diameter, job) is not confirmed. Spiral
+# cages show the 2'-0" estimate and the cut is held; ring cages keep the 1'-0" leg.
+
+def _brace(payloads):
+    return next(r[CLASSIC_ROW_KEY] for r in payloads if r[CLASSIC_ROW_KEY]["row"]["source_rule"] == "rule_cage_rack_braces")
+
+
+def test_spiral_cage_brace_shows_2_0_legs_and_is_held():
+    b = _brace(solve_circular_cage(params_to_solver_dims("CAGE_DRILLED_PIER", _params())))
+    row = b["row"]
+    assert (row["leg_a_in"], row["leg_g_in"]) == (24.0, 24.0)
+    assert row["leg_b_in"] == 23.0                                       # gut = OD - 2 bar diameters, unchanged
+    assert row["length_in"] == pytest.approx(71.0)                       # 5'-11"
+    w = b["fabrication_withheld"]
+    assert w and w["field"] == "brace_leg_in"
+    assert "2'-0\"" in w["why"] and "not confirmed" in w["why"]
+    pv = b["provenance"]["brace_leg_in"]
+    assert pv["value"] == 24.0 and pv["value_origin"] == "spiral_estimate" and not pv.get("rule_id")
+
+
+def test_ring_cage_brace_keeps_the_1_0_leg():
+    p = _strip(_params(), ("TURN", "HOOK"))
+    p["rings"] = [{"bar_size": "#4", "spacing": "12in", "distribution": "", "verbatim": '#4 HOOPS @ 12" O.C.',
+                   "evidence_view": "section"}]
+    p["notes"] = [n for n in p["notes"] if "spiral" not in n.lower()]
+    p["lap"] = "2'-0\" LAP"
+    dims = params_to_solver_dims("CAGE_DRILLED_PIER", p)
+    assert str(dims.get("transverse_type")).lower() != "spiral"
+    b = _brace(solve_circular_cage(dims))
+    assert (b["row"]["leg_a_in"], b["row"]["leg_g_in"]) == (12.0, 12.0)
+    assert b["provenance"]["brace_leg_in"].get("value_origin") != "spiral_estimate"
+
+
+def test_a_reviewer_authorization_lifts_the_spiral_brace_hold():
+    from src.cage_engine import fabrication_withheld
+    from types import SimpleNamespace
+    row = SimpleNamespace(shape="U", source_rule="rule_cage_rack_braces", size="#4")
+    prov = {"brace_leg_in": {"class": "COMPANY_STANDARD", "value": 24.0, "value_origin": "spiral_estimate",
+                             "accepted_by": "reviewer-1"}}
+    assert (fabrication_withheld(row, prov, []) or {}).get("field") != "brace_leg_in"

@@ -130,6 +130,31 @@ def apply_turns_convention(inputs: Dict[str, Any], provenance: Dict[str, Any],
     return True
 
 
+# Rack-brace legs on spiral cages (owner, 2026-11-22). The estimator's sheets show 1'-0" legs on
+# every ring cage and 2'-0" on every spiral pier; what sets the leg (spiral vs hoops, cage height,
+# diameter, the job) is not confirmed. Spiral cages show 2'-0" as an estimate and the cut is held
+# (cage_engine.fabrication_withheld). Not a shop rule: no rule_id, nothing releases it but a reviewer.
+BRACE_LEG_FIELD = "brace_leg_in"
+SPIRAL_BRACE_LEG_IN = 24.0
+SPIRAL_BRACE_WHY = ("spiral cage: rack-brace legs estimated at 2'-0\" as on the estimator's spiral-pier sheets "
+                    "(ring cages use 1'-0\"); the rule that sets the leg length (spiral vs hoops, cage height, "
+                    "diameter or job) is not confirmed")
+
+
+def apply_spiral_brace_estimate(inputs: Dict[str, Any], provenance: Dict[str, Any],
+                                assumptions: List[Dict[str, Any]]) -> None:
+    """Spiral cage whose brace leg is still the engine default: show the 2'-0" estimate instead."""
+    pv = provenance.get(BRACE_LEG_FIELD) or {}
+    if BRACE_LEG_FIELD in inputs and not pv.get("assumed"):
+        return                                    # a brace leg the drawing (or a reviewer) states is kept
+    inputs[BRACE_LEG_FIELD] = SPIRAL_BRACE_LEG_IN
+    provenance[BRACE_LEG_FIELD] = {"class": "COMPANY_STANDARD", "value": SPIRAL_BRACE_LEG_IN, "assumed": True,
+                                   "value_origin": "spiral_estimate", "evidence": SPIRAL_BRACE_WHY}
+    for a in assumptions:
+        if a.get("field") == BRACE_LEG_FIELD:
+            a.update(value=SPIRAL_BRACE_LEG_IN, why=SPIRAL_BRACE_WHY)
+
+
 def apply_hook_rule(row: Any, contract: Dict[str, Any]) -> Any:
     """A printed spiral end hook the confirmed rule covers becomes part of the spiral's length.
 
