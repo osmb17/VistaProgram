@@ -360,6 +360,8 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
             version than the copy's latest becomes a new conflict copy; nothing
             is overwritten. Front Desk editors and approvers only, signed in."""
             actor = actor_for(request)
+            if not actor.is_human:   # refused before the body is read; the store checks again
+                raise HTTPException(status_code=403, detail="A marked copy must be saved by a signed-in person.")
             data = await request.body()
             # PDF check, hashing, fsync and the SQLite write lock stay off the event loop.
             return await run_in_threadpool(call, marked.save, actor, order_id, index, copy,

@@ -303,7 +303,7 @@ admins with neither role get 403. Numbers in paths and queries must be
   the latest is 400.
 - The body must be a PDF that opens with at least one page (400 otherwise).
 - Body cap: `CNSTRUCT_MAX_UPLOAD_MB` (default 50) + 1 MiB on the save path
-  only, and only while the switch is on (`pro_auth` reads the switch itself;
+  only, and only while both switches are on (`pro_auth` reads them itself;
   it never imports Front Desk). Every other request keeps
   `CNSTRUCT_MAX_BODY_KB` (default 2048 KiB).
 - A save that would leave less than 20% of the volume free is refused with

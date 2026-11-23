@@ -19,6 +19,8 @@ from src.frontdesk.marked_copies import (STORAGE_FULL_MSG, MarkedCopyStore, Stor
                                          default_marked_dir, markup_enabled)
 from src.frontdesk.workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, Conflict, FrontDeskError,
                                     FrontDeskStore, Forbidden, NotFound)
+from starlette.requests import Request
+
 from tests.pro_auth_support import bearer, secured_client
 
 EDITOR = Actor("u_editor", frozenset({ROLE_EDITOR}))
@@ -578,8 +580,18 @@ def test_service_key_and_strangers_cannot_save(monkeypatch, tmp_path):
     with secured_client(monkeypatch, tmp_path, **_env(CNSTRUCT_SERVICE_KEY="svc-test-key")) as c:
         oid = _intake(c)
         url = f"{_copies(oid)}/1/versions?base_version=0"
-        assert c.post(url, headers={"X-Service-Key": "svc-test-key"},
-                      content=marked_pdf()).status_code == 403            # never the service key
+        reads = []
+        real_body = Request.body
+
+        async def spy_body(self):
+            reads.append(self.url.path)
+            return await real_body(self)
+
+        monkeypatch.setattr(Request, "body", spy_body)
+        r = c.post(url, headers={"X-Service-Key": "svc-test-key"}, content=marked_pdf())
+        assert r.status_code == 403                                        # never the service key
+        assert r.json()["detail"] == "A marked copy must be saved by a signed-in person."
+        assert reads == []                                                 # refused before the body is read
         assert _save(c, oid, 1, 0, marked_pdf(), who="user_a").status_code == 403   # no Front Desk role
         assert _save(c, oid, 1, 0, marked_pdf(), who="free_c").status_code == 403   # not staff
         assert c.post(url, content=marked_pdf()).status_code == 401
@@ -709,14 +721,32 @@ def test_refused_saves_answer_4xx_with_the_reason_and_store_nothing(monkeypatch,
     ("/api/v1/admin/frontdesk/orders/fd 1/attachments/0/marked-copies/1/versions", False),
     ("/api/v1/admin/frontdesk/orders/" + "a" * 129 + "/attachments/0/marked-copies/1/versions", False),
     ("/x/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/1/versions", False),
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/\u0661/marked-copies/1/versions", False),  # Arabic-Indic 1
+    ("/api/v1/admin/frontdesk/orders/fd_1/attachments/0/marked-copies/\uff11/versions", False),  # fullwidth 1
 ])
 def test_save_path_gets_the_upload_cap_only_when_on(monkeypatch, path, exempt):
     from src.pro_auth import BodySizeLimitMiddleware
     for name in ("CNSTRUCT_MAX_UPLOAD_MB", "CNSTRUCT_MAX_BODY_KB", "CNSTRUCT_FRONTDESK_MARKUP_ENABLED"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("CNSTRUCT_FRONTDESK_ENABLED", raising=False)
     limit = BodySizeLimitMiddleware._limit
     assert limit(path) == 2048 * 1024
     monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
+    assert limit(path) == 2048 * 1024                     # Markup on, Front Desk off: no exemption
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_ENABLED", "1")
     assert limit(path) == (51 * MIB if exempt else 2048 * 1024)
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "")
+    assert limit(path) == 2048 * 1024                     # Front Desk on, Markup off: no exemption
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
     monkeypatch.setenv("CNSTRUCT_MAX_UPLOAD_MB", "60")
     assert limit(path) == (61 * MIB if exempt else 2048 * 1024)
+
+
+def test_markup_on_without_front_desk_keeps_the_default_cap(monkeypatch, tmp_path):
+    _markup(monkeypatch, on=True)
+    with secured_client(monkeypatch, tmp_path, CNSTRUCT_FRONTDESK_ENABLED="") as c:
+        assert not [p for p in _route_paths(c) if "frontdesk" in p]
+        r = c.post(f"{_copies('fd_x')}/1/versions?base_version=0",
+                   headers={**bearer("admin_d"), "Content-Type": "application/pdf"},
+                   content=b"%PDF-1.7\n" + b"0" * (3 * MIB))
+        assert r.status_code == 413
