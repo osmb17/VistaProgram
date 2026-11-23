@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -326,6 +326,29 @@ def _make_job_id(ts: str, stem: str, suffix: str = "") -> str:
     if suffix:
         base += f"_{suffix}"
     return base[:96]
+
+
+_JOB_ID_MAX_SUFFIX = 999
+
+
+def _allocate_job_dir(out_root: Path, base_id: str, taken: Callable[[str], bool]) -> Tuple[str, Path]:
+    """Claim a job id and its folder; never reuse either.
+
+    Candidates are base_id, then base_id_2 ... base_id_999. One is used only when
+    taken(candidate) is False (no job row) and its folder is created here with
+    exist_ok=False. mkdir is atomic, so of two racing requests exactly one wins.
+    """
+    candidates = [base_id] + [f"{base_id}_{n}" for n in range(2, _JOB_ID_MAX_SUFFIX + 1)]
+    for candidate in candidates:
+        if taken(candidate):
+            continue
+        job_dir = out_root / candidate
+        try:
+            job_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            continue
+        return candidate, job_dir
+    raise RuntimeError("could not allocate a job id")
 
 
 def _validate_job_id(job_id: str) -> bool:
@@ -2035,12 +2058,11 @@ def create_app(
 
         ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         stem = Path(safe_name).stem
-        job_id = _make_job_id(ts, stem)
-        job_dir = out_root / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
+        job_id, job_dir = _allocate_job_dir(
+            out_root, _make_job_id(ts, stem), lambda j: store.get_job(j) is not None)
 
         input_pdf = job_dir / safe_name
-        with open(input_pdf, "wb") as fh:
+        with open(input_pdf, "xb") as fh:
             fh.write(content)
 
         page_list = _parse_pages_arg(pages)
@@ -2575,9 +2597,8 @@ def create_app(
         # Build new job id using original stem + reprocess timestamp
         ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         stem = Path(original["filename"]).stem
-        new_job_id = _make_job_id(ts, stem, "reprocess")
-        new_job_dir = out_root / new_job_id
-        new_job_dir.mkdir(parents=True, exist_ok=True)
+        new_job_id, new_job_dir = _allocate_job_dir(
+            out_root, _make_job_id(ts, stem, "reprocess"), lambda j: store.get_job(j) is not None)
 
         # Copy original PDF into new job dir
         orig_pdf = Path(original["pdf_path"])
