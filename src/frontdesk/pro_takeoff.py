@@ -1,4 +1,8 @@
-"""Send to PRO Takeoff: one original PDF attachment -> a new PRO job.
+"""Send to PRO Takeoff: one PDF attachment -> a new PRO job.
+
+What is sent is the original attachment (the default) or, chosen explicitly,
+one stored version of a marked copy of it. Each source (the original, or a
+given copy and version) has its own link and its own PRO job.
 
 The upload goes through PRO's own upload path (``_create_pdf_job`` in
 src/cnstruct_api.py, the same code as ``POST /api/v1/jobs/upload``) with
@@ -11,11 +15,12 @@ nothing is approved or released. PRO's withheld-cut and evidence-review rules
 stay where they are, in PRO.
 
 Order of operations (each step is what makes the next one safe):
-1. claim  - a pending link row reserves (order, attachment) in one write
-            transaction, so a double click or a retry cannot make two jobs;
-2. upload - the original bytes, unchanged, through the PRO upload path;
+1. claim  - a pending link row reserves (order, attachment, source) in one
+            write transaction, so a double click or a retry cannot make two
+            jobs; a marked copy's bytes must hash to its version's SHA-256;
+2. upload - those bytes, unchanged, through the PRO upload path;
 3. verify - the PRO job's input file is re-read from disk and its SHA-256
-            compared with the attachment's; only a match is accepted;
+            compared with the sent bytes'; only a match is accepted;
 4. finish - the link becomes ``linked`` (or ``failed``, kept as history),
             with an audit event naming who started it and when.
 """
@@ -25,9 +30,10 @@ import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
-from .workflow import Actor, FrontDeskError, FrontDeskStore
+from .marked_copies import MarkedCopyStore
+from .workflow import Actor, FrontDeskError, FrontDeskStore, NotFound
 
 log = logging.getLogger("cnstruct.frontdesk")
 
@@ -53,9 +59,17 @@ class ProJobs:
     get: Callable[[str], Optional[Dict[str, Any]]]
 
 
-def _pdf_name(filename: Optional[str], index: int) -> str:
+def _pdf_name(filename: Optional[str], index: int, source: Optional[Tuple[int, int]] = None) -> str:
     name = (filename or "").strip() or f"attachment-{index}.pdf"
-    return name if name.lower().endswith(".pdf") else name + ".pdf"
+    name = name if name.lower().endswith(".pdf") else name + ".pdf"
+    if source is not None:
+        # PRO names a job after its upload second and the first 60 characters
+        # of the file name's stem, and writes the input file into that job's folder.
+        # The marked copy's own name goes in front, so the original and each
+        # marked version sent in the same second never share a PRO job id
+        # (which would overwrite the earlier job's input file).
+        name = f"Marked copy {source[0]} v{source[1]} - {name}"
+    return name
 
 
 def _file_sha256(path: Optional[str]) -> Optional[str]:
@@ -68,17 +82,27 @@ def _file_sha256(path: Optional[str]) -> Optional[str]:
 
 
 async def send_to_pro(store: FrontDeskStore, pro: ProJobs, actor: Actor, principal: Any, request: Any,
-                      order_id: str, index: int) -> Dict[str, Any]:
+                      order_id: str, index: int, *, marked: Optional[MarkedCopyStore] = None,
+                      source: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
     """Claim, upload (extract=False), verify SHA-256, link. Returns
     ``{"link": ..., "existing": bool}``. A SHA mismatch is refused (409)
-    after the failed attempt is recorded."""
-    claim = store.claim_pro_takeoff(actor, order_id, index)
+    after the failed attempt is recorded.
+
+    ``source=(copy, version)`` (storage numbers) sends that stored marked-copy
+    version instead of the original; it needs ``marked`` (the Markup switch)."""
+    source_data: Optional[bytes] = None
+    if source is not None:
+        if marked is None:
+            raise NotFound("Marked copies are not enabled.")
+        # re-hashed against its version row here, and again inside the claim
+        source_data = marked.read(order_id, index, source[0], source[1])
+    claim = store.claim_pro_takeoff(actor, order_id, index, source=source, source_data=source_data)
     if claim["existing"]:
         return {"link": claim["link"], "existing": True}
     link = claim["link"]
     data: bytes = claim["data"]
     try:
-        job = await pro.create(principal, request, _pdf_name(link["filename"], index), data)
+        job = await pro.create(principal, request, _pdf_name(link["filename"], index, source), data)
     except Exception as exc:  # HTTPException from PRO's checks, or anything else
         detail = getattr(exc, "detail", None) or "PRO upload failed"
         store.finish_pro_takeoff(actor, link["link_id"], pro_job_id=None, pro_input_sha256=None,
@@ -89,7 +113,8 @@ async def send_to_pro(store: FrontDeskStore, pro: ProJobs, actor: Actor, princip
     input_sha = _file_sha256(job.get("pdf_path"))
     final = store.finish_pro_takeoff(actor, link["link_id"], pro_job_id=job_id, pro_input_sha256=input_sha)
     if final["status"] != "linked":
-        err = FrontDeskError("The PRO job's input does not match the original attachment (SHA-256); "
+        sent = "the original attachment" if source is None else "the marked copy"
+        err = FrontDeskError(f"The PRO job's input does not match {sent} (SHA-256); "
                              "the link was not accepted.")
         err.status_code = 409
         raise err

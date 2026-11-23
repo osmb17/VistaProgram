@@ -37,6 +37,8 @@ _MAX_NUMBER = 2**31 - 1
 _PathNumber = Annotated[int, PathParam(ge=0, le=_MAX_NUMBER)]
 _QueryNumber = Annotated[int, Query(ge=0, le=_MAX_NUMBER)]
 _OptionalQueryNumber = Annotated[Optional[int], Query(ge=0, le=_MAX_NUMBER)]
+# A stored copy or version number (storage numbering starts at 1).
+_OptionalStoredNumber = Annotated[Optional[int], Query(ge=1, le=_MAX_NUMBER)]
 
 
 def _ids(name: str) -> set:
@@ -236,16 +238,26 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
         return {"links": [_link_view(x) for x in call(store.pro_links, order_id)]}
 
     @r.post("/orders/{order_id}/attachments/{index}/pro-takeoff")
-    async def pro_takeoff(order_id: str, index: int, request: Request):
+    async def pro_takeoff(order_id: str, index: _PathNumber, request: Request,
+                          copy: _OptionalStoredNumber = None, version: _OptionalStoredNumber = None):
         """Upload this original PDF into a new PRO job (extract=false: sheets
         only, no model call) and link it once its SHA-256 matches. A repeat
-        returns the existing link."""
+        returns the existing link.
+
+        ``copy`` and ``version`` (both or neither; storage numbers, as the
+        marked-copies summary lists them) send that stored marked-copy version
+        instead, with its own link. Without the Markup switch that is 404."""
         actor = actor_for(request)
+        if (copy is None) != (version is None):
+            raise HTTPException(status_code=400, detail=(
+                "Give both copy and version to send a marked copy, or neither to send the original."))
         if pro is None:
             raise HTTPException(status_code=503, detail="PRO Takeoff is not connected on this server.")
         principal = pro_auth.require_user_principal(request)
+        source = None if copy is None or version is None else (copy, version)
         try:
-            res = await send_to_pro(store, pro, actor, principal, request, order_id, index)
+            res = await send_to_pro(store, pro, actor, principal, request, order_id, index,
+                                    marked=marked, source=source)
         except FrontDeskError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
         return {"link": _link_view(res["link"]), "existing": res["existing"]}

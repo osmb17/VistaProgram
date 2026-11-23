@@ -2,13 +2,15 @@
 import asyncio
 import hashlib
 import sqlite3
+from collections import namedtuple
 from email.message import EmailMessage
 
 import fitz  # type: ignore
 import pytest
 
 from src.frontdesk import backup as fb
-from src.frontdesk import pro_takeoff
+from src.frontdesk import marked_copies, pro_takeoff
+from src.frontdesk.marked_copies import MarkedCopyStore
 from src.frontdesk.pro_takeoff import ProJobs, send_to_pro
 from src.frontdesk.workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, Conflict, FrontDeskError,
                                     FrontDeskStore, Forbidden, NotFound)
@@ -68,8 +70,46 @@ def fake_pro(tmp_path, tamper: bool = False):
     return ProJobs(create=create, get=jobs.get), jobs
 
 
-def send(store, pro, actor, oid, idx):
-    return asyncio.run(send_to_pro(store, pro, actor, None, None, oid, idx))
+def send(store, pro, actor, oid, idx, **kw):
+    return asyncio.run(send_to_pro(store, pro, actor, None, None, oid, idx, **kw))
+
+
+def marked_pdf(note: str) -> bytes:
+    """The synthetic drawing with one text-box markup, as a marked copy holds it."""
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "SYNTHETIC DRAWING S-1")
+    page.add_freetext_annot(fitz.Rect(72, 100, 300, 140), note)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+MARKED = marked_pdf("check cover")          # built once: fitz output is not byte-stable
+MARKED_2 = marked_pdf("verify ties")
+
+Usage = namedtuple("Usage", "total used free")
+
+
+def roomy_disk(path):                       # never this machine's real free space
+    return Usage(10**12, 10**11, 9 * 10**11)
+
+
+@pytest.fixture
+def mc(store, tmp_path):
+    return MarkedCopyStore(store, tmp_path / "marked", disk_usage=roomy_disk)
+
+
+def marked_order(store, mc, *versions: bytes) -> str:
+    """An RFQ whose PDF (attachment 0) has marked copy 1, one stored version per item."""
+    oid = store.intake_email(EDITOR, RFQ)["order_id"]
+    for base, data in enumerate(versions):
+        mc.save(EDITOR, oid, 0, copy=1, base_version=base, data=data)
+    return oid
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 # ── store + orchestration ────────────────────────────────────────────────────
@@ -192,6 +232,183 @@ def test_status_view_reads_only_job_status(tmp_path):
     assert pro_takeoff.with_pro_status(link, ProJobs(None, lambda j: None))["pro"]["status"] == "missing"
 
 
+# ── a marked copy as the source (storage numbers: stored versions start at 1) ─
+
+def test_marked_copy_gets_its_own_link(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)
+    pro, jobs = fake_pro(tmp_path)
+    orig = send(store, pro, EDITOR, oid, 0)["link"]
+    res = send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 1))
+    link = res["link"]
+    assert res["existing"] is False and orig["status"] == "linked" and link["status"] == "linked"
+    assert link["link_id"] != orig["link_id"] and link["pro_job_id"] != orig["pro_job_id"]
+    stored_sha = mc.summary(oid, 0)["copies"][0]["versions"][0]["sha256"]
+    with open(jobs[link["pro_job_id"]]["pdf_path"], "rb") as fh:
+        assert sha256_hex(fh.read()) == stored_sha == sha256_hex(MARKED)
+    with open(jobs[orig["pro_job_id"]]["pdf_path"], "rb") as fh:
+        assert fh.read() == PDF
+    assert jobs[orig["pro_job_id"]]["filename"] == "S-1 cages.pdf"
+    assert jobs[link["pro_job_id"]]["filename"] == "Marked copy 1 v1 - S-1 cages.pdf"
+    assert (link["source_copy"], link["source_version"]) == (1, 1)
+    assert link["attachment_sha256"] == link["pro_input_sha256"] == stored_sha
+    assert (orig["source_copy"], orig["source_version"]) == (None, None)
+    assert orig["attachment_sha256"] == sha256_hex(PDF)
+    assert [x["status"] for x in store.pro_links(oid)] == ["linked", "linked"]
+    assert store.attachment(oid, 0)["data"] == PDF                   # the original is untouched
+
+
+def test_repeat_marked_send_returns_existing(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED, MARKED_2)
+    pro, jobs = fake_pro(tmp_path)
+    first = send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 1))["link"]
+    again = send(store, pro, APPROVER, oid, 0, marked=mc, source=(1, 1))
+    assert again["existing"] is True and again["link"]["link_id"] == first["link_id"]
+    assert again["link"]["pro_job_id"] == first["pro_job_id"] and len(jobs) == 1
+    # another version of the same copy is another source: its own link and job
+    v2 = send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 2))
+    assert v2["existing"] is False and v2["link"]["link_id"] != first["link_id"]
+    assert (v2["link"]["source_copy"], v2["link"]["source_version"]) == (1, 2)
+    assert v2["link"]["attachment_sha256"] == sha256_hex(MARKED_2)
+    assert len(jobs) == 2 and len(store.pro_links(oid)) == 2
+
+
+def test_tampered_marked_file_is_refused(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)
+    pro, jobs = fake_pro(tmp_path)
+    [f] = mc.files_dir.glob("*.pdf")
+    f.write_bytes(MARKED_2)                                          # the stored file was changed
+    with pytest.raises(Conflict):
+        send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 1))
+    assert jobs == {} and store.pro_links(oid) == []
+    # the claim checks the bytes itself too: what it is given must hash to the version
+    with pytest.raises(Conflict, match="SHA-256"):
+        store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED_2)
+    assert store.pro_links(oid) == []
+
+
+def test_marked_source_needs_the_switch(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)                            # a stored version exists
+    pro, jobs = fake_pro(tmp_path)
+    with pytest.raises(NotFound, match="^Marked copies are not enabled.$"):
+        send(store, pro, EDITOR, oid, 0, source=(1, 1))
+    assert jobs == {} and store.pro_links(oid) == []
+
+
+def test_original_link_digest_unchanged(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)
+    pro, _ = fake_pro(tmp_path)
+    orig = send(store, pro, EDITOR, oid, 0)["link"]
+    send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 1))
+    conn = sqlite3.connect(store.db_path)
+    try:
+        digests = fb._inspect(conn)["pro_links"]
+    finally:
+        conn.close()
+    idx, status, job = 0, "linked", orig["pro_job_id"]
+    want = hashlib.sha256(f"{oid}\0{idx}\0{sha256_hex(PDF)}\0{status}\0{job}".encode()).hexdigest()
+    assert len(digests) == 2 and digests[orig["link_id"]] == want
+
+
+@pytest.mark.parametrize("pending_source", ["original", "marked"])
+def test_pending_send_of_one_source_leaves_the_other_alone(store, mc, tmp_path, pending_source):
+    """One source's upload in flight neither blocks nor fails a send of the other."""
+    oid = marked_order(store, mc, MARKED)
+    as_marked = {"source": (1, 1), "source_data": MARKED}
+    pending = store.claim_pro_takeoff(EDITOR, oid, 0,
+                                      **(as_marked if pending_source == "marked" else {}))["link"]
+    pro, _ = fake_pro(tmp_path)
+    other = send(store, pro, EDITOR, oid, 0,
+                 **({"marked": mc, "source": (1, 1)} if pending_source == "original" else {}))
+    assert other["existing"] is False and other["link"]["status"] == "linked"
+    assert {x["link_id"]: (x["status"], x["failure"]) for x in store.pro_links(oid)} == {
+        pending["link_id"]: ("pending", None), other["link"]["link_id"]: ("linked", None)}
+    done = store.finish_pro_takeoff(EDITOR, pending["link_id"], pro_job_id="job_first",
+                                    pro_input_sha256=sha256_hex(MARKED if pending_source == "marked"
+                                                                else PDF))
+    assert done["status"] == "linked"
+    assert {x["source_copy"]: x["status"] for x in store.pro_links(oid)} == {None: "linked", 1: "linked"}
+    assert "pro_takeoff_failed" not in [e["action"] for e in store.audit(oid)]
+
+
+def test_stale_claim_abandon_only_touches_the_same_source(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED, MARKED_2)
+    o = store.claim_pro_takeoff(EDITOR, oid, 0)["link"]
+    # every pending claim counts as crashed here (stale_after_s=0), yet none of
+    # these three sends may abandon another source's pending link
+    m1 = store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED,
+                                 stale_after_s=0)["link"]
+    m2 = store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 2), source_data=MARKED_2,
+                                 stale_after_s=0)["link"]
+    assert [x["status"] for x in store.pro_links(oid)] == ["pending"] * 3
+    with pytest.raises(Conflict):                                    # same source, still in flight
+        store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED)
+    retry = store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED,
+                                    stale_after_s=0)["link"]         # (1, 1)'s attempt crashed
+    assert {x["link_id"]: x["status"] for x in store.pro_links(oid)} == {
+        o["link_id"]: "pending", m1["link_id"]: "failed", m2["link_id"]: "pending",
+        retry["link_id"]: "pending"}
+    assert next(x for x in store.pro_links(oid) if x["link_id"] == m1["link_id"])[
+        "failure"].startswith("abandoned")
+    [ev] = [e for e in store.audit(oid) if e["action"] == "pro_takeoff_failed"]
+    assert ev["details"]["link_id"] == m1["link_id"]
+    assert (ev["details"]["source_copy"], ev["details"]["source_version"]) == (1, 1)
+
+
+def test_send_audits_its_source(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)
+    pro, _ = fake_pro(tmp_path)
+    o = send(store, pro, EDITOR, oid, 0)["link"]
+    m = send(store, pro, EDITOR, oid, 0, marked=mc, source=(1, 1))["link"]
+    ev = {(e["action"], e["details"]["link_id"]): e["details"] for e in store.audit(oid)
+          if e["action"].startswith("pro_takeoff")}
+    for action in ("pro_takeoff_requested", "pro_takeoff_linked"):
+        d = ev[(action, o["link_id"])]
+        assert (d["source_copy"], d["source_version"], d["attachment_sha256"]) == (None, None, sha256_hex(PDF))
+        d = ev[(action, m["link_id"])]
+        assert (d["source_copy"], d["source_version"], d["attachment_sha256"]) == (1, 1, sha256_hex(MARKED))
+
+
+def test_marked_send_links_only_the_marked_bytes(store, mc, tmp_path):
+    """A PRO job whose input is the original, when the marked copy was sent, is not linked."""
+    oid = marked_order(store, mc, MARKED)
+    jobs = {}
+
+    async def wrong_file(principal, request, filename, data):
+        p = tmp_path / "mixup" / filename
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(PDF)
+        jobs["job_mixup"] = {"job_id": "job_mixup", "status": "queued", "pdf_path": str(p)}
+        return jobs["job_mixup"]
+
+    with pytest.raises(FrontDeskError, match="marked copy") as ei:
+        send(store, ProJobs(create=wrong_file, get=jobs.get), EDITOR, oid, 0, marked=mc, source=(1, 1))
+    assert ei.value.status_code == 409
+    [x] = store.pro_links(oid)
+    assert x["status"] == "failed" and x["pro_job_id"] == "job_mixup"
+    assert x["failure"] == "sha256_mismatch: the PRO job input does not match the marked copy"
+    assert (x["source_copy"], x["source_version"]) == (1, 1)
+    good, _ = fake_pro(tmp_path / "good")                            # a retry of the same source links
+    assert send(store, good, EDITOR, oid, 0, marked=mc, source=(1, 1))["link"]["status"] == "linked"
+
+
+def test_marked_claim_needs_a_stored_version_and_its_bytes(store, mc):
+    oid = marked_order(store, mc, MARKED)
+    for source in [(1, 2), (2, 1), (0, 0), (0, 1), (1, 0)]:          # (0, 0) is never "the original"
+        with pytest.raises(NotFound, match="No such marked copy"):
+            store.claim_pro_takeoff(EDITOR, oid, 0, source=source, source_data=MARKED)
+    with pytest.raises(ValueError):                                  # a source needs its bytes
+        store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1))
+    with pytest.raises(ValueError):                                  # and bytes need their source
+        store.claim_pro_takeoff(EDITOR, oid, 0, source_data=MARKED)
+    with pytest.raises(Forbidden):                                   # never a service key
+        store.claim_pro_takeoff(SERVICE, oid, 0, source=(1, 1), source_data=MARKED)
+    o = store.get(oid)
+    store.reject(APPROVER, oid, o["version"], "synthetic")
+    with pytest.raises(Conflict):                                    # nor from a rejected order
+        store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED)
+    assert store.pro_links(oid) == []
+
+
 # ── HTTP: real PRO upload path ───────────────────────────────────────────────
 
 def _env(**extra):
@@ -268,6 +485,125 @@ def test_http_unauthorized(monkeypatch, tmp_path):
                       headers=bearer("admin_d")).status_code == 400            # not a PDF
         assert c.post(f"{BASE}/nope/attachments/0/pro-takeoff",
                       headers=bearer("admin_d")).status_code == 404
+
+
+HUGE = "99999999999999999999"          # above 2**63: SQLite cannot bind it
+
+
+def _markup_on(monkeypatch):
+    """Markup switched on for this test only, with the app's MarkedCopyStore
+    built on a stubbed disk (never this machine's real free space)."""
+    def build(*a, **k):
+        return MarkedCopyStore(*a, disk_usage=roomy_disk, **k)
+
+    monkeypatch.setattr(marked_copies, "MarkedCopyStore", build)
+    monkeypatch.setenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", "1")
+
+
+def _save_marked(c, oid, data, base=0):
+    from tests.pro_auth_support import bearer
+    r = c.post(f"{BASE}/{oid}/attachments/0/marked-copies/1/versions?base_version={base}",
+               headers={**bearer("user_b"), "Content-Type": "application/pdf"}, content=data)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_http_send_marked_copy(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    _markup_on(monkeypatch)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        assert _save_marked(c, oid, MARKED)["version"] == 1          # stored version 1
+        url = f"{BASE}/{oid}/attachments/0/pro-takeoff"
+        orig = c.post(url, headers=bearer("user_b"))
+        assert orig.status_code == 200, orig.text
+        r = c.post(f"{url}?copy=1&version=1", headers=bearer("user_b"))
+        assert r.status_code == 200, r.text
+        link = r.json()["link"]
+        assert r.json()["existing"] is False and link["status"] == "linked"
+        assert (link["source_copy"], link["source_version"]) == (1, 1)
+        assert link["attachment_sha256"] == sha256_hex(MARKED)
+        assert link["pro_job_id"] != orig.json()["link"]["pro_job_id"]
+        with open(c.store.get_job(link["pro_job_id"])["pdf_path"], "rb") as fh:
+            assert fh.read() == MARKED                               # the marked bytes, unchanged
+        assert len(c.enqueued) == 2 and all(e["render_only"] for e in c.enqueued)
+        again = c.post(f"{url}?copy=1&version=1", headers=bearer("admin_d"))
+        assert again.status_code == 200 and again.json()["existing"] is True
+        assert again.json()["link"]["link_id"] == link["link_id"] and len(c.enqueued) == 2
+        lst = c.get(f"{BASE}/{oid}/pro-takeoffs", headers=bearer("admin_d")).json()["links"]
+        assert [(x["source_copy"], x["source_version"]) for x in lst] == [(None, None), (1, 1)]
+        assert c.get(f"{BASE}/{oid}/attachments/0", headers=bearer("admin_d")).content == PDF
+
+
+def test_http_original_and_marked_in_the_same_second_get_separate_jobs(monkeypatch, tmp_path):
+    """PRO names a job after its upload second and the file name: a marked
+    copy is uploaded under its own name, so sending both in one second can
+    neither collide nor overwrite the original job's input file."""
+    import datetime as dt
+
+    from src import cnstruct_api
+    from tests.pro_auth_support import bearer, secured_client
+
+    class FrozenSecond(dt.datetime):
+        @classmethod
+        def utcnow(cls):
+            return dt.datetime(2030, 1, 1, 8, 0, 0)
+
+    _markup_on(monkeypatch)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        _save_marked(c, oid, MARKED)
+        monkeypatch.setattr(cnstruct_api, "datetime", FrozenSecond)
+        url = f"{BASE}/{oid}/attachments/0/pro-takeoff"
+        o = c.post(url, headers=bearer("user_b"))
+        m = c.post(f"{url}?copy=1&version=1", headers=bearer("user_b"))
+        assert (o.status_code, m.status_code) == (200, 200), m.text
+        oj = c.store.get_job(o.json()["link"]["pro_job_id"])
+        mj = c.store.get_job(m.json()["link"]["pro_job_id"])
+        assert oj["job_id"] != mj["job_id"]
+        assert oj["filename"] == "S-1_cages.pdf"                      # the original's name, as before
+        assert mj["filename"] == "Marked_copy_1_v1_-_S-1_cages.pdf"
+        with open(oj["pdf_path"], "rb") as fh:
+            assert fh.read() == PDF
+        with open(mj["pdf_path"], "rb") as fh:
+            assert fh.read() == MARKED
+
+
+def test_http_marked_source_is_both_or_neither_and_bounded(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    _markup_on(monkeypatch)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        _save_marked(c, oid, MARKED)
+        url = f"{BASE}/{oid}/attachments/0/pro-takeoff"
+        for query in ("?copy=1", "?version=1"):                      # one alone never means the original
+            r = c.post(url + query, headers=bearer("user_b"))
+            assert r.status_code == 400, (query, r.status_code)
+        bad = [f"{BASE}/{oid}/attachments/{HUGE}/pro-takeoff", f"{BASE}/{oid}/attachments/-1/pro-takeoff",
+               f"{BASE}/{oid}/attachments/{2**31}/pro-takeoff",
+               f"{url}?copy={HUGE}&version=1", f"{url}?copy=1&version={HUGE}",
+               f"{url}?copy={2**31}&version=1", f"{url}?copy=0&version=1", f"{url}?copy=1&version=0",
+               f"{url}?copy=-1&version=1", f"{url}?copy=x&version=1"]
+        for u in bad:
+            r = c.post(u, headers=bearer("user_b"))
+            assert r.status_code == 422, (u, r.status_code)
+        r = c.post(f"{url}?copy=1&version=2", headers=bearer("user_b"))
+        assert (r.status_code, r.json()["detail"]) == (404, "No such marked copy.")
+        assert c.enqueued == []
+        assert c.get(f"{BASE}/{oid}/pro-takeoffs", headers=bearer("user_b")).json()["links"] == []
+
+
+def test_http_marked_send_with_switch_off_is_404(monkeypatch, tmp_path):
+    from tests.pro_auth_support import bearer, secured_client
+    monkeypatch.delenv("CNSTRUCT_FRONTDESK_MARKUP_ENABLED", raising=False)
+    with secured_client(monkeypatch, tmp_path, **_env()) as c:
+        oid = _intake(c)
+        url = f"{BASE}/{oid}/attachments/0/pro-takeoff"
+        r = c.post(f"{url}?copy=1&version=1", headers=bearer("user_b"))
+        assert (r.status_code, r.json()["detail"]) == (404, "Marked copies are not enabled.")
+        assert c.enqueued == []
+        assert c.get(f"{BASE}/{oid}/pro-takeoffs", headers=bearer("user_b")).json()["links"] == []
+        assert c.post(url, headers=bearer("user_b")).json()["link"]["status"] == "linked"   # the original
 
 
 def test_plain_upload_route_unchanged(monkeypatch, tmp_path):
