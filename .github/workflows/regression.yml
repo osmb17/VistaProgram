@@ -61,7 +61,7 @@ jobs:
           python -m src.cli regress \
             --gold-dir "data/gold/simple_examples" \
             --out "out/ci_simple" \
-            --model "claude-sonnet-4-5-20250929" \
+            --model "claude-sonnet-5-5" \
             --case-retries 2 \
             --retry-backoff-seconds 3.0
 
@@ -73,7 +73,7 @@ jobs:
           python -m src.cli regress \
             --gold-dir "data/gold/extended_examples" \
             --out "out/ci_extended" \
-            --model "claude-sonnet-4-5-20250929" \
+            --model "claude-sonnet-5-5" \
             --pair-status "confirmed" \
             --case-retries 2 \
             --retry-backoff-seconds 3.0

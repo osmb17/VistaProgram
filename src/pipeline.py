@@ -12,7 +12,7 @@ from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_spac
 from .coordinate_frames import (page_frame, bind_image, crop_image, save_frame,
                                 words_in_frame, structure_context_in_frame, transform_payload)
 from .region_propose import propose_regions
-from .llm_claude import ClaudeExtractor, make_extractor
+from .llm_claude import DEFAULT_PRO_MODEL, ClaudeExtractor, make_extractor
 from .validate import attach
 from .fallback import decide
 from .merge import merge_region_and_page
@@ -340,7 +340,7 @@ def _append_page_routing_debug(debug_dir: Path, page_number: int, route: dict) -
 def run(pdf: Path, out_dir: Path, job_id: str,
         pages: Optional[List[int]] = None,
         dpi: int = 300,
-        model: str = "claude-sonnet-4-5-20250929",
+        model: str = DEFAULT_PRO_MODEL,
         ocr: bool = False,
         trial_tag: Optional[str] = None,
         progress_cb=None,

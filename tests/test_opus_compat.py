@@ -23,6 +23,7 @@ SONNET, OPUS = "claude-sonnet-4-5-20250929", "claude-opus-5-5"
     (SONNET, True), ("claude-sonnet-4-6", True), ("claude-haiku-4-5-20251001", True),
     ("claude-opus-4-5-20251101", True),
     (OPUS, False), ("claude-opus-5", False), ("claude-opus-4-7", False), ("CLAUDE-OPUS-5-5", False),
+    ("claude-sonnet-5-5", False), ("claude-sonnet-5", False),
 ])
 def test_which_models_accept_temperature(model, accepts):
     assert accepts_temperature(model) is accepts
@@ -97,15 +98,16 @@ def test_json_repair_path_omits_temperature_for_opus(model, expect_temperature, 
     assert seen.get("temperature") == expect_temperature and (("temperature" in seen) == (expect_temperature is not None))
 
 
-def test_opus_is_allowed_library_defaults_unchanged_pro_default_is_opus(monkeypatch):
+def test_opus_is_allowed_and_every_default_is_opus(monkeypatch):
     from src import cnstruct_api, pipeline
-    assert OPUS in cnstruct_api._ALLOWED_MODELS and SONNET in cnstruct_api._ALLOWED_MODELS
-    assert inspect.signature(pipeline.run).parameters["model"].default == SONNET
-    assert inspect.signature(ClaudeExtractor).parameters["model"].default == SONNET
+    assert OPUS in cnstruct_api._ALLOWED_MODELS and SONNET not in cnstruct_api._ALLOWED_MODELS
+    assert inspect.signature(pipeline.run).parameters["model"].default == OPUS
+    assert inspect.signature(ClaudeExtractor).parameters["model"].default == OPUS
     monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-test")
     monkeypatch.delenv("VISTA_LLM_PROVIDER", raising=False)
-    assert make_extractor(model=None).model == SONNET
-    # PRO API: new jobs default to Opus 5.5 (2026-10-14 decision); the library
-    # and CLI defaults above stay Sonnet for benchmarks and regression runs.
+    assert make_extractor(model=None).model == OPUS
+    # PRO API: new jobs default to Opus 5.5 (2026-10-14 decision). The library
+    # and CLI defaults moved from Sonnet 4.5 to Opus 5.5 when Sonnet 4.5 retired
+    # (2026-11-30); SONNET above is kept only to test the request shape.
     assert cnstruct_api.DEFAULT_PRO_MODEL == OPUS
     assert 'model: Optional[str] = Form(None)' in inspect.getsource(cnstruct_api)

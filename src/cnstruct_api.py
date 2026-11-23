@@ -32,7 +32,7 @@ from .cnstruct_diff import build_addendum_diff
 from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
 from . import pro_auth
-from .llm_claude import ClaudeExtractor, sampling_kwargs
+from .llm_claude import ClaudeExtractor, live_model, model_request_kwargs
 from .logging_config import configure_logging, compress_old_debug_dirs
 
 
@@ -40,7 +40,7 @@ from .logging_config import configure_logging, compress_old_debug_dirs
 # Only these Claude model strings are accepted from clients.
 # Update when Anthropic releases new model versions.
 _ALLOWED_MODELS = {
-    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-5-5",
     "claude-sonnet-4-6",
     "claude-opus-5-5",
     "claude-opus-4-5-20251101",
@@ -1236,7 +1236,7 @@ def create_app(
       <div class="section-label">Model</div>
       <div class="model-pills">
         <button id="modelOpus55" class="model-pill active" onclick="setUploadModel('claude-opus-5-5')">Claude Opus 5.5</button>
-        <button id="model45" class="model-pill" onclick="setUploadModel('claude-sonnet-4-5-20250929')">Claude 4.5</button>
+        <button id="modelSonnet55" class="model-pill" onclick="setUploadModel('claude-sonnet-5-5')">Claude Sonnet 5.5</button>
         <button id="model46" class="model-pill" onclick="setUploadModel('claude-sonnet-4-6')">Claude 4.6</button>
       </div>
     </div>
@@ -1267,7 +1267,7 @@ def create_app(
     function setUploadModel(value) {
       pendingModel = value;
       document.getElementById('modelOpus55').classList.toggle('active', value === 'claude-opus-5-5');
-      document.getElementById('model45').classList.toggle('active', value === 'claude-sonnet-4-5-20250929');
+      document.getElementById('modelSonnet55').classList.toggle('active', value === 'claude-sonnet-5-5');
       document.getElementById('model46').classList.toggle('active', value === 'claude-sonnet-4-6');
     }
 
@@ -2449,12 +2449,14 @@ def create_app(
             f"Question: {payload.question}\n"
         )
 
+        # A job row keeps the model it ran on, which may since have been retired;
+        # the chat reply is a new call, so it uses a model that can still answer.
+        chat_model = live_model(row.get("model"))
         try:
-            ext = ClaudeExtractor(model=str(row.get("model") or DEFAULT_PRO_MODEL))
+            ext = ClaudeExtractor(model=chat_model)
             resp = ext.client.messages.create(
-                model=str(row.get("model") or DEFAULT_PRO_MODEL),
-                max_tokens=800,
-                **sampling_kwargs(str(row.get("model") or DEFAULT_PRO_MODEL)),
+                model=chat_model,
+                **model_request_kwargs(chat_model, 800),
                 messages=[{"role": "user", "content": context}],
             )
             answer = ""

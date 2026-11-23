@@ -9,7 +9,7 @@ import io
 import pytest
 
 OPUS = "claude-opus-5-5"
-SONNET = "claude-sonnet-4-5-20250929"
+SONNET = "claude-sonnet-5-5"
 
 
 @pytest.fixture()
@@ -82,7 +82,7 @@ def test_unknown_model_is_still_rejected(client, minimal_pdf, queued):
 def test_builtin_dashboard_defaults_to_opus(client):
     html = client.get("/").text
     assert "let pendingModel = 'claude-opus-5-5';" in html and "Claude Opus 5.5" in html
-    assert "setUploadModel('claude-sonnet-4-5-20250929')" in html            # Sonnet still selectable
+    assert "setUploadModel('claude-sonnet-5-5')" in html            # Sonnet still selectable
 
 
 def test_a_failed_opus_run_fails_the_job_and_never_retries_on_sonnet(tmp_db, tmp_out, monkeypatch):
