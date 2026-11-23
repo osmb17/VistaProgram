@@ -173,10 +173,13 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
     # Marked copies: one write-once row per saved version. Its bytes are a
     # file named by its SHA-256 outside the database (summary re-hashes it).
     marked: Dict[str, str] = {}
+    marked_sizes: Dict[Any, int] = {}          # one size per distinct file
     if "fd_marked_versions" in tables:
-        for oid, idx, copy, ver, sha in conn.execute(
-                "SELECT order_id, attachment_idx, copy_no, version, sha256 FROM fd_marked_versions"):
+        for oid, idx, copy, ver, sha, size in conn.execute(
+                "SELECT order_id, attachment_idx, copy_no, version, sha256, size_bytes "
+                "FROM fd_marked_versions"):
             marked[f"{oid}:{idx}:{copy}:{ver}"] = sha
+            marked_sizes[sha] = int(size or 0)
     # AI page reading: read jobs (state and cost: today's budget is computed
     # from them) and stored page readings. Digests only, no page content.
     read_jobs: Dict[str, str] = {}
@@ -196,7 +199,7 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
             "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
             "sources": sources, "sources_mismatched": src_mismatched,
             "inbound": inbound, "inbound_bytes": in_bytes, "inbound_mismatched": in_mismatched,
-            "marked_versions": marked}
+            "marked_versions": marked, "marked_sizes": marked_sizes}
 
 
 def _digest(items) -> str:
@@ -229,7 +232,9 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "page_reads_sha256": _digest(f"{k}={v}" for k, v in info.get("page_reads", {}).items()),
             "marked_versions": len(info.get("marked_versions", {})),
             "marked_versions_sha256": _digest(f"{k}={v}"
-                                              for k, v in info.get("marked_versions", {}).items())}
+                                              for k, v in info.get("marked_versions", {}).items()),
+            # storage the marked copies take: identical saves share one file
+            "marked_bytes_total": sum(info.get("marked_sizes", {}).values())}
 
 
 # ── marked-copy files (outside the database) ─────────────────────────────────
@@ -286,7 +291,7 @@ def marked_shas(db: Path) -> List[str]:
         conn.close()
 
 
-def _copy_marked_files(shas: Iterable[Any], src_dir: Path, dest_dir: Path) -> None:
+def _copy_marked_files(shas: Iterable[Any], src_dir: Path, dest_dir: Path) -> int:
     """Copy each named marked-copy file that ``dest_dir`` does not have yet.
 
     The files are write-once and named by their SHA-256, so a file already in
@@ -297,15 +302,17 @@ def _copy_marked_files(shas: Iterable[Any], src_dir: Path, dest_dir: Path) -> No
     it. A refused or unfinished copy is that temporary file, removed here.
     A file not copied for any reason (absent or damaged at the source,
     unreadable, disk full) is then missing from ``dest_dir``, so the
-    backup's summary counts it in ``marked_files_missing``: never silent."""
+    backup's summary counts it in ``marked_files_missing``: never silent.
+    Returns how many files this call copied."""
     names = sorted({sha for sha in shas if _is_sha256(sha)})
     if not names:
-        return
+        return 0
     try:
         dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(dest_dir, 0o700)
     except OSError:
-        return                       # no folder: the summary counts every file as missing
+        return 0                     # no folder: the summary counts every file as missing
+    copied = 0
     for sha in names:
         final, source = dest_dir / f"{sha}.pdf", src_dir / f"{sha}.pdf"
         if final.exists() or not source.is_file():
@@ -320,11 +327,28 @@ def _copy_marked_files(shas: Iterable[Any], src_dir: Path, dest_dir: Path) -> No
             if _file_sha256(Path(tmp)) == sha and not final.exists():
                 os.chmod(tmp, 0o600)
                 os.replace(tmp, final)
+                copied += 1
         except OSError:
             pass                     # not copied: the summary counts it as missing
         finally:
             if tmp and os.path.exists(tmp):
                 os.unlink(tmp)       # this call's own temporary copy, never a backup file
+    return copied
+
+
+def sync_marked_files(db: Path, dest_dir: Path) -> Dict[str, int]:
+    """Bring ``<dest_dir>/frontdesk_marked/`` up to date with the files
+    ``db``'s rows name, without a new database copy: copies only the missing
+    ones (re-hashed, never replacing), then re-hashes what the folder holds
+    for those rows. Used when nothing else changed, so a copy that failed
+    earlier is retried. Counts only."""
+    shas = marked_shas(db)
+    folder = default_marked_dir(Path(dest_dir) / "frontdesk.db")
+    copied = _copy_marked_files(shas, default_marked_dir(Path(db)), folder)
+    check = _marked_files(shas, folder)
+    return {"marked_files_copied": copied,
+            "backup_marked_files_missing": check["marked_files_missing"],
+            "backup_marked_files_mismatched": check["marked_files_mismatched"]}
 
 
 def healthy(c: Dict[str, Any]) -> bool:

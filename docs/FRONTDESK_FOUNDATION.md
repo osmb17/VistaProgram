@@ -129,7 +129,9 @@ python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/back
   `marked_versions_sha256` (the `fd_marked_versions` rows), and, for the
   files those rows name, `marked_files_missing` and
   `marked_files_mismatched` (each file re-hashed against its name). Either
-  above 0 makes `verify` exit non-zero. The files live outside the database
+  above 0 makes `verify` exit non-zero. `marked_bytes_total` is the storage
+  the marked copies take (each distinct file once); it is reported, not
+  compared. The files live outside the database
   (`frontdesk_marked/` beside it), so the database copy does not carry
   them. Instead `backup` copies them **incrementally** into
   `<dest>/frontdesk_marked/` (folder `0700`, files `0600`):
@@ -170,13 +172,25 @@ thread, no folder and no file.
   `/data/backups/frontdesk/` on the encrypted PRO volume), folder `0700`,
   files `0600`. `CNSTRUCT_FRONTDESK_BACKUP_DIR` overrides it.
 * Each run is verified (integrity, schema, attachment hashes, marked-copy
-  files). It also copies the marked-copy files not yet in
-  `<destination>/frontdesk_marked/`, and only those. A run is skipped
-  when nothing changed since the newest backup (same order, audit,
-  attachment and marked-copy digests), when the database doesn't exist yet,
-  or when another run holds the lock.
-* The log line (`cnstruct.frontdesk.backup`) carries status, counts and the
-  backup file name only. It never includes order text, names, contacts or
+  files). When something changed it makes a new database copy, and it
+  copies the marked-copy files not yet in `<destination>/frontdesk_marked/`,
+  and only those.
+* When nothing changed since the newest backup (same order, audit,
+  attachment and marked-copy digests), no new database copy is made, but
+  the run still:
+  - copies any marked-copy file the backup folder lacks (only those,
+    re-hashed, never replacing), so a copy that failed earlier is repaired
+    by the next run. Status `marked_files_copied`, with
+    `marked_files_copied` in the log line;
+  - checks the live originals and marked files and the backed-up marked
+    copies. Any one missing or damaged makes the status `unhealthy`
+    (logged at ERROR), never `unchanged`.
+  Only a clean run with nothing to copy reports `unchanged`. A run is
+  skipped when the database doesn't exist yet or another run holds the
+  lock.
+* The log line (`cnstruct.frontdesk.backup`) carries status, counts
+  (including `marked_versions`, `marked_bytes_total`, `marked_files_missing`
+  and `marked_files_mismatched`) and the backup file name only. It never includes order text, names, contacts or
   attachment names. A failure, or a damaged or missing original or
   marked-copy file, logs at ERROR.
 * **Nothing is ever deleted.** There is no rotation. Old backups are removed

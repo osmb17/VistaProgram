@@ -12,6 +12,8 @@ import sqlite3
 import stat
 import threading
 
+import pytest
+
 from src.frontdesk import backup as fb
 from src.frontdesk import scheduled_backup as sb
 from src.frontdesk.marked_copies import MarkedCopyStore, default_marked_dir
@@ -198,3 +200,63 @@ def test_marked_rows_alone_trigger_a_scheduled_backup(tmp_path):
     r = sb.run_once(db, dest)
     assert r["status"] == "ok"
     assert (dest / "frontdesk_marked" / f"{digest}.pdf").read_bytes() == MARKED
+
+
+def _marked_seed(db):
+    s = _seed(db, 1)
+    mc = MarkedCopyStore(s, default_marked_dir(db), disk_usage=roomy_disk)
+    mc.save(EDITOR, s.list()[0]["order_id"], 0, copy=1, base_version=0, data=MARKED)
+    return default_marked_dir(db) / f"{hashlib.sha256(MARKED).hexdigest()}.pdf"
+
+
+def test_a_failed_marked_copy_is_repaired_by_the_next_run(tmp_path, caplog):
+    db, dest = tmp_path / "frontdesk.db", tmp_path / "bk"
+    live = _marked_seed(db)
+    aside = tmp_path / "aside.pdf"
+    live.rename(aside)                                    # run 1 cannot copy it
+    r1 = sb.run_once(db, dest)
+    assert r1["status"] != "ok" and r1["marked_files_missing"] == 1
+    assert not (dest / "frontdesk_marked" / live.name).exists()
+    aside.rename(live)                                    # the file is back; nothing else changed
+    caplog.set_level(logging.INFO, logger="cnstruct.frontdesk.backup")
+    r2 = sb.run_once(db, dest)
+    assert r2["status"] == "marked_files_copied" and r2["marked_files_copied"] == 1
+    assert (dest / "frontdesk_marked" / live.name).read_bytes() == MARKED
+    assert len(list(dest.glob("frontdesk_*.db"))) == 1       # no new database copy
+    r3 = sb.run_once(db, dest)
+    assert r3["status"] == "unchanged" and r3["marked_files_copied"] == 0
+    sb._log(r2)
+    assert any('"marked_files_copied": 1' in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("damage", ["deleted", "altered"])
+def test_live_marked_file_loss_is_never_unchanged(tmp_path, caplog, damage):
+    db, dest = tmp_path / "frontdesk.db", tmp_path / "bk"
+    live = _marked_seed(db)
+    r1 = sb.run_once(db, dest)
+    assert r1["status"] == "ok" and r1["marked_bytes_total"] == len(MARKED)
+    if damage == "deleted":
+        live.unlink()
+    else:
+        live.write_bytes(b"damaged")
+    r = sb.run_once(db, dest)
+    assert r["status"] == "unhealthy"
+    key = "marked_files_missing" if damage == "deleted" else "marked_files_mismatched"
+    assert r[key] == 1 and r["marked_versions"] == 1
+    assert (dest / "frontdesk_marked" / live.name).read_bytes() == MARKED   # backup copy untouched
+    caplog.set_level(logging.INFO, logger="cnstruct.frontdesk.backup")
+    sb._log(r)
+    assert [x.levelno for x in caplog.records if "scheduled backup" in x.getMessage()] == [logging.ERROR]
+    _no_customer_data(json.dumps(r))
+
+
+def test_marked_bytes_total_counts_each_file_once(tmp_path):
+    db = tmp_path / "frontdesk.db"
+    s = _seed(db, 1)
+    mc = MarkedCopyStore(s, default_marked_dir(db), disk_usage=roomy_disk)
+    oid = s.list()[0]["order_id"]
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=MARKED)
+    mc.save(EDITOR, oid, 0, copy=1, base_version=0, data=MARKED)     # conflict copy, same bytes
+    c = fb.summary(db)
+    assert c["marked_versions"] == 2 and c["marked_bytes_total"] == len(MARKED)
+    assert "marked_bytes_total" not in sb._DIGEST_KEYS
