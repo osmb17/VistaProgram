@@ -103,3 +103,83 @@ def test_reprocess_twice_in_one_second_gets_distinct_jobs(c):
         row = c.store.get_job(j)
         assert Path(row["pdf_path"]).parent == Path(row["out_dir"])
         assert Path(row["pdf_path"]).read_bytes() == b"%PDF-1.4 fake"
+
+
+# ── a refused request leaves nothing behind ────────────────────────────────────
+
+def _folders(c):
+    root = c.tmp / "jobs"
+    return sorted(p.name for p in root.iterdir()) if root.exists() else []
+
+
+def test_refused_pages_upload_leaves_no_folder(c, minimal_pdf):
+    before = _folders(c)
+    r = c.post("/api/v1/jobs/upload", headers=A,
+               files={"file": ("sheet.pdf", minimal_pdf, "application/pdf")},
+               data={"extract": "false", "pages": "1-3-5"})
+    assert r.status_code == 422, r.text
+    assert _folders(c) == before
+
+
+def test_reprocess_refused_by_model_policy_leaves_no_folder(c):
+    make_job(c, "CN_A_job", "user_a")
+    c.store.update_job_status("CN_A_job", "completed", message="done")
+    before = _folders(c)
+    r = c.post("/api/v1/jobs/CN_A_job/reprocess", headers=A, json={"model": "not-a-real-model"})
+    assert r.status_code == 400, r.text
+    assert _folders(c) == before
+
+
+def test_reprocess_with_missing_original_pdf_leaves_no_folder(c):
+    out_dir = make_job(c, "CN_A_job", "user_a")
+    c.store.update_job_status("CN_A_job", "completed", message="done")
+    (out_dir / "plans.pdf").unlink()
+    before = _folders(c)
+    r = c.post("/api/v1/jobs/CN_A_job/reprocess", headers=A, json={})
+    assert r.status_code == 404, r.text
+    assert _folders(c) == before
+
+
+def test_reprocess_bad_pages_leaves_no_folder(c):
+    make_job(c, "CN_A_job", "user_a")
+    c.store.update_job_status("CN_A_job", "completed", message="done")
+    before = _folders(c)
+    r = c.post("/api/v1/jobs/CN_A_job/reprocess", headers=A, json={"pages": "1-3-5"})
+    assert r.status_code == 422, r.text
+    assert _folders(c) == before
+
+
+class _Boom(Exception):
+    pass
+
+
+def test_create_job_failure_on_upload_leaves_no_folder_and_is_not_swallowed(c, minimal_pdf, monkeypatch):
+    def boom(self, **kw):
+        raise _Boom("db down")
+    monkeypatch.setattr(type(c.store), "create_job", boom)
+    before = _folders(c)
+    assert _upload(c, minimal_pdf).status_code == 500   # not swallowed
+    assert _folders(c) == before
+
+
+def test_create_job_failure_on_reprocess_leaves_no_folder_and_is_not_swallowed(c, monkeypatch):
+    make_job(c, "CN_A_job", "user_a")
+    c.store.update_job_status("CN_A_job", "completed", message="done")
+    before = _folders(c)
+
+    def boom(self, **kw):
+        raise _Boom("db down")
+    monkeypatch.setattr(type(c.store), "create_job", boom)
+    assert c.post("/api/v1/jobs/CN_A_job/reprocess", headers=A, json={}).status_code == 500
+    assert _folders(c) == before
+
+
+def test_exclusive_write_refuses_to_overwrite_an_existing_input(c, minimal_pdf, monkeypatch):
+    from src import cnstruct_api
+    existing = c.tmp / "jobs" / "CN_old"
+    existing.mkdir(parents=True)
+    (existing / "sheet.pdf").write_bytes(b"customer bytes")
+    monkeypatch.setattr(cnstruct_api, "_allocate_job_dir", lambda out_root, base, taken: ("CN_old", existing))
+    r = _upload(c, minimal_pdf)
+    assert r.status_code >= 500
+    assert (existing / "sheet.pdf").read_bytes() == b"customer bytes"
