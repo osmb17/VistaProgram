@@ -5,9 +5,12 @@ dormant while the feature is off. Every run:
 
 * skips quietly if ``frontdesk.db`` does not exist yet;
 * takes a consistent, verified, owner-only copy with ``backup.backup``
-  (0600 file, 0700 folder) into ``<db dir>/backups/frontdesk/``;
+  (0600 file, 0700 folder) into ``<db dir>/backups/frontdesk/``, which also
+  copies the marked-copy files that folder's ``frontdesk_marked/`` does not
+  have yet;
 * skips the copy when nothing changed since the newest backup (same order,
-  audit and attachment digests), so identical copies do not pile up;
+  audit, attachment and marked-copy digests: ``_DIGEST_KEYS``), so
+  identical copies do not pile up;
 * logs counts and digests only: never order content, names, addresses or
   file names.
 
@@ -38,7 +41,7 @@ DEFAULT_HOURS = 24.0
 FIRST_RUN_DELAY_S = 10 * 60      # let a fresh deploy settle first
 _DIGEST_KEYS = ("order_ids_sha256", "audit_sha256", "attachments_sha256", "audit_max_seq",
                 "sources_sha256", "inbound_sha256", "pro_links_sha256",
-                "read_jobs_sha256", "page_reads_sha256")
+                "read_jobs_sha256", "page_reads_sha256", "marked_versions_sha256")
 
 
 def backup_dir(db: Path) -> Path:

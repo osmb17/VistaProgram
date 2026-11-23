@@ -18,6 +18,14 @@ history. It is therefore customer data:
 * output (stdout, summaries, exceptions) is counts, schema facts and SHA-256
   digests only — never order ids, names, contact details or order text.
 
+Marked copies (Markup) keep their PDF bytes outside the database, one
+write-once file per SHA-256 in ``frontdesk_marked/`` beside it
+(``marked_copies.default_marked_dir``). A backup copies the files its rows
+name into ``<dest>/frontdesk_marked/`` (0700, files 0600), only those the
+folder does not have yet, each re-hashed before it gets its name. Nothing in
+either folder is ever replaced or deleted. A restore puts back the database
+only; it never touches the marked files.
+
 Restore safety (nothing is modified until every check passes):
 
 * the source must be an existing, non-empty SQLite file with the Front Desk
@@ -42,14 +50,17 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from .. import ops_backup as ob
 from ..ops_backup import RestoreFailed, RestoreRefused
+from .marked_copies import default_marked_dir
 
 ORDER_COLUMNS = {"order_id", "status", "version", "draft_json", "issues_json", "created_at",
                  "updated_at", "created_by", "approved_by", "approved_at"}
@@ -144,12 +155,28 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
                     in_mismatched += 1
             inbound[f"{box}#{pid}"] = sha
     # Send to PRO Takeoff links (order, attachment, PRO job): digests only.
+    # A link from a marked copy also hashes its source (copy, version). A
+    # link from the original (both NULL, and every row of a database from
+    # before marked copies, which has no source columns) hashes exactly as
+    # it always has, so older backups and digests stay comparable.
     pro_links: Dict[str, str] = {}
     if "fd_pro_links" in tables:
-        for lid, oid, idx, sha, status, job in conn.execute(
-                "SELECT link_id, order_id, attachment_idx, attachment_sha256, status, pro_job_id "
-                "FROM fd_pro_links"):
-            pro_links[lid] = hashlib.sha256(f"{oid}\0{idx}\0{sha}\0{status}\0{job}".encode()).hexdigest()
+        lcols = {r[1] for r in conn.execute("PRAGMA table_info(fd_pro_links)")}
+        source = ", ".join(col if col in lcols else "NULL" for col in ("source_copy", "source_version"))
+        for lid, oid, idx, sha, status, job, copy, version in conn.execute(
+                "SELECT link_id, order_id, attachment_idx, attachment_sha256, status, pro_job_id, "
+                f"{source} FROM fd_pro_links"):
+            text = f"{oid}\0{idx}\0{sha}\0{status}\0{job}"
+            if copy is not None or version is not None:
+                text += f"\0{copy}\0{version}"
+            pro_links[lid] = hashlib.sha256(text.encode()).hexdigest()
+    # Marked copies: one write-once row per saved version. Its bytes are a
+    # file named by its SHA-256 outside the database (summary re-hashes it).
+    marked: Dict[str, str] = {}
+    if "fd_marked_versions" in tables:
+        for oid, idx, copy, ver, sha in conn.execute(
+                "SELECT order_id, attachment_idx, copy_no, version, sha256 FROM fd_marked_versions"):
+            marked[f"{oid}:{idx}:{copy}:{ver}"] = sha
     # AI page reading: read jobs (state and cost: today's budget is computed
     # from them) and stored page readings. Digests only, no page content.
     read_jobs: Dict[str, str] = {}
@@ -168,7 +195,8 @@ def _inspect(conn: sqlite3.Connection) -> Dict[str, Any]:
             "statuses": statuses, "audit": audit, "attachments": attachments,
             "attachments_bytes": att_bytes, "attachments_mismatched": att_mismatched,
             "sources": sources, "sources_mismatched": src_mismatched,
-            "inbound": inbound, "inbound_bytes": in_bytes, "inbound_mismatched": in_mismatched}
+            "inbound": inbound, "inbound_bytes": in_bytes, "inbound_mismatched": in_mismatched,
+            "marked_versions": marked}
 
 
 def _digest(items) -> str:
@@ -198,21 +226,129 @@ def _counts(info: Dict[str, Any]) -> Dict[str, Any]:
             "read_jobs_sha256": _digest(f"{k}={v}" for k, v in info.get("read_jobs", {}).items()),
             "read_cost_usd": info.get("read_cost_usd", 0.0),
             "page_reads": len(info.get("page_reads", {})),
-            "page_reads_sha256": _digest(f"{k}={v}" for k, v in info.get("page_reads", {}).items())}
+            "page_reads_sha256": _digest(f"{k}={v}" for k, v in info.get("page_reads", {}).items()),
+            "marked_versions": len(info.get("marked_versions", {})),
+            "marked_versions_sha256": _digest(f"{k}={v}"
+                                              for k, v in info.get("marked_versions", {}).items())}
+
+
+# ── marked-copy files (outside the database) ─────────────────────────────────
+
+_SHA256_NAME = re.compile(r"[0-9a-f]{64}")
+
+
+def _is_sha256(value: Any) -> bool:
+    """A file name the store can have written; anything else never becomes a path."""
+    return isinstance(value, str) and _SHA256_NAME.fullmatch(value) is not None
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _marked_files(shas: Iterable[Any], files_dir: Path) -> Dict[str, int]:
+    """Re-hash each marked-copy file the rows name, once per distinct file.
+
+    Missing: no ``<sha256>.pdf`` in ``files_dir`` (a row whose hash is not a
+    SHA-256 can have no file). Mismatched: the file's bytes do not hash to
+    its name, or it cannot be read."""
+    missing = mismatched = 0
+    for sha in set(shas):
+        path = files_dir / f"{sha}.pdf" if _is_sha256(sha) else None
+        if path is None or not path.is_file():
+            missing += 1
+            continue
+        try:
+            same = _file_sha256(path) == sha
+        except OSError:
+            same = False
+        if not same:
+            mismatched += 1
+    return {"marked_files_missing": missing, "marked_files_mismatched": mismatched}
+
+
+def marked_shas(db: Path) -> List[str]:
+    """The marked-copy file names (SHA-256) that ``db``'s rows refer to,
+    distinct and sorted. Read-only; ``[]`` for a database from before
+    marked copies."""
+    conn = ob._open_ro(Path(db))
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='fd_marked_versions'").fetchone() is None:
+            return []
+        return sorted({sha for (sha,) in conn.execute("SELECT DISTINCT sha256 FROM fd_marked_versions")
+                       if _is_sha256(sha)})
+    finally:
+        conn.close()
+
+
+def _copy_marked_files(shas: Iterable[Any], src_dir: Path, dest_dir: Path) -> None:
+    """Copy each named marked-copy file that ``dest_dir`` does not have yet.
+
+    The files are write-once and named by their SHA-256, so a file already in
+    ``dest_dir`` is never copied again or replaced (a damaged one stays as it
+    is and ``summary`` reports it), and nothing in either folder is moved or
+    deleted. Each copy goes to a temporary name in ``dest_dir``, is fsynced
+    and re-hashed from disk, and gets its name only when its bytes hash to
+    it. A refused or unfinished copy is that temporary file, removed here.
+    A file not copied for any reason (absent or damaged at the source,
+    unreadable, disk full) is then missing from ``dest_dir``, so the
+    backup's summary counts it in ``marked_files_missing``: never silent."""
+    names = sorted({sha for sha in shas if _is_sha256(sha)})
+    if not names:
+        return
+    try:
+        dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(dest_dir, 0o700)
+    except OSError:
+        return                       # no folder: the summary counts every file as missing
+    for sha in names:
+        final, source = dest_dir / f"{sha}.pdf", src_dir / f"{sha}.pdf"
+        if final.exists() or not source.is_file():
+            continue
+        tmp = ""
+        try:
+            fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=".copy-", suffix=".part")   # 0600
+            with os.fdopen(fd, "wb") as out, open(source, "rb") as inp:
+                shutil.copyfileobj(inp, out, 1 << 20)
+                out.flush()
+                os.fsync(out.fileno())
+            if _file_sha256(Path(tmp)) == sha and not final.exists():
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, final)
+        except OSError:
+            pass                     # not copied: the summary counts it as missing
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)       # this call's own temporary copy, never a backup file
 
 
 def healthy(c: Dict[str, Any]) -> bool:
-    """Integrity, schema and every stored original matching its intake hash."""
+    """Integrity, schema, every stored original matching its intake hash, and
+    every marked-copy file present and matching its name."""
     return (c["integrity"] == "ok" and bool(c["schema_ok"]) and c.get("attachments_mismatched", 0) == 0
-            and c.get("sources_mismatched", 0) == 0 and c.get("inbound_mismatched", 0) == 0)
+            and c.get("sources_mismatched", 0) == 0 and c.get("inbound_mismatched", 0) == 0
+            and c.get("marked_files_missing", 0) == 0 and c.get("marked_files_mismatched", 0) == 0)
+
+
+def _summarize(info: Dict[str, Any], marked_dir: Path) -> Dict[str, Any]:
+    return {**_counts(info), **_marked_files(info["marked_versions"].values(), marked_dir)}
 
 
 def summary(db: Path) -> Dict[str, Any]:
-    conn = ob._open_ro(Path(db))
+    """Counts and digests of ``db``, plus a re-hash of the marked-copy files
+    its rows name, looked for beside it (``default_marked_dir``)."""
+    db = Path(db)
+    conn = ob._open_ro(db)
     try:
-        return _counts(_inspect(conn))
+        info = _inspect(conn)
     finally:
         conn.close()
+    return _summarize(info, default_marked_dir(db))
 
 
 # ── backup ───────────────────────────────────────────────────────────────────
@@ -221,7 +357,12 @@ def backup(db: Path, dest_dir: Path) -> Path:
     """Consistent copy of drafts + audit history, verified, owner-only.
 
     Safe while the API is writing: the SQLite backup API copies a single
-    committed snapshot (readers never see a half-applied transaction)."""
+    committed snapshot (readers never see a half-applied transaction).
+
+    The marked-copy files that snapshot's rows name are copied from beside
+    ``db`` into ``<dest_dir>/frontdesk_marked/`` when that folder does not
+    have them yet (``_copy_marked_files``), so the backup's own summary
+    (written next to it, equal to ``summary(<backup>)``) checks the copies."""
     db, dest_dir = Path(db), Path(dest_dir)
     if not db.is_file():
         raise FileNotFoundError("Front Desk database not found")
@@ -239,15 +380,22 @@ def backup(db: Path, dest_dir: Path) -> Path:
         raise
     finally:
         src.close()
-    info = summary(dest)
+    conn = ob._open_ro(dest)
+    try:
+        info = _inspect(conn)
+    finally:
+        conn.close()
     if info["integrity"] != "ok" or not info["schema_ok"]:
         dest.unlink()
         raise RestoreFailed(f"backup failed verification (integrity={info['integrity']}, "
                             f"schema_ok={info['schema_ok']}); nothing kept")
-    # An original whose bytes no longer match its intake hash does not stop the
+    _copy_marked_files(info["marked_versions"].values(), default_marked_dir(db), default_marked_dir(dest))
+    out = _summarize(info, default_marked_dir(dest))
+    # An original whose bytes no longer match its intake hash, or a marked-copy
+    # file that is missing or does not match its name, does not stop the
     # backup (a copy is most needed then); it is recorded in the summary and
     # `verify` / the scheduled job report it as a failure.
-    _write_private_text(dest.with_suffix(".json"), json.dumps(info, indent=2))
+    _write_private_text(dest.with_suffix(".json"), json.dumps(out, indent=2))
     return dest
 
 

@@ -125,6 +125,26 @@ python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/back
   them). `verify` exits non-zero on a mismatch. A backup is still written
   when an original mismatches, so the damaged state is preserved for
   investigation, and the mismatch is reported.
+* Marked copies (Markup): every summary reports `marked_versions` and
+  `marked_versions_sha256` (the `fd_marked_versions` rows), and, for the
+  files those rows name, `marked_files_missing` and
+  `marked_files_mismatched` (each file re-hashed against its name). Either
+  above 0 makes `verify` exit non-zero. The files live outside the database
+  (`frontdesk_marked/` beside it), so the database copy does not carry
+  them. Instead `backup` copies them **incrementally** into
+  `<dest>/frontdesk_marked/` (folder `0700`, files `0600`):
+  - It copies only the files that folder does not have yet. Names are
+    SHA-256 hashes, so a file is never copied twice, and identical saves
+    share one file.
+  - Each copy is re-hashed before it gets its name. A copy that does not
+    match its name is left out and counted as missing.
+  - Nothing in either folder is ever replaced or deleted. A damaged file
+    already in the backup folder stays as it is and is counted as
+    mismatched.
+* A restore puts back the database only and never touches
+  `<db dir>/frontdesk_marked/`. If the volume itself is lost, copy the
+  backup folder's `frontdesk_marked/*.pdf` back there (folder `0700`, files
+  `0600`); until then `verify` counts them as missing.
 * Backup files, `.json` summaries, staging and `pre_restore` copies are
   `0600`; a destination directory the tool creates is `0700`. Keep backups on
   the protected data volume — never under job output (`out/`), artifacts,
@@ -149,13 +169,16 @@ thread, no folder and no file.
 * Destination: `<db dir>/backups/frontdesk/` (production:
   `/data/backups/frontdesk/` on the encrypted PRO volume), folder `0700`,
   files `0600`. `CNSTRUCT_FRONTDESK_BACKUP_DIR` overrides it.
-* Each run is verified (integrity, schema, attachment hashes). It is skipped
-  when nothing changed since the newest backup (same order, audit and
-  attachment digests), when the database doesn't exist yet, or when another
-  run holds the lock.
+* Each run is verified (integrity, schema, attachment hashes, marked-copy
+  files). It also copies the marked-copy files not yet in
+  `<destination>/frontdesk_marked/`, and only those. A run is skipped
+  when nothing changed since the newest backup (same order, audit,
+  attachment and marked-copy digests), when the database doesn't exist yet,
+  or when another run holds the lock.
 * The log line (`cnstruct.frontdesk.backup`) carries status, counts and the
   backup file name only. It never includes order text, names, contacts or
-  attachment names. A failure or attachment mismatch logs at ERROR.
+  attachment names. A failure, or a damaged or missing original or
+  marked-copy file, logs at ERROR.
 * **Nothing is ever deleted.** There is no rotation. Old backups are removed
   only under an approved retention policy (below).
 
@@ -177,9 +200,17 @@ Each run:
 1. Takes a fresh verified backup on the server.
 2. Copies it with `fly ssh sftp get` (folder 0700, files 0600).
 3. Checks the SHA-256 on both ends.
-4. Re-verifies the copy: integrity, schema, attachment hashes, and counts and
-   digests equal to the server's.
-5. Runs a restore drill with the real `restore` command into a throwaway
+4. Pulls the marked-copy files **only when missing**. The run fetches just
+   the files the backup names that `<dest>/frontdesk_marked/` does not have
+   yet, from the server's backup folder, and reports how many in
+   `marked_files_fetched`. Each file must hash to its name, or it is not
+   kept and the run fails at `marked files sha256` (`marked files copy`
+   when a transfer fails). Such a file does not hold back the others, and
+   the next run asks for it again. A file already here is never fetched
+   again or replaced.
+5. Re-verifies the copy: integrity, schema, attachment hashes, marked-copy
+   files, and counts and digests equal to the server's.
+6. Runs a restore drill with the real `restore` command into a throwaway
    folder, which must match exactly.
 
 The report and `offsite_log.jsonl` hold counts, digests and file names only.
@@ -206,18 +237,26 @@ Only `order` can be marked ready for order entry.
 ## Send to PRO Takeoff (`fd_pro_links`, `src/frontdesk/pro_takeoff.py`)
 
 A Front Desk editor/approver (a signed-in person, never a service key) sends one
-original PDF attachment of an order/RFQ into a NEW PRO job:
+PDF attachment of an order/RFQ into a NEW PRO job:
 
+- **Source.** The original attachment is the default. With
+  `?copy=&version=` the request sends that stored marked-copy version
+  instead. Both must be given, or neither. They are the storage numbers
+  the marked-copies list shows, from 1 up. One alone is 400, and with the
+  Markup switch off a marked source is 404.
 - Upload goes through PRO's own upload path (`_create_pdf_job`, shared with
   `POST /api/v1/jobs/upload`) with `extract=false`: PRO renders sheets and stops
   at status `rendered`. No model call, no paid gate is touched. The estimator
   starts extraction inside PRO ("Generate Barlist").
-- Before upload a `pending` row is claimed (unique per order+attachment), so a
-  double click or retry cannot create two jobs; a repeat returns the existing
-  link. A pending row older than 10 min is closed as `failed` (abandoned).
-- After upload the PRO job's input file is re-hashed; only a SHA-256 equal to
-  the attachment's makes the link `linked`. Anything else is `failed` (kept,
-  with the PRO job id) and the request answers 409.
+- Before upload a `pending` row is claimed. A link is unique per order,
+  attachment and source, so the original and each marked version can each
+  have their own PRO job. A double click or retry cannot create two jobs for
+  one source; a repeat returns that source's existing link. A pending row
+  older than 10 min is closed as `failed` (abandoned).
+- After upload the PRO job's input file is re-hashed. Only a SHA-256 equal to
+  the sent bytes' (the attachment's, or the marked version's) makes the link
+  `linked`. Anything else is `failed` (kept, with the PRO job id) and the
+  request answers 409.
 - Rows are permanent (triggers: finished rows never change, no deletes). Audit
   events: `pro_takeoff_requested`, `pro_takeoff_linked`, `pro_takeoff_failed`
   (who + when + job id + both hashes).
@@ -225,8 +264,10 @@ original PDF attachment of an order/RFQ into a NEW PRO job:
   (`/?cnMode=pro&job=<id>`). It never reads or copies bars, quantities or cage
   counts back, and never approves or releases anything in PRO.
 - Routes: `GET /orders/{id}/pro-takeoffs`,
-  `POST /orders/{id}/attachments/{index}/pro-takeoff`. Backups count and digest
-  `fd_pro_links` (`pro_links`, `pro_links_sha256`).
+  `POST /orders/{id}/attachments/{index}/pro-takeoff[?copy=&version=]`.
+  Backups count and digest `fd_pro_links` (`pro_links`, `pro_links_sha256`).
+  A marked copy's link also hashes its source (copy, version); the
+  original's hashes exactly as before.
 - PRO's per-user upload rate limit (`CNSTRUCT_MAX_UPLOADS_PER_HOUR`) applies.
 
 ## Marked copies (Markup) (`src/frontdesk/marked_copies.py`) — off by default
@@ -288,9 +329,13 @@ file route's download names are neutral (`attachment-<index>`,
 customer's file name.
 
 **Backups.** Every `frontdesk.db` backup (scheduled, off-site, manual)
-carries the marked-copy rows. The marked **files** are not in those backups
-yet: until the backup tools mirror them in `<backup dir>/frontdesk_marked/`
-and count and digest them, the Fly volume snapshots are their only other copy.
+carries the marked-copy rows, and the backup tools keep the marked **files**
+too. Each backup copies, incrementally, the files its rows name that
+`<backup dir>/frontdesk_marked/` does not have yet. The off-site copy pulls
+a file only when it is missing locally. Every copy is re-hashed against its
+name, and summaries count and digest the versions (`marked_versions*`) and
+check the files (`marked_files_missing`, `marked_files_mismatched`). See
+"Backup and restore".
 
 **Turn off:** unset `CNSTRUCT_FRONTDESK_MARKUP_ENABLED`; marked copies stay
 stored.
