@@ -248,7 +248,7 @@ def test_marked_copy_gets_its_own_link(store, mc, tmp_path):
     with open(jobs[orig["pro_job_id"]]["pdf_path"], "rb") as fh:
         assert fh.read() == PDF
     assert jobs[orig["pro_job_id"]]["filename"] == "S-1 cages.pdf"
-    assert jobs[link["pro_job_id"]]["filename"] == "Marked copy 1 v1 - S-1 cages.pdf"
+    assert jobs[link["pro_job_id"]]["filename"] == "Marked copy 1 v2 - S-1 cages.pdf"   # app numbering
     assert (link["source_copy"], link["source_version"]) == (1, 1)
     assert link["attachment_sha256"] == link["pro_input_sha256"] == stored_sha
     assert (orig["source_copy"], orig["source_version"]) == (None, None)
@@ -270,6 +270,46 @@ def test_repeat_marked_send_returns_existing(store, mc, tmp_path):
     assert (v2["link"]["source_copy"], v2["link"]["source_version"]) == (1, 2)
     assert v2["link"]["attachment_sha256"] == sha256_hex(MARKED_2)
     assert len(jobs) == 2 and len(store.pro_links(oid)) == 2
+    # PRO names use the app's numbering: stored version k is shown as k+1
+    assert jobs[v2["link"]["pro_job_id"]]["filename"] == "Marked copy 1 v3 - S-1 cages.pdf"
+
+
+MARKED_3 = marked_pdf("conflict copy note")
+
+
+def test_copy_and_version_are_never_swapped(store, mc, tmp_path):
+    """(1, 2) and (2, 1) are different sources: a lookup or route that swaps
+    copy and version, or keys on the version only, would mix them up."""
+    oid = marked_order(store, mc, MARKED, MARKED_2)                  # copy 1: v1, v2
+    assert mc.save(EDITOR, oid, 0, copy=1, base_version=1, data=MARKED_3)["copy"] == 2   # copy 2: v1
+    pro, jobs = fake_pro(tmp_path)
+    links = {}
+    for src_, data in (((1, 1), MARKED), ((1, 2), MARKED_2), ((2, 1), MARKED_3)):
+        res = send(store, pro, EDITOR, oid, 0, marked=mc, source=src_)
+        assert res["existing"] is False, src_
+        link = res["link"]
+        assert (link["source_copy"], link["source_version"]) == src_
+        assert link["attachment_sha256"] == sha256_hex(data)
+        with open(jobs[link["pro_job_id"]]["pdf_path"], "rb") as fh:
+            assert fh.read() == data
+        links[src_] = link["link_id"]
+    for src_ in links:                                               # repeats find their own link
+        assert send(store, pro, EDITOR, oid, 0, marked=mc, source=src_)["link"]["link_id"] == links[src_]
+    assert len(jobs) == 3
+
+
+def test_stale_retry_of_the_original_leaves_a_pending_marked_send_alone(store, mc, tmp_path):
+    oid = marked_order(store, mc, MARKED)
+    m = store.claim_pro_takeoff(EDITOR, oid, 0, source=(1, 1), source_data=MARKED)["link"]
+    o = store.claim_pro_takeoff(EDITOR, oid, 0)["link"]
+    retry = store.claim_pro_takeoff(EDITOR, oid, 0, stale_after_s=0)["link"]   # the original's attempt crashed
+    assert {x["link_id"]: x["status"] for x in store.pro_links(oid)} == {
+        m["link_id"]: "pending", o["link_id"]: "failed", retry["link_id"]: "pending"}
+    [ev] = [e for e in store.audit(oid) if e["action"] == "pro_takeoff_failed"]
+    assert ev["details"]["link_id"] == o["link_id"] and ev["details"]["source_copy"] is None
+    done = store.finish_pro_takeoff(EDITOR, m["link_id"], pro_job_id="job_marked",
+                                    pro_input_sha256=sha256_hex(MARKED))
+    assert done["status"] == "linked"
 
 
 def test_tampered_marked_file_is_refused(store, mc, tmp_path):
@@ -416,10 +456,10 @@ def _env(**extra):
                 CNSTRUCT_FRONTDESK_APPROVER_IDS="admin_d", CNSTRUCT_FRONTDESK_EDITOR_IDS="user_b", **extra)
 
 
-def _intake(c, who="admin_d"):
+def _intake(c, who="admin_d", rfq=RFQ):
     from tests.pro_auth_support import bearer
     r = c.post(f"{BASE}/email", headers=bearer(who),
-               files={"file": ("rfq.eml", RFQ, "message/rfc822")})
+               files={"file": ("rfq.eml", rfq, "message/rfc822")})
     assert r.status_code == 200, r.text
     return r.json()["order_id"]
 
@@ -530,15 +570,25 @@ def test_http_send_marked_copy(monkeypatch, tmp_path):
         again = c.post(f"{url}?copy=1&version=1", headers=bearer("admin_d"))
         assert again.status_code == 200 and again.json()["existing"] is True
         assert again.json()["link"]["link_id"] == link["link_id"] and len(c.enqueued) == 2
+        # the route passes copy and version through unswapped: (1, 2) and (2, 1) differ
+        _save_marked(c, oid, MARKED_2, base=1)                       # copy 1 v2
+        assert _save_marked(c, oid, MARKED_3, base=1)["copy"] == 2   # copy 2 v1 (conflict copy)
+        for copy_, version_, data in ((1, 2, MARKED_2), (2, 1, MARKED_3)):
+            x = c.post(f"{url}?copy={copy_}&version={version_}", headers=bearer("user_b")).json()["link"]
+            assert (x["source_copy"], x["source_version"]) == (copy_, version_)
+            assert x["attachment_sha256"] == sha256_hex(data)
         lst = c.get(f"{BASE}/{oid}/pro-takeoffs", headers=bearer("admin_d")).json()["links"]
-        assert [(x["source_copy"], x["source_version"]) for x in lst] == [(None, None), (1, 1)]
+        assert [(x["source_copy"], x["source_version"]) for x in lst] == [
+            (None, None), (1, 1), (1, 2), (2, 1)]
         assert c.get(f"{BASE}/{oid}/attachments/0", headers=bearer("admin_d")).content == PDF
 
 
-def test_http_original_and_marked_in_the_same_second_get_separate_jobs(monkeypatch, tmp_path):
+@pytest.mark.parametrize("att_name", ["S-1 cages.pdf", "plans/S-1 cages.pdf"])
+def test_http_original_and_marked_in_the_same_second_get_separate_jobs(monkeypatch, tmp_path, att_name):
     """PRO names a job after its upload second and the file name: a marked
     copy is uploaded under its own name, so sending both in one second can
-    neither collide nor overwrite the original job's input file."""
+    neither collide nor overwrite the original job's input file. A "/" in the
+    attachment's name (PRO keeps only the part after it) must not undo that."""
     import datetime as dt
 
     from src import cnstruct_api
@@ -551,7 +601,9 @@ def test_http_original_and_marked_in_the_same_second_get_separate_jobs(monkeypat
 
     _markup_on(monkeypatch)
     with secured_client(monkeypatch, tmp_path, **_env()) as c:
-        oid = _intake(c)
+        oid = _intake(c, rfq=eml([(att_name, "application/pdf", PDF)]))
+        assert c.get(f"{BASE}/{oid}/sources", headers=bearer("admin_d")).json()[
+            "sources"][0]["attachments"][0]["filename"] == att_name        # stored as sent
         _save_marked(c, oid, MARKED)
         monkeypatch.setattr(cnstruct_api, "datetime", FrozenSecond)
         url = f"{BASE}/{oid}/attachments/0/pro-takeoff"
@@ -562,7 +614,7 @@ def test_http_original_and_marked_in_the_same_second_get_separate_jobs(monkeypat
         mj = c.store.get_job(m.json()["link"]["pro_job_id"])
         assert oj["job_id"] != mj["job_id"]
         assert oj["filename"] == "S-1_cages.pdf"                      # the original's name, as before
-        assert mj["filename"] == "Marked_copy_1_v1_-_S-1_cages.pdf"
+        assert mj["filename"] == "Marked_copy_1_v2_-_S-1_cages.pdf"
         with open(oj["pdf_path"], "rb") as fh:
             assert fh.read() == PDF
         with open(mj["pdf_path"], "rb") as fh:

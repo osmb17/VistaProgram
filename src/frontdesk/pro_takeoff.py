@@ -29,7 +29,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from .marked_copies import MarkedCopyStore
@@ -67,8 +67,12 @@ def _pdf_name(filename: Optional[str], index: int, source: Optional[Tuple[int, i
         # of the file name's stem, and writes the input file into that job's folder.
         # The marked copy's own name goes in front, so the original and each
         # marked version sent in the same second never share a PRO job id
-        # (which would overwrite the earlier job's input file).
-        name = f"Marked copy {source[0]} v{source[1]} - {name}"
+        # (which would overwrite the earlier job's input file). PRO keeps only
+        # the part after the last "/", so the prefix goes before the basename.
+        # The version is shown in the app's numbering (stored version k = k+1;
+        # 1 is the original); the API, link rows and audit keep storage numbers.
+        base = PurePosixPath(name).name or f"attachment-{index}.pdf"
+        name = f"Marked copy {source[0]} v{source[1] + 1} - {base}"
     return name
 
 
