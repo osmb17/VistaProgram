@@ -7,6 +7,10 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+# Same as src.llm_claude.DEFAULT_PRO_MODEL (tests/test_retired_models.py keeps them
+# equal); a literal here so the CLI does not import the API client at load time.
+DEFAULT_MODEL = "claude-opus-5-5"
+
 
 MIN_PYTHON = (3, 11)
 
@@ -265,7 +269,7 @@ def main():
     rp.add_argument("--job-id", required=True)
     rp.add_argument("--pages", default="")
     rp.add_argument("--dpi", type=int, default=300)
-    rp.add_argument("--model", default="claude-sonnet-4-5-20250929")
+    rp.add_argument("--model", default=DEFAULT_MODEL)
     rp.add_argument("--ocr", action="store_true")
     rp.add_argument("--trial-tag", default=None, help="Optional tag for tracking trial runs in audit.json")
 
@@ -273,7 +277,7 @@ def main():
     rg.add_argument("--gold-dir", required=True, help="Folder containing gold PDFs + pair_manifest.csv")
     rg.add_argument("--out", required=True, help="Output folder for regression reports")
     rg.add_argument("--manifest", default="", help="Optional manifest CSV path; defaults to <gold-dir>/pair_manifest.csv")
-    rg.add_argument("--model", default="claude-sonnet-4-5-20250929")
+    rg.add_argument("--model", default=DEFAULT_MODEL)
     rg.add_argument(
         "--pair-status",
         default="confirmed",
@@ -297,7 +301,7 @@ def main():
     wk.add_argument("--queue-name", default="cnstruct")
 
     pf = sub.add_parser("preflight", help="Check API key, DNS, and model reachability before a run")
-    pf.add_argument("--model", default="claude-sonnet-4-5-20250929", help="Model to test reachability for")
+    pf.add_argument("--model", default=DEFAULT_MODEL, help="Model to test reachability for")
 
     st = sub.add_parser("stitch", help="Combine multiple job output folders into one barlist HTML")
     st.add_argument("--jobs", nargs="+", required=True, help="Two or more job output directories to combine")

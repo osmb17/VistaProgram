@@ -8,7 +8,7 @@
 set -e
 
 TAG="${1:-$(date +%b%d | tr '[:upper:]' '[:lower:]')}"
-MODEL="claude-sonnet-4-5-20250929"
+MODEL="claude-sonnet-5-5"
 RETRIES=2
 BACKOFF=3.0
 PROMPT_PROFILE="${VISTA_PROMPT_PROFILE:-stable}"

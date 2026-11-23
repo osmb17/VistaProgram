@@ -30,7 +30,8 @@ def extractor(tmp_path, monkeypatch):
     monkeypatch.setenv("VISTA_LLM_EXACT_CACHE", "1")
     monkeypatch.setenv("VISTA_DEBUG_SAVE_IMAGES", "1")
 
-    ex = ClaudeExtractor(debug_dir=tmp_path / "debug")
+    # A model that takes temperature, so request.json records 0.0 and the exact max_tokens.
+    ex = ClaudeExtractor(model="claude-sonnet-4-6", debug_dir=tmp_path / "debug")
 
     def _fake_invoke(*, prompt, image_b64, media_type, max_tokens, context, slug):
         return {
@@ -186,7 +187,8 @@ def test_image_saving_can_be_disabled_but_metadata_survives(tmp_path, monkeypatc
     monkeypatch.setenv("VISTA_LLM_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("VISTA_DEBUG_SAVE_IMAGES", "0")
 
-    ex = ClaudeExtractor(debug_dir=tmp_path / "debug")
+    # A model that takes temperature, so request.json records 0.0 and the exact max_tokens.
+    ex = ClaudeExtractor(model="claude-sonnet-4-6", debug_dir=tmp_path / "debug")
     monkeypatch.setattr(ex, "_invoke_model", lambda **kw: {
         "text": "{}", "input_tokens": 1, "output_tokens": 1, "stop_reason": "end_turn"})
     ex._call("P", _img(), max_tokens=100, context="unit:noimg")

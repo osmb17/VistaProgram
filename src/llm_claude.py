@@ -253,9 +253,9 @@ def _try_extract_first_json_object(text: str) -> Optional[Dict[str, Any]]:
 
 
 # Models that reject any non-default sampling parameter (temperature/top_p/top_k)
-# with a 400. Anthropic: "Claude Opus 4.7 and later models, including Claude
-# Opus 5.5". Matched by prefix so dated/undated IDs of the same model agree.
-_NO_SAMPLING_PARAM_MODEL_PREFIXES = ("claude-opus-4-7", "claude-opus-5")
+# with a 400: Claude Opus 4.7 and later (Opus 5.5) and the Sonnet 5 line (Sonnet
+# 5.5). Matched by prefix so dated/undated IDs of the same model agree.
+_NO_SAMPLING_PARAM_MODEL_PREFIXES = ("claude-opus-4-7", "claude-opus-5", "claude-sonnet-5")
 
 
 def accepts_temperature(model: Optional[str]) -> bool:
@@ -270,17 +270,30 @@ def sampling_kwargs(model: Optional[str]) -> Dict[str, Any]:
 
 
 # Model for NEW CNStruct PRO jobs (API upload default and the fallback for any
-# job row without a stored model). Library/CLI defaults below are unchanged.
+# job row without a stored model). Also the library/CLI default.
 # There is no automatic fallback to another model: a failed Opus call fails the
 # job with its error.
 DEFAULT_PRO_MODEL = "claude-opus-5-5"
+
+# Models Anthropic has retired: a call to one fails. Job rows may still name
+# them (history is kept); live_model() picks what a NEW call on such a row uses.
+RETIRED_MODELS = frozenset({
+    "claude-sonnet-4-5-20250929",   # retired 2026-11-30
+})
+
+
+def live_model(model: Optional[str]) -> str:
+    """``model`` when it can still be called, else DEFAULT_PRO_MODEL (blank too)."""
+    name = str(model or "").strip()
+    return DEFAULT_PRO_MODEL if not name or name in RETIRED_MODELS else name
 
 
 # Opus 5.x request shape, as validated live on G06/G07 (2026-10-13, benchmark
 # client opus55_high): effort "high" and a fixed thinking headroom added to each
 # call's max_tokens, so reasoning cannot truncate the JSON answer. 7000 (largest
 # pipeline call) + 14000 = 21000 stays under the SDK's non-streaming limit.
-# Applies ONLY to Opus 5.x; every other model's request is unchanged.
+# Applies to Opus 5.x and Sonnet 5.x (both think by default and reject
+# temperature); every other model's request is unchanged.
 OPUS5_THINKING_HEADROOM = 14000
 OPUS5_EFFORT = "high"
 
@@ -288,7 +301,7 @@ OPUS5_EFFORT = "high"
 def model_request_kwargs(model: Optional[str], max_tokens: int) -> Dict[str, Any]:
     """messages.create kwargs that depend on the model (max_tokens, sampling, effort)."""
     m = str(model or "").strip().lower()
-    if m.startswith("claude-opus-5"):
+    if m.startswith(("claude-opus-5", "claude-sonnet-5")):
         return {"max_tokens": int(max_tokens) + OPUS5_THINKING_HEADROOM,
                 "output_config": {"effort": OPUS5_EFFORT}}
     return {"max_tokens": int(max_tokens), **sampling_kwargs(model)}
@@ -378,7 +391,7 @@ class ClaudeExtractor:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "claude-sonnet-4-5-20250929",
+        model: str = DEFAULT_PRO_MODEL,
         debug_dir: Optional[Path] = None,
         token_budget: Optional[int] = None,
     ):
@@ -1411,7 +1424,7 @@ def make_extractor(
         logger.info("make_extractor: using GLM provider (Z.ai GLM-4.6V).")
         return GLMExtractor(debug_dir=debug_dir, token_budget=token_budget)
     return ClaudeExtractor(
-        model=model or "claude-sonnet-4-5-20250929",
+        model=model or DEFAULT_PRO_MODEL,
         debug_dir=debug_dir,
         token_budget=token_budget,
     )

@@ -13,6 +13,7 @@ import time
 import fitz  # PyMuPDF
 import pandas as pd
 
+from .llm_claude import DEFAULT_PRO_MODEL
 from .pipeline import run as run_pipeline
 
 logger = logging.getLogger(__name__)
@@ -471,7 +472,7 @@ def _read_dropped_noise_stats(case_out: Path) -> Dict[str, object]:
 def run_regression(
     gold_dir: Path,
     out_dir: Path,
-    model: str = "claude-sonnet-4-5-20250929",
+    model: str = DEFAULT_PRO_MODEL,
     manifest_csv: Optional[Path] = None,
     pair_statuses: Optional[Set[str]] = None,
     ocr: bool = False,

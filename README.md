@@ -55,7 +55,7 @@ Open **http://127.0.0.1:8080** in your browser.
 ```bash
 python -m src.cli web \
   --port 8080 \
-  --model claude-sonnet-4-5-20250929 \
+  --model claude-opus-5-5 \
   --dpi 300 \
   --out-root out/web_jobs
 ```
@@ -152,7 +152,7 @@ python -m src.cli regress \
   --gold-dir data/gold/clean_examples \
   --manifest data/gold/clean_examples/pair_manifest_simple.csv \
   --out out/regress_mar09_simple \
-  --model claude-sonnet-4-5-20250929
+  --model claude-opus-5-5
 
 # Extended examples (confirmed pairs only)
 python -m src.cli regress \

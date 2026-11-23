@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from .llm_claude import ClaudeExtractor, GLMExtractor
+from .llm_claude import DEFAULT_PRO_MODEL, ClaudeExtractor, GLMExtractor
 
 logger = logging.getLogger(__name__)
 
@@ -306,7 +306,7 @@ ExtractorFactory = Callable[..., ClaudeExtractor]
 
 
 def _anthropic(model: str, **kw) -> ClaudeExtractor:
-    return ClaudeExtractor(model=model or "claude-sonnet-4-5-20250929", **kw)
+    return ClaudeExtractor(model=model or DEFAULT_PRO_MODEL, **kw)
 
 
 def _glm(model: str, **kw) -> ClaudeExtractor:
