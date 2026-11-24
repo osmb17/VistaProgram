@@ -223,7 +223,10 @@ Each run:
    the next run asks for it again. A file already here is never fetched
    again or replaced.
 5. Re-verifies the copy: integrity, schema, attachment hashes, marked-copy
-   files, and counts and digests equal to the server's.
+   files, and counts and digests equal to the server's. A server on the
+   release before marked copies reports no marked-copy keys; that counts as
+   a match only while the copy holds no marked versions. So the pre-deploy
+   off-site copy can run from the new checkout.
 6. Runs a restore drill with the real `restore` command into a throwaway
    folder, which must match exactly.
 
@@ -353,6 +356,20 @@ check the files (`marked_files_missing`, `marked_files_mismatched`). See
 
 **Turn off:** unset `CNSTRUCT_FRONTDESK_MARKUP_ENABLED`; marked copies stay
 stored.
+
+**Rolling back.** Prefer turning Markup off over rolling back the release.
+- Until a marked copy is first sent to Takeoff, the release before marked
+  copies runs safely on the migrated database. It ignores the new columns and
+  tables.
+- After that, it still starts, because the per-source unique index keeps the
+  old name `fd_pro_links_active`, so that release's `CREATE UNIQUE INDEX IF
+  NOT EXISTS` does nothing. But it does not know link sources: an attachment's
+  marked-copy link reads as the original's link, and Send to Takeoff for that
+  original opens the marked copy's PRO job instead of making a new one. Its
+  backups also skip the marked files.
+- Rule: roll back only to a release that has marked copies. To go back past
+  it, restore the Front Desk backup taken before the deploy. Front Desk
+  changes made since that backup are lost.
 
 ## Front Desk roadmap (2026-11-12)
 

@@ -159,3 +159,34 @@ def test_a_damaged_local_marked_file_is_reported_and_never_replaced(tmp_path):
     assert rep["status"] == "failed" and rep["step"] == "local verify" and rep["local_healthy"] is False
     assert again.marked_gets() == [] and rep["marked_files_fetched"] == 0   # present: not fetched again
     assert local.read_bytes() == b"damaged on the local disk"               # never replaced or deleted
+
+
+class PreMarkupServer(LocalRemote):
+    """A server still on the release before marked copies: its backup report
+    has no marked-copy keys."""
+
+    def backup(self, db, dest):
+        return {k: v for k, v in super().backup(db, dest).items() if not k.startswith("marked_")}
+
+
+def test_a_server_from_before_marked_copies_still_verifies(tmp_path):
+    """The off-site copy taken just before the deploy runs this script against
+    a server that reports no marked-copy keys. With nothing marked in the
+    copy, that is a match, not a failed check."""
+    db = tmp_path / "server" / "frontdesk.db"
+    db.parent.mkdir()
+    _seed(db, 2)
+    rep = off.pull(PreMarkupServer(), remote_db=str(db), remote_dest=str(tmp_path / "server" / "bk"),
+                   dest=tmp_path / "offsite")
+    assert rep["status"] == "ok", rep
+    assert rep["local_vs_server_mismatch"] == [] and rep["restore_mismatch"] == []
+
+
+def test_marked_versions_a_server_does_not_report_still_fail_the_check(tmp_path):
+    """Missing keys count as a match only while the copy holds no marked
+    versions: marked rows the server's report does not vouch for fail."""
+    db, _, _ = _marked_server(tmp_path, MARKED)
+    rep = off.pull(PreMarkupServer(), remote_db=str(db), remote_dest=str(tmp_path / "server" / "bk"),
+                   dest=tmp_path / "offsite")
+    assert rep["status"] == "failed" and rep["step"] == "local verify", rep
+    assert set(rep["local_vs_server_mismatch"]) == {"marked_versions", "marked_versions_sha256"}

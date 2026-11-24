@@ -391,7 +391,7 @@ def test_a_database_from_before_marked_copies_still_verifies_backs_up_and_restor
         conn.executescript("""
             DROP TABLE fd_marked_versions;
             DROP TABLE fd_marked_copies;
-            DROP INDEX fd_pro_links_active_src;
+            DROP INDEX fd_pro_links_active;
             DROP TRIGGER fd_pro_links_final;
             ALTER TABLE fd_pro_links DROP COLUMN source_copy;
             ALTER TABLE fd_pro_links DROP COLUMN source_version;

@@ -58,6 +58,12 @@ OLD_LINKS_DDL = """
         BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
 """
 
+# What the release before marked copies runs on every start (the same DDL
+# with IF NOT EXISTS). A rollback to that release runs it on a migrated database.
+OLD_STARTUP_DDL = (OLD_LINKS_DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
+                   .replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ")
+                   .replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS "))
+
 
 def make_pre_markup_db(db):
     """A frontdesk.db as it was before marked copies: old fd_pro_links
@@ -69,10 +75,10 @@ def make_pre_markup_db(db):
     return db
 
 
-def link(c, link_id, copy=None, version=None, status="pending"):
+def link(c, link_id, copy=None, version=None, status="pending", order="o"):
     c.execute("INSERT INTO fd_pro_links(link_id,order_id,attachment_idx,attachment_sha256,status,"
               "requested_by,requested_at,source_copy,source_version) VALUES (?,?,?,?,?,?,?,?,?)",
-              (link_id, "o", 0, "h", status, "u", "t", copy, version))
+              (link_id, order, 0, "h", status, "u", "t", copy, version))
 
 
 @pytest.fixture
@@ -107,7 +113,9 @@ def test_old_database_gains_source_columns(tmp_path):
         cols = {r[1] for r in c.execute("PRAGMA table_info(fd_pro_links)")}
         idx = {r[1] for r in c.execute("PRAGMA index_list(fd_pro_links)")}
         assert {"source_copy", "source_version"} <= cols
-        assert "fd_pro_links_active_src" in idx and "fd_pro_links_active" not in idx
+        assert "fd_pro_links_active" in idx and "fd_pro_links_active_src" not in idx
+        sql = c.execute("SELECT sql FROM sqlite_master WHERE name='fd_pro_links_active'").fetchone()[0]
+        assert "source_copy" in sql                  # the old name now holds the per-source rule
         row = c.execute("SELECT link_id, status, source_copy, source_version FROM fd_pro_links").fetchall()
         assert row == [("pl_old", "linked", None, None)]
 
@@ -118,6 +126,35 @@ def test_old_and_fresh_databases_end_identical(tmp_path):
     FrontDeskStore(old)  # restarting is a no-op
     FrontDeskStore(tmp_path / "fresh.db")
     assert schema_state(old) == schema_state(tmp_path / "fresh.db")
+
+
+def test_a_rollback_to_the_previous_release_still_starts(tmp_path):
+    """With an original and a marked copy of one attachment both linked, the
+    previous release must still start. Its CREATE UNIQUE INDEX IF NOT EXISTS
+    fd_pro_links_active must find the per-source index under that name and do
+    nothing; under any other name it is built, fails on the two rows, and the
+    whole PRO API stops at startup."""
+    db = make_pre_markup_db(tmp_path / "frontdesk.db")     # pl_old: original of o1/0, linked
+    FrontDeskStore(db)
+    with sqlite3.connect(db) as c:
+        link(c, "pl_marked", 1, 1, status="linked", order="o1")
+        c.executescript(OLD_STARTUP_DDL)                     # the previous release starting
+        with pytest.raises(sqlite3.IntegrityError):          # still one active link per original
+            link(c, "pl_again", order="o1")
+
+
+def test_a_database_from_an_earlier_build_ends_like_a_fresh_one(tmp_path):
+    """Earlier builds of this change named the per-source index
+    fd_pro_links_active_src; such a database must end like a fresh one."""
+    db = tmp_path / "frontdesk.db"
+    FrontDeskStore(db)
+    with sqlite3.connect(db) as c:
+        sql = c.execute("SELECT sql FROM sqlite_master WHERE name='fd_pro_links_active'").fetchone()[0]
+        c.execute("DROP INDEX fd_pro_links_active")
+        c.execute(sql.replace("fd_pro_links_active", "fd_pro_links_active_src", 1))
+    FrontDeskStore(db)
+    FrontDeskStore(tmp_path / "fresh.db")
+    assert schema_state(db) == schema_state(tmp_path / "fresh.db")
 
 
 def test_migrated_freeze_trigger_covers_source_columns(tmp_path):

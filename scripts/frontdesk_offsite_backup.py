@@ -96,8 +96,19 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
+# The marked-copy keys' values when nothing is marked. A server still on the
+# release before marked copies reports no such keys; for a copy with no
+# marked versions that is the same fact, so the off-site copy taken just
+# before the deploy still verifies.
+_MARKED_NONE = {"marked_versions": 0, "marked_versions_sha256": fb._digest(())}
+
+
 def _mismatch(a: Dict[str, Any], b: Dict[str, Any]) -> list:
-    return [k for k in MATCH_KEYS if a.get(k) != b.get(k)]
+    """The MATCH_KEYS whose values differ between summary ``a`` (this side)
+    and ``b``. A marked-copy key that ``b`` lacks matches only while ``a``
+    holds nothing marked for it."""
+    return [k for k in MATCH_KEYS if a.get(k) != b.get(k)
+            and not (k not in b and k in _MARKED_NONE and a.get(k) == _MARKED_NONE[k])]
 
 
 def pull(remote: Remote, *, remote_db: str, remote_dest: str, dest: Path) -> Dict[str, Any]:

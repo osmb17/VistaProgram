@@ -350,13 +350,21 @@ class FrontDeskStore:
             # columns by ALTER, the old one-per-attachment index is replaced by
             # one per source, and the freeze trigger is rebuilt to cover them.
             # Fresh and old databases end in the same state.
+            # The per-source index keeps the OLD name: the release before marked
+            # copies runs CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active
+            # on start, which must stay a no-op, so a rollback still starts once
+            # an original and a marked copy of one attachment are both linked.
             link_cols = {r[1] for r in conn.execute("PRAGMA table_info(fd_pro_links)")}
             for col in ("source_copy", "source_version"):
                 if col not in link_cols:
                     conn.execute(f"ALTER TABLE fd_pro_links ADD COLUMN {col} INTEGER")
-            conn.execute("DROP INDEX IF EXISTS fd_pro_links_active")
+            idx = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' "
+                               "AND name='fd_pro_links_active'").fetchone()
+            if idx is not None and "source_copy" not in (idx[0] or ""):
+                conn.execute("DROP INDEX fd_pro_links_active")
+            conn.execute("DROP INDEX IF EXISTS fd_pro_links_active_src")  # earlier builds' name
             conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active_src ON fd_pro_links("
+                "CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active ON fd_pro_links("
                 "order_id, attachment_idx, IFNULL(source_copy,0), IFNULL(source_version,0)) "
                 "WHERE status IN ('pending','linked')")
             trg = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
@@ -850,7 +858,7 @@ class FrontDeskStore:
                     raise Conflict("The marked copy does not match its recorded SHA-256; not sent.")
             if data[:4] != b"%PDF":
                 raise FrontDeskError("Only PDF drawings can be sent to PRO Takeoff.")
-            # the same key as the unique index fd_pro_links_active_src: at most one row
+            # the same key as the unique index fd_pro_links_active: at most one row
             cur = c.execute("SELECT * FROM fd_pro_links WHERE order_id=? AND attachment_idx=? "
                             "AND IFNULL(source_copy,0)=? AND IFNULL(source_version,0)=? "
                             "AND status IN ('pending','linked')",
