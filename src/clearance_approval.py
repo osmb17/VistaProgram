@@ -40,9 +40,10 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .cage_engine import (COMPANY_STANDARD, SHOP_DEFAULT_TOKEN, _END_CLEARANCE_NAMES, _END_CLEARANCE_ROWS,
-                          _END_CLEARANCES, accepted_end_clearances, apply_accepted_clearance,
-                          fabrication_withheld, run_classic_engine)
+from .cage_engine import (COMPANY_STANDARD, OBSERVED, SHOP_DEFAULT_TOKEN, UNVERIFIED_DIMENSION_TOKEN, _BRACES,
+                          _END_CLEARANCE_NAMES, _END_CLEARANCE_ROWS, _END_CLEARANCES, _RINGS,
+                          accepted_end_clearances, apply_accepted_clearance, fabrication_withheld,
+                          run_classic_engine)
 from .derived_recalc import ESTIMATE_LABEL, _format_inches_with_step
 from .fabrication_gate import restriction, tokens_of
 
@@ -52,6 +53,25 @@ FAMILIES: Dict[str, str] = {"rule_cage_verticals": "Circular cage vertical bars"
 assert set(FAMILIES) == set(_END_CLEARANCE_ROWS)
 EXTENT_FIELD = {"rule_cage_verticals": "cage_depth_ft", "rule_rect_cage_longs": "cage_length_ft"}
 FIELD_NAMES = dict(_END_CLEARANCE_NAMES)
+
+# ── held values other than end clearances (owner, 2026-11-25) ─────────────────
+# A circular-cage spiral whose drawing prints finishing turns different from Vista's
+# convention, and rack braces whose legs / count are shop estimates, are held the same way.
+# Same decisions table, same reviewer, same fingerprint, same re-run: one release path.
+SPIRAL_FAMILY, BRACE_FAMILY = _RINGS, _BRACES
+HELD_FAMILIES: Dict[str, str] = {SPIRAL_FAMILY: "Circular cage spiral", BRACE_FAMILY: "Rack braces"}
+TURNS, BRACE_LEG, BRACE_COUNT = "spiral_end_turns", "brace_leg_in", "brace_count"
+HELD_FIELDS: Tuple[str, ...] = (TURNS, BRACE_LEG, BRACE_COUNT)
+FIELD_NAMES.update({TURNS: "finishing turns each end", BRACE_LEG: "brace leg", BRACE_COUNT: "brace count"})
+# kind: enter (type a value in range) | choose (one of the options) | confirm (the shown value only)
+FIELD_SPECS: Dict[str, Dict[str, Any]] = {
+    "top_clear_in": {"kind": "enter", "unit": "in", "min": 0.0, "max": 12.0},
+    "bot_clear_in": {"kind": "enter", "unit": "in", "min": 0.0, "max": 12.0},
+    TURNS: {"kind": "choose", "unit": "turns"},
+    BRACE_LEG: {"kind": "enter", "unit": "in", "min": 6.0, "max": 48.0},
+    BRACE_COUNT: {"kind": "confirm", "unit": "bars"},
+}
+APPROVED_VALUE_TOKEN = "value_approved"        # marks a released held row; NOT a restriction token
 ENGINE_DEFAULT_IN = 3.0
 # The range the cage engine accepts for an end clearance (param_solver_bridge).
 MIN_CLEAR_IN, MAX_CLEAR_IN = 0.0, 12.0
@@ -125,7 +145,8 @@ def _match_row(s: Dict[str, Any], bar: Dict[str, Any], rows: List[Dict[str, Any]
             and _cell(c, "StructureLabel") == str(s.get("structure_label") or "").strip()
             and _cell(c, "BarMark") == str(r.get("mark") or "").strip()
             and _cell(c, "BarSize") == str(r.get("size") or "").strip()
-            and _cell(c, "BarShape").lower() in ("straight", "str")]
+            and _cell(c, "BarShape").lower() in (("straight", "str") if _bar_shape(r) == "straight"
+                                                 else (_bar_shape(r),))]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -179,6 +200,79 @@ def validate_value(value: Any) -> float:
     return v
 
 
+def field_options(s: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
+    """The only values a reviewer may pick for a ``choose`` / ``confirm`` field.
+
+    Spiral turns: the count the drawing prints and the confirmed convention, each with its
+    source. Brace count: the count shown (confirm only; a different count needs a re-run).
+    """
+    pv = (s.get("provenance") or {}).get(field) or {}
+    if field == TURNS:
+        out: List[Dict[str, Any]] = []
+        printed = pv.get("printed") or {}
+        if printed.get("value") is not None:
+            v = float(printed["value"])
+            out.append({"value": v, "source": "drawing", "label": f"Drawing: {v:g} turns each end",
+                        "class": printed.get("class"), "evidence": printed.get("evidence")})
+        if pv.get("rule_id") and pv.get("value") is not None:
+            v = float(pv["value"])
+            if not any(abs(o["value"] - v) < 1e-9 for o in out):
+                out.append({"value": v, "source": "shop_convention", "rule_id": pv["rule_id"],
+                            "label": f"Vista standard ({pv['rule_id']}): {v:g} turns each end",
+                            "evidence": pv.get("evidence")})
+        return out
+    if field == BRACE_COUNT:
+        v = pv.get("value", (s.get("inputs") or {}).get(field))
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return [{"value": float(v), "source": "shop_default", "label": f"{float(v):g} braces (shown)"}]
+    return []
+
+
+def _open_default(pv: Dict[str, Any]) -> bool:
+    return (pv.get("class") == COMPANY_STANDARD or bool(pv.get("assumed"))) and not pv.get("accepted_by")
+
+
+def held_fields(s: Dict[str, Any], bar: Dict[str, Any]) -> List[str]:
+    """Held values (not end clearances) this engine bar waits on, in decision order."""
+    r = bar.get("row") or {}
+    family, prov = str(r.get("source_rule") or ""), s.get("provenance") or {}
+    if family == SPIRAL_FAMILY and r.get("shape") == "SPI":
+        t = prov.get(TURNS) or {}
+        if t.get("printed") and not t.get("accepted_by") and field_options(s, TURNS):
+            return [TURNS]
+        return []
+    if family == BRACE_FAMILY:
+        return [f for f in (BRACE_LEG, BRACE_COUNT) if _open_default(prov.get(f) or {})]
+    return []
+
+
+def decision_fields(s: Dict[str, Any], bar: Dict[str, Any]) -> List[str]:
+    """Every value a reviewer must decide before this bar's cut can be released."""
+    family = str((bar.get("row") or {}).get("source_rule") or "")
+    return (defaulted_fields(s) if family in FAMILIES else []) + held_fields(s, bar)
+
+
+def validate_field_value(state: Dict[str, Any], value: Any) -> float:
+    """The decided value in the field's own unit, or DecisionError. ``state`` is the field's
+    entry in the item the reviewer was shown (kind, range, options)."""
+    if state["field"] in END_FIELDS:
+        return validate_value(value)
+    name = FIELD_NAMES[state["field"]]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DecisionError(422, f"The {name} must be a number.")
+    v = float(value)
+    if math.isnan(v) or math.isinf(v):
+        raise DecisionError(422, f"The {name} must be a finite number.")
+    if state["kind"] in ("choose", "confirm"):
+        allowed = [float(o["value"]) for o in state.get("options") or []]
+        if not any(abs(v - a) < 1e-9 for a in allowed):
+            raise DecisionError(422, f"The {name} must be one of: " + ", ".join(f"{a:g}" for a in allowed) + ".")
+        return v
+    if not (float(state["min"]) <= v <= float(state["max"])):
+        raise DecisionError(422, f"The {name} must be between {state['min']:g} and {state['max']:g} {state['unit']}.")
+    return v
+
+
 def validate_reason(reason: Any) -> str:
     text = " ".join(str(reason or "").split())
     if len(text) < 3:
@@ -227,102 +321,216 @@ def defaulted_fields(s: Dict[str, Any]) -> List[str]:
             and not (prov.get(f) or {}).get("accepted_by")]
 
 
+def apply_held_value(field: str, a: Dict[str, Any], inputs: Dict[str, Any],
+                     provenance: Dict[str, Dict[str, Any]], assumptions: List[Dict[str, Any]]) -> None:
+    """Run a reviewer's decided value and record who decided what. The value's earlier record
+    (the drawing's printed count, the estimate it replaces) is kept on the provenance."""
+    v = float(a["value_in"])
+    old = copy.deepcopy(provenance.get(field) or {})
+    who = {"accepted_by": a["reviewer_id"], "accepted_at": a.get("decided_at"), "accepted_note": a.get("reason"),
+           "acceptance": "explicit_value", "decision_id": a.get("id")}
+    if field == TURNS:
+        printed = old.get("printed") or {}
+        convention = old.get("rule_id") and abs(float(old.get("value") or -1) - v) < 1e-9
+        if not convention and printed.get("value") is not None and abs(float(printed["value"]) - v) < 1e-9:
+            new = {"class": OBSERVED, "value": v, "value_origin": "drawing", "evidence": printed.get("evidence"),
+                   "printed": printed, "shop_rule_not_applied": old.get("rule_id")}
+        else:
+            new = {**old, "value": v}
+    else:
+        new = {**old, "value": v, "assumed": False, "original": {k: old.get(k) for k in ("value", "class",
+                                                                                     "value_origin")}}
+    provenance[field] = {**new, **who}
+    inputs[field] = int(round(v)) if field == BRACE_COUNT else v
+    for x in assumptions:
+        if x.get("field") == field:
+            x["value"] = v
+
+
+def _finished(row: Any, provenance: Dict[str, Any], assumptions: List[Dict[str, Any]]) -> Any:
+    """A spiral row as the solver ships it: the confirmed hook tails are part of its length
+    (src/spiral_finish.apply_hook_rule). Any other row is returned as the engine built it."""
+    if row is None or str(getattr(row, "shape", "")) != "SPI":
+        return row
+    from . import spiral_finish as _sf
+    return _sf.apply_hook_rule(row, {"assumptions": assumptions, "provenance": provenance})
+
+
 def recalculate(s: Dict[str, Any], bar: Dict[str, Any], family: str,
                 approvals: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    """Re-run the deterministic engine with the approved clearances.
+    """Re-run the deterministic engine with the approved values.
 
-    Returns {"length_in", "blockers": [...]}. ``length_in`` is None unless every check
+    Returns {"length_in", "row", "blockers": [...]}. ``length_in`` is None unless every check
     passes:
       * the stored calculation is reproduced exactly from the stored inputs first, so a
         stored row the engine would no longer produce is never built on;
-      * each defaulted clearance has an approval the engine's reviewer channel accepts
-        (a named value and a named person);
+      * each value this bar waits on has an approval (a named value and a named person);
       * the engine's own withholding rule, run on the stored provenance with only the
-        approved clearances changed, has nothing left to withhold;
-      * size and quantity are unchanged and the bar has a positive length.
+        approved values changed, has nothing left to withhold;
+      * size and quantity are unchanged, no other bar of the cage changes, and the bar has a
+        positive length.
     """
     blockers: List[str] = []
     stored = bar.get("row") or {}
     inputs = dict(s.get("inputs") or {})
     try:
         base_rows = _engine_rows(inputs, family)
-        base = _one(base_rows, family, stored.get("mark"))
+        base = _finished(_one(base_rows, family, stored.get("mark")),
+                         copy.deepcopy(s.get("provenance") or {}), copy.deepcopy(bar.get("assumptions") or []))
     except Exception as exc:                      # the engine refuses the stored inputs
-        return {"length_in": None, "blockers": [f"the engine no longer accepts the stored inputs ({exc})"]}
+        return {"length_in": None, "row": None, "blockers": [f"the engine no longer accepts the stored inputs ({exc})"]}
     if base is None or stored.get("length_in") is None or \
             abs(float(base.length_in) - float(stored["length_in"])) > 1e-6 or \
             str(base.size) != str(stored.get("size")) or int(base.qty) != int(stored.get("qty") or -1):
-        return {"length_in": None, "blockers": ["the stored calculation could not be reproduced from the stored "
-                                                "inputs; re-run the job before approving"]}
+        return {"length_in": None, "row": None, "blockers": ["the stored calculation could not be reproduced from "
+                                                             "the stored inputs; re-run the job before approving"]}
 
-    fields = defaulted_fields(s)
+    fields = decision_fields(s, bar)
+    clear = [f for f in fields if f in END_FIELDS]
     accepted = accepted_end_clearances({"_accepted": {
         f: {"value": a.get("value_in"), "accepted_by": a.get("reviewer_id"), "note": a.get("reason"),
-            "accepted_at": a.get("decided_at")} for f, a in approvals.items() if f in fields}})
+            "accepted_at": a.get("decided_at")} for f, a in approvals.items() if f in clear}})
     for f in fields:
-        if f not in accepted:
+        if (f in clear and f not in accepted) or (f not in clear and f not in approvals):
             blockers.append(f"{FIELD_NAMES[f]} has no approval in force")
     if blockers:
-        return {"length_in": None, "blockers": blockers}
+        return {"length_in": None, "row": None, "blockers": blockers}
+
+    for f in fields:
+        if f not in clear:          # never run a value the reviewer could not have picked
+            try:
+                validate_field_value(_held_state(s, f), approvals[f].get("value_in"))
+            except DecisionError as exc:
+                blockers.append(f"{FIELD_NAMES[f]}: the recorded value is not allowed ({exc.detail})")
+    if blockers:
+        return {"length_in": None, "row": None, "blockers": blockers}
 
     provenance = copy.deepcopy(s.get("provenance") or {})
-    assumptions = [a for a in copy.deepcopy(bar.get("assumptions") or []) if a.get("field") not in fields]
-    for f in fields:
+    assumptions = [a for a in copy.deepcopy(bar.get("assumptions") or []) if a.get("field") not in clear]
+    for f in clear:
         apply_accepted_clearance(f, accepted[f], inputs, provenance, assumptions, (family,))
+    for f in fields:
+        if f not in clear:
+            apply_held_value(f, approvals[f], inputs, provenance, assumptions)
     try:
         after = _engine_rows(inputs, family)
-        row = _one(after, family, stored.get("mark"))
+        row = _finished(_one(after, family, stored.get("mark")), provenance, assumptions)
     except Exception as exc:
-        return {"length_in": None, "blockers": [f"the engine refuses the approved value ({exc})"]}
-    # The clearances also set the run the rings / ties / spiral are spaced along. Only this
+        return {"length_in": None, "row": None, "blockers": [f"the engine refuses the approved value ({exc})"]}
+    # A clearance also sets the run the rings / ties / spiral are spaced along. Only this
     # family's row is re-issued here, so if the approved value changes ANY other bar of the
     # cage, releasing this cut would ship a cage whose rows disagree with each other.
     changed = _other_rows_changed(base_rows, after, family)
     if changed:
-        return {"length_in": None, "blockers": [
-            "the approved clearance also changes other bars of this cage (" + ", ".join(changed) + "), which "
-            "were calculated with the engine default; the job must be re-run with this clearance before any "
-            "of its cuts is released"]}
+        return {"length_in": None, "row": None, "blockers": [
+            "the approved value also changes other bars of this cage (" + ", ".join(changed) + "), which "
+            "were calculated with the earlier value; the job must be re-run with it before any of its cuts is "
+            "released"]}
     if row is None:
-        return {"length_in": None, "blockers": ["the engine did not produce this bar with the approved value"]}
+        return {"length_in": None, "row": None, "blockers": ["the engine did not produce this bar with the approved value"]}
     if str(row.size) != str(stored.get("size")) or int(row.qty) != int(stored.get("qty") or -1):
         blockers.append("bar size or quantity changed with the approved value")
     if not (float(row.length_in) > 0):
-        blockers.append("the approved clearances leave no bar length")
+        blockers.append("the approved values leave no bar length")
     still = fabrication_withheld(row, provenance, assumptions)
     if still:
         blockers.append(f"{still.get('token')}: {still.get('why')}")
-    return {"length_in": None if blockers else float(row.length_in), "blockers": blockers}
+    summary = None
+    if str(row.shape) == "SPI" and not blockers:
+        from . import spiral_finish as _sf
+        summary = _sf.describe(row, {"provenance": provenance, "assumptions": assumptions})
+    return {"length_in": None if blockers else float(row.length_in), "row": None if blockers else row,
+            "spiral": summary, "blockers": blockers}
+
 
 
 # ── review reason ────────────────────────────────────────────────────────────
 
 _BLANK_CUT_WORDS = ("missing_or_bad_cut_length", "zero_length")
+_HOLD_TOKENS = (SHOP_DEFAULT_TOKEN, UNVERIFIED_DIMENSION_TOKEN)
 
 
-def approved_reason(reason: str, approvals: Dict[str, Dict[str, Any]]) -> str:
-    """The row's review reason once its clearances are approved: the clearance withholding
-    clause and the estimate label go, each approved clearance says who approved what, and
-    EVERYTHING ELSE the pipeline wrote stays, so any other restriction still restricts."""
+def _strip_resolved(reason: str, fields: List[str], held_row: bool) -> List[str]:
+    """The review reason's clauses without the holds these fields resolve. Everything else the
+    pipeline wrote stays, so any other restriction still restricts."""
     out: List[str] = []
+    held = [f for f in fields if f in HELD_FIELDS]
     for clause in [c.strip() for c in str(reason or "").split(" | ") if c.strip()]:
         if clause.startswith(ESTIMATE_LABEL):
             continue
-        head = clause.split(f"{SHOP_DEFAULT_TOKEN}:", 1)
-        if len(head) == 2 and "clearance" in head[1] and "not stated on the drawing" in head[1]:
-            keep = " ".join(w for w in head[0].split() if w not in _BLANK_CUT_WORDS)
-            if keep:
-                out.append(keep)
+        if any(clause.startswith(f"company_standard: {f}") for f in fields):
             continue
-        field = next((f for f in approvals if clause.startswith(f"company_standard: {f}")), None)
-        if field:
+        dropped = False
+        for tok in _HOLD_TOKENS:
+            head = clause.split(f"{tok}:", 1)
+            if len(head) != 2:
+                continue
+            body = head[1].strip()
+            clearance_hold = tok == SHOP_DEFAULT_TOKEN and "clearance" in body and "not stated on the drawing" in body \
+                and any(f in END_FIELDS for f in fields)
+            if clearance_hold or any(body.startswith(f) for f in held):
+                keep = " ".join(w for w in head[0].split() if w not in _BLANK_CUT_WORDS)
+                if keep:
+                    out.append(keep)
+                dropped = True
+                break
+        if dropped:
             continue
+        if held_row and TURNS in held and clause.startswith(("spiral finish", "engine: spiral length",
+                                                              "unresolved: spiral_end_hook")):
+            continue                     # restated below from the recalculated spiral (hook tails included)
         out.append(clause)
+    return out
+
+
+def _fmt(v: Optional[float]) -> str:
+    return _format_inches_with_step(float(v), step_in=0.25) if v is not None else ""
+
+
+def _held_line(field: str, a: Dict[str, Any], s: Dict[str, Any]) -> str:
+    v = float(a["value_in"])
+    pv = (s.get("provenance") or {}).get(field) or {}
+    who = f"approved by {a['reviewer_id']} at {a['decided_at']} (decision #{a['id']})"
+    if field == TURNS:
+        printed = (pv.get("printed") or {}).get("value")
+        convention = pv.get("rule_id") and abs(float(pv.get("value") or -1) - v) < 1e-9
+        src = (f"Vista standard {pv['rule_id']}; the drawing prints {float(printed):g}" if convention and printed is not None
+               else f"Vista standard {pv.get('rule_id')}" if convention else "the drawing")
+        return f"{APPROVED_VALUE_TOKEN}: {FIELD_NAMES[field]} {v:g} ({src}); {who}"
+    if field == BRACE_LEG:
+        return (f"{APPROVED_VALUE_TOKEN}: brace leg {v:g}\" (was {float(pv.get('value') or 0):g}\", "
+                f"{pv.get('value_origin') or pv.get('class')}); {who}")
+    return f"{APPROVED_VALUE_TOKEN}: {FIELD_NAMES[field]} {v:g} (shop default confirmed for this job); {who}"
+
+
+def approved_reason(reason: str, approvals: Dict[str, Dict[str, Any]], s: Optional[Dict[str, Any]] = None,
+                    calc: Optional[Dict[str, Any]] = None) -> str:
+    """The row's review reason once its held values are approved: the holds they resolve and
+    the estimate label go, each approval says who approved what, and EVERYTHING ELSE the
+    pipeline wrote stays, so any other restriction still restricts."""
+    fields = list(approvals)
+    out = _strip_resolved(reason, fields, held_row=True)
     for f in END_FIELDS:
         a = approvals.get(f)
         if a:
             out.append(f"{APPROVED_TOKEN}: {FIELD_NAMES[f]} {float(a['value_in']):g}\" is not on the drawing; "
                        f"approved by {a['reviewer_id']} at {a['decided_at']} (decision #{a['id']})")
+    for f in HELD_FIELDS:
+        a = approvals.get(f)
+        if a:
+            out.append(_held_line(f, a, s or {}))
+    sp = (calc or {}).get("spiral")
+    if sp and TURNS in approvals:
+        h = sp["hook"]
+        line = (f"spiral finish recalculated: {sp['total_turns']} turns ({sp['active_turns']:.2f} active + "
+                f"{sp['finishing_turns_each_end']['value']:g} finishing each end) x pi x {_fmt(sp['od_in'])} OD = "
+                f"{_fmt(sp['body_length_in'])}")
+        if h.get("tail_in") is not None:
+            line += (f"; end hooks {h.get('angle_deg') or ''} deg: tail {h['tail_in']:g}\" each end from shop rule "
+                     f"{h.get('rule_id')} = {_fmt(sp['length_with_hooks_in'])}")
+        out.append(line)
+    if calc and calc.get("row") is not None and getattr(calc["row"], "review_flag", None) and TURNS in approvals:
+        out.append(f"engine: {calc['row'].review_flag}")
     return " | ".join(out)
 
 
@@ -339,45 +547,69 @@ def _dimension(s: Dict[str, Any], field: str) -> Dict[str, Any]:
             "source_ref": pv.get("source_ref") or pv.get("evidence")}
 
 
+def _held_state(s: Dict[str, Any], field: str) -> Dict[str, Any]:
+    pv = (s.get("provenance") or {}).get(field) or {}
+    spec = FIELD_SPECS[field]
+    out = {**_dimension(s, field), "label": FIELD_NAMES[field].capitalize(), "kind": spec["kind"],
+           "unit": spec["unit"], "value_origin": pv.get("value_origin"), "rule_id": pv.get("rule_id"),
+           "why": pv.get("evidence"), "options": field_options(s, field)}
+    if spec["kind"] == "enter":
+        out.update(min=spec["min"], max=spec["max"])
+    if field == TURNS and pv.get("printed"):
+        out["printed"] = pv["printed"]
+    return out
+
+
+def _bar_shape(r: Dict[str, Any]) -> str:
+    return {"Str": "straight", "U": "u_bar", "SPI": "spiral", "Rng": "ring", "Rect": "closed_tie"}.get(
+        str(r.get("shape") or ""), str(r.get("shape") or "").lower())
+
+
 def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: List[Dict[str, Any]],
                   overrides: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """Every vertical / longitudinal family whose cut rests on a defaulted end clearance.
+    """Every engine bar whose cut waits on a reviewer's value: a defaulted end clearance
+    (vertical / longitudinal), the spiral's finishing turns, or rack-brace legs / count.
 
     ``rows`` are the pipeline's own barlist rows (no overrides, no patches). Each item
-    carries the evidence a reviewer needs, the state of each missing clearance, and the
-    outcome: the released length, or exactly what still withholds the cut.
+    carries the evidence a reviewer needs, the state of each value, and the outcome: the
+    released length, or exactly what still withholds the cut.
     """
     revision = drawing_revision(job)
     heads = latest_decisions(decisions)
     revised = {int(o["row_idx"]) for o in overrides or [] if o.get("field") == "Length"}
     items: List[Dict[str, Any]] = []
     for s in load_structures(job.get("out_dir")):
-        missing = defaulted_fields(s)
-        if not missing:
-            continue
         key = structure_key(s)
         for bar in s.get("bars") or []:
             r = bar.get("row") or {}
             family = str(r.get("source_rule") or "")
-            if family not in FAMILIES:
+            missing = decision_fields(s, bar)
+            if not missing:
                 continue
+            clearance_family = family in FAMILIES
             idx = _match_row(s, bar, rows)
             row = rows[idx] if idx is not None else {}
             reason = _cell(row, "NeedsReviewReason")
             fp = fingerprint(str(job.get("job_id")), s, family, reason, revision)
             states, effective = [], {}
-            for f in END_FIELDS:
-                dim = _dimension(s, f)
+            shown = list(END_FIELDS) + [f for f in missing if f not in END_FIELDS] if clearance_family else missing
+            for f in shown:
+                dim = _dimension(s, f) if f in END_FIELDS else _held_state(s, f)
+                if f in END_FIELDS:
+                    dim.update(label=FIELD_NAMES[f].capitalize(), kind="enter", unit="in",
+                               min=MIN_CLEAR_IN, max=MAX_CLEAR_IN)
                 if f in missing:
                     head = heads.get((key, family, f))
                     st = field_state(head, fp)
                     if st == "approved":
                         effective[f] = head
-                    dim.update({"needs_approval": True, "state": st, "engine_default_in": ENGINE_DEFAULT_IN,
+                    dim.update({"needs_approval": True, "state": st,
                                 "head_id": int(head["id"]) if head else None,
                                 "approved_value_in": head["value_in"] if st == "approved" else None,
                                 "decided_by": head["reviewer_id"] if head else None,
                                 "decided_at": head["decided_at"] if head else None})
+                    if f in END_FIELDS:
+                        dim["engine_default_in"] = ENGINE_DEFAULT_IN
                 else:
                     dim.update({"needs_approval": False, "state": "stated"})
                 states.append(dim)
@@ -388,48 +620,46 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
             if revision is None:
                 blockers.append("the job's drawing file is not available, so a decision cannot be tied to a revision")
             if idx in revised:
-                blockers.append("this row has a revised length; a clearance approval does not apply to it")
+                blockers.append("this row has a revised length; an approval does not apply to it")
             stored_w = bar.get("fabrication_withheld") or {}
-            if stored_w and not (stored_w.get("token") == SHOP_DEFAULT_TOKEN
-                                 and set(stored_w.get("fields") or [stored_w.get("field")]) <= set(END_FIELDS)):
+            if stored_w and not (stored_w.get("token") in _HOLD_TOKENS
+                                 and set(stored_w.get("fields") or [stored_w.get("field")]) <= set(missing)):
                 blockers.append(f"{stored_w.get('token')}: {stored_w.get('why')}")
-            length_in = None
+            length_in, calc = None, None
             if len(effective) == len(missing) and not blockers:
                 calc = recalculate(s, bar, family, effective)
                 blockers += calc["blockers"]
                 if not blockers:
-                    left = restriction(approved_reason(reason, effective))
+                    left = restriction(approved_reason(reason, effective, s, calc))
                     if left:
                         blockers += [f"{t}: this row is also restricted for another reason" for t in left["tokens"]]
                     else:
                         length_in = calc["length_in"]
             else:
                 blockers += [f"{FIELD_NAMES[f]} has no approval in force" for f in missing if f not in effective]
-            other = sorted(set(tokens_of(reason)) & set((restriction(reason) or {}).get("tokens", []))
-                           - {SHOP_DEFAULT_TOKEN})
+            other = sorted(set((restriction(" | ".join(_strip_resolved(reason, missing, False))) or {})
+                               .get("tokens", [])))
             items.append({
                 "structure_key": key, "structure_ref": s.get("structure_ref"),
                 "structure_label": s.get("structure_label"), "page_number": s.get("page_number"),
-                "family": family, "family_label": FAMILIES[family],
+                "family": family, "family_label": FAMILIES.get(family) or HELD_FAMILIES[family],
                 "row_idx": idx,
                 "bar": {"mark": r.get("mark"), "size": r.get("size"), "quantity": r.get("qty"),
-                        "shape": "straight"},
-                "estimated_length": _format_inches_with_step(float(r["length_in"]), step_in=0.25)
-                if r.get("length_in") is not None else None,
-                "extent": _dimension(s, EXTENT_FIELD[family]),
+                        "shape": _bar_shape(r)},
+                "estimated_length": _fmt(r.get("length_in")) or None,
+                "extent": _dimension(s, EXTENT_FIELD[family]) if clearance_family else None,
                 "clearances": states,
                 "evidence": {"text": _cell(row, "EvidenceText") or None, "bbox": _cell(row, "BBox") or None,
                              "page": s.get("page_number"), "review_reasons": bar.get("review_reasons") or []},
                 "other_restrictions": other,
                 "calc_fingerprint": fp, "drawing_revision": revision,
                 "outcome": {"released": length_in is not None,
-                            "cut_length": _format_inches_with_step(length_in, step_in=0.25)
-                            if length_in is not None else None,
+                            "cut_length": _fmt(length_in) or None,
                             "cut_length_in": length_in, "blockers": blockers},
                 "approvals_in_force": {f: {k: a[k] for k in ("id", "value_in", "reviewer_id", "reviewer_kind",
                                                                  "decided_at", "reason")}
                                        for f, a in effective.items()},
-                "_effective": effective, "_reason": reason,
+                "_effective": effective, "_reason": reason, "_structure": s, "_calc": calc,
             })
     return items
 
@@ -442,10 +672,21 @@ def row_patches(items: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
         if not it["outcome"]["released"] or it["row_idx"] is None:
             continue
         cut = it["outcome"]["cut_length"]
-        patch = {c: cut for c in _LENGTH_COLUMNS}
-        patch["NeedsReviewReason"] = approved_reason(it["_reason"], it["_effective"])
+        reason = approved_reason(it["_reason"], it["_effective"], it.get("_structure"), it.get("_calc"))
+        if it["family"] in FAMILIES:                       # straight bar: every length column restates the cut
+            patch = {c: cut for c in _LENGTH_COLUMNS}
+        else:                                              # bent / spiral: the legs are the engine's, recalculated
+            patch = {c: cut for c in _LENGTH_COLUMNS if c != "DimB"}
+            row = (it.get("_calc") or {}).get("row")
+            if row is not None:
+                for col, leg in (("DimA", "leg_a_in"), ("DimB", "leg_b_in"), ("DimC", "leg_c_in"), ("DimG", "leg_g_in")):
+                    patch[col] = _fmt(getattr(row, leg, None))
+                if getattr(row, "notes", None):
+                    patch["Description"] = str(row.notes)
+        patch["NeedsReviewReason"] = reason
         out[int(it["row_idx"])] = patch
     return out
+
 
 
 def public_item(item: Dict[str, Any]) -> Dict[str, Any]:

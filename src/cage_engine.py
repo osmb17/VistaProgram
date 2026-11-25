@@ -928,6 +928,8 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     pv = provenance.get(field) or {}
     if pv.get("class") != COMPANY_STANDARD and not pv.get("assumed"):
         return None                     # the drawing called for it
+    if pv.get("accepted_by"):
+        return None                     # an authorized reviewer accepted the shop practice for this job
     return {"token": SHOP_DEFAULT_TOKEN, "field": field,
             "why": f"{field} is a shop default, not on the drawing — cut length withheld until "
                    f"an estimator accepts the shop practice for this job"}

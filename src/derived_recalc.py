@@ -287,8 +287,9 @@ def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
     row DimB is a drawn leg and is served as usual.
     """
     if not _cut_length_withheld(row):
-        if "clearance_approved" in _cell(row, "NeedsReviewReason"):
-            # Released by an engineering clearance approval (src/clearance_approval.py):
+        if any(tok in _cell(row, "NeedsReviewReason") for tok in ("clearance_approved", "value_approved")):
+            # Released by a reviewer approval (src/clearance_approval.py: an end clearance,
+            # spiral finishing turns or rack-brace legs):
             # every length on the row is the engine's recalculation. A derived override
             # stored while the row was withheld must not replace it.
             return frozenset(set(CUT_LENGTH_FIELDS) | {"DimB"})

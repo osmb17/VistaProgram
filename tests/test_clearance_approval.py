@@ -136,7 +136,9 @@ def test_the_withheld_family_is_listed_with_its_evidence_default_and_estimate(ap
 
 def test_a_cage_with_both_clearances_on_the_drawing_has_nothing_to_approve(api):
     seed(api, "J1", _circ(top_clear=_D("3\" CLR")))
-    assert state(api, "J1")["items"] == [] and vert(api, "J1")["CutLengthFinal"] == "9-6"
+    # (its shop-default rack braces are their own held item: tests/test_held_value_release.py)
+    assert [i for i in state(api, "J1")["items"] if i["family"] in (VERTS, LONGS)] == []
+    assert vert(api, "J1")["CutLengthFinal"] == "9-6"
 
 
 # ── a proper approval ────────────────────────────────────────────────────────
