@@ -397,9 +397,12 @@ def recalculate(s: Dict[str, Any], bar: Dict[str, Any], family: str,
         return {"length_in": None, "row": None, "blockers": blockers}
 
     for f in fields:
-        if f not in clear:          # never run a value the reviewer could not have picked
+        if f in approvals:          # never run a value the reviewer could not have entered or picked
             try:
-                validate_field_value(_held_state(s, f), approvals[f].get("value_in"))
+                if f in clear:
+                    validate_value(approvals[f].get("value_in"))
+                else:
+                    validate_field_value(_held_state(s, f), approvals[f].get("value_in"))
             except DecisionError as exc:
                 blockers.append(f"{FIELD_NAMES[f]}: the recorded value is not allowed ({exc.detail})")
     if blockers:

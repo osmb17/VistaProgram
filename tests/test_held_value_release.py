@@ -302,3 +302,20 @@ def test_exports_follow_the_release_and_the_withdrawal(api):
     assert xrow["CutLengthFinal"] == "270-11" and not (xrow.get("Fabrication") or "")
     assert withdraw(api, "J1", SPIRAL, "spiral_end_turns").status_code == 200
     assert not spiral_csv()["CutLengthFinal"]
+
+
+def test_a_recorded_value_outside_the_allowed_range_never_runs(api):
+    """Defence in depth: even a decision written straight into the table is re-checked."""
+    import sqlite3
+    seed(api, "J1", g06())
+    assert decide(api, "J1", BRACES, "brace_count", 2.0).status_code == 200
+    it = item(api, "J1", BRACES)
+    with sqlite3.connect(api.store.db_path) as conn:
+        conn.execute(
+            "INSERT INTO clearance_approvals (job_id, structure_key, family, field, action, value_in, reason, "
+            "reviewer_id, reviewer_kind, decided_at, calc_fingerprint, drawing_revision, request_id) "
+            "VALUES ('J1', ?, ?, 'brace_leg_in', 'approve', 400.0, 'direct', ?, 'user', 't', ?, ?, 'direct-write-1')",
+            (it["structure_key"], BRACES, ADMIN, it["calc_fingerprint"], it["drawing_revision"]))
+    it = item(api, "J1", BRACES)
+    assert not it["outcome"]["released"] and any("not allowed" in b for b in it["outcome"]["blockers"])
+    assert held(row(api, "J1", "u_bar"))
