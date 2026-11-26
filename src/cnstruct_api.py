@@ -2821,7 +2821,8 @@ def create_app(
             "reviewer_id": reviewer["id"], "reviewer_kind": reviewer["kind"], "reviewer_email": reviewer["email"],
             "decided_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "calc_fingerprint": item["calc_fingerprint"], "drawing_revision": item["drawing_revision"],
-            "request_id": request_id}, payload.expected_head_id)
+            "request_id": request_id, "original_evidence": _clearance.evidence_snapshot(item, payload.field)},
+            payload.expected_head_id)
         return {**out, **_clearance_payload(job, request)}
 
     @app.post("/api/v1/jobs/{job_id}/clearance-approvals/revoke")

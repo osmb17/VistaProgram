@@ -212,7 +212,7 @@ def field_options(s: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
         printed = pv.get("printed") or {}
         if printed.get("value") is not None:
             v = float(printed["value"])
-            out.append({"value": v, "source": "drawing", "label": f"Drawing: {v:g} turns each end",
+            out.append({"value": v, "source": "drawing", "label": f"Drawing: {v:g} turn{'' if v == 1 else 's'} each end",
                         "class": printed.get("class"), "evidence": printed.get("evidence")})
         if pv.get("rule_id") and pv.get("value") is not None:
             v = float(pv["value"])
@@ -442,8 +442,16 @@ def recalculate(s: Dict[str, Any], bar: Dict[str, Any], family: str,
     if str(row.shape) == "SPI" and not blockers:
         from . import spiral_finish as _sf
         summary = _sf.describe(row, {"provenance": provenance, "assumptions": assumptions})
+    # The engine's notes as written for the stored row (raw, and as PRO showed them) and as the
+    # re-run writes them with the approved values: approved_reason swaps the one for the other.
+    from .cage_engine import pro_engine_note
+    stored_flag = str(stored.get("review_flag") or "")
+    stored_flags = [stored_flag, pro_engine_note(stored_flag, stored.get("source_rule") or family,
+                                                 stored.get("leg_a_in"), s.get("provenance") or {})]
+    rerun_flag = pro_engine_note(getattr(row, "review_flag", ""), getattr(row, "source_rule", family),
+                                 getattr(row, "leg_a_in", None), provenance)
     return {"length_in": None if blockers else float(row.length_in), "row": None if blockers else row,
-            "spiral": summary, "blockers": blockers}
+            "spiral": summary, "blockers": blockers, "stored_flags": stored_flags, "rerun_flag": rerun_flag}
 
 
 
@@ -532,9 +540,23 @@ def approved_reason(reason: str, approvals: Dict[str, Dict[str, Any]], s: Option
             line += (f"; end hooks {h.get('angle_deg') or ''} deg: tail {h['tail_in']:g}\" each end from shop rule "
                      f"{h.get('rule_id')} = {_fmt(sp['length_with_hooks_in'])}")
         out.append(line)
-    if calc and calc.get("row") is not None and getattr(calc["row"], "review_flag", None) and TURNS in approvals:
-        out.append(f"engine: {calc['row'].review_flag}")
+    rerun = (calc or {}).get("row")
+    if rerun is not None and any(f in HELD_FIELDS for f in approvals):
+        # The engine's own notes on this row were written for the stored values (the mill-stock
+        # length of a spiral body, the brace legs). The re-run with the approved values restates
+        # them, so the stored ones go and the re-run's stand: a released note never quotes a
+        # number the cut no longer has. A stored clause that carries a restriction is never
+        # dropped here.
+        stale = {c for flag in calc.get("stored_flags") or [] for c in _engine_clauses(flag) if not restriction(c)}
+        out = [c for c in out if c not in stale]
+        out += [c for c in _engine_clauses(calc.get("rerun_flag")) if c not in out]
     return " | ".join(out)
+
+
+def _engine_clauses(flag: Optional[str]) -> List[str]:
+    """The review-reason clauses an engine review flag becomes: "engine: " + flag, split on " | "."""
+    text = str(flag or "").strip()
+    return [c.strip() for c in f"engine: {text}".split(" | ") if c.strip()] if text else []
 
 
 # ── the review view ──────────────────────────────────────────────────────────
@@ -653,6 +675,7 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
                 "extent": _dimension(s, EXTENT_FIELD[family]) if clearance_family else None,
                 "clearances": states,
                 "evidence": {"text": _cell(row, "EvidenceText") or None, "bbox": _cell(row, "BBox") or None,
+                             "approximate": [] if _cell(row, "EvidenceText") else _candidate_texts(row),
                              "page": s.get("page_number"), "review_reasons": bar.get("review_reasons") or []},
                 "other_restrictions": other,
                 "calc_fingerprint": fp, "drawing_revision": revision,
@@ -665,6 +688,35 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
                 "_effective": effective, "_reason": reason, "_structure": s, "_calc": calc,
             })
     return items
+
+
+def _candidate_texts(row: Dict[str, Any], limit: int = 3) -> List[str]:
+    """Drawing texts the extraction recorded for a row it could not tie to one place
+    (SourceEvidenceJson), unique, in order. Shown to the reviewer as approximate evidence,
+    never as the row's own."""
+    try:
+        cands = json.loads(_cell(row, "SourceEvidenceJson") or "[]")
+    except (TypeError, ValueError):
+        return []
+    out: List[str] = []
+    for c in cands if isinstance(cands, list) else []:
+        text = str(c.get("text") or "").strip() if isinstance(c, dict) else ""
+        if text and text not in out:
+            out.append(text)
+    return out[:limit]
+
+
+def evidence_snapshot(item: Dict[str, Any], field: str) -> str:
+    """What the reviewer was shown for ``field`` when deciding, kept on the decision row: the
+    value and where it came from, the drawing's own statement, and the row's evidence. The
+    job's files can be re-run later; this record of the original evidence cannot change."""
+    dim = next((c for c in item.get("clearances") or [] if c.get("field") == field), {})
+    ev = item.get("evidence") or {}
+    snap = {k: dim.get(k) for k in ("value", "class", "source", "value_origin", "rule_id", "why",
+                                    "verbatim", "source_ref", "printed") if dim.get(k) not in (None, "", [])}
+    snap["row_evidence"] = {k: ev.get(k) for k in ("text", "bbox", "page", "approximate") if ev.get(k)}
+    snap["estimated_length"] = item.get("estimated_length")
+    return json.dumps(snap, sort_keys=True, default=str)
 
 
 def row_patches(items: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
