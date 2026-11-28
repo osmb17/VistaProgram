@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .replay import gauntlet_runs, load_jobs, replay_cached, replay_gauntlet
-from .score import drift, ready_set, score_job, totals
+from .score import cause_counts, drift, ready_set, score_job, totals
 
 SETS = ("jobs", "gauntlet")
 
@@ -97,6 +97,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(f"  {job:<10} {res['status'].get(job, '')} {dict(sorted(c.items()))}")
     for s in SETS:
         print(f"{s:<9} {_fmt(res['totals'][s])}")
+    cf = base / "causes.csv"
+    if cf.exists():
+        with cf.open(newline="") as fh:
+            print("causes:", cause_counts(res["lines"], list(csv.DictReader(fh))))
     misses = sorted(j for j, st in res["status"].items() if st == "CACHE_MISS")
     if misses:
         print("CACHE_MISS (not replayed, nothing paid):", ", ".join(misses))
@@ -122,6 +126,87 @@ def cmd_run(a: argparse.Namespace) -> int:
     return code
 
 
+def _run_dir(jobs: Dict[str, Any], base: Path, label: str, line: Dict[str, str]) -> Path:
+    if line["set"] == "jobs":
+        job = next(j for j in jobs.get("cached_jobs", []) if j["case"] == line["job"])
+        d = base / "runs" / label / line["job"]
+        return d if job.get("recording") else d / "vista_out"
+    return Path(jobs["gauntlet"]["run_all"]).parent / "runs" / label / line["job"]
+
+
+def _pdf_of(jobs: Dict[str, Any], line: Dict[str, str]) -> Optional[str]:
+    if line["set"] == "jobs":
+        return next((j["input"] for j in jobs.get("cached_jobs", []) if j["case"] == line["job"]), None)
+    rf = Path(jobs["gauntlet"]["run_all"]).parent / "runs.json"
+    runs = json.loads(rf.read_text()) if rf.exists() else []
+    return next((r.get("pdf") for r in runs if r.get("name") == line["job"]), None)
+
+
+def _text_chars(pdf: Optional[str]) -> Optional[int]:
+    if not pdf or not Path(pdf).exists():
+        return None
+    try:
+        import fitz
+        with fitz.open(pdf) as doc:
+            return len(doc[0].get_text().strip())
+    except Exception:
+        return None
+
+
+def _params_reads(run_dir: Path) -> List[str]:
+    """Each cage-params field the reader filled: value and the printed text it quoted."""
+    out = []
+    for rp in sorted(run_dir.glob("debug/calls/*params*/response_parsed.json")):
+        data = json.loads(rp.read_text())
+        for k, v in (data.items() if isinstance(data, dict) else []):
+            if isinstance(v, dict):
+                out.append(f"{k}={v.get('value', v.get('bar_size', ''))!s} | {str(v.get('verbatim', ''))[:90]}")
+            elif isinstance(v, list):
+                out.append(f"{k}=[{len(v)}] " + "; ".join(str(x.get('verbatim', ''))[:60] for x in v if isinstance(x, dict))[:160])
+            elif v not in (None, ""):
+                out.append(f"{k}={str(v)[:90]}")
+    return out
+
+
+def _investigation(run_dir: Path) -> List[str]:
+    f = run_dir / "cage_investigation.json"
+    if not f.exists():
+        return []
+    data = json.loads(f.read_text())
+    items = data.get("findings", data) if isinstance(data, dict) else data
+    return [f"{i.get('severity', '')} {i.get('check', i.get('kind', ''))}: {str(i.get('question', i.get('message', '')))[:140]}"
+            for i in (items if isinstance(items, list) else []) if isinstance(i, dict)]
+
+
+def cmd_explain(a: argparse.Namespace) -> int:
+    """Terminal only: what the reader saw for every value that is not right."""
+    jobs_path = Path(a.jobs)
+    base = jobs_path.parent
+    jobs = json.loads(jobs_path.read_text())
+    score_csv = base / f"score_{a.label}.csv"
+    if not score_csv.exists():
+        print(f"no run for label {a.label}; run it first")
+        return 2
+    with score_csv.open(newline="") as fh:
+        lines = [l for l in csv.DictReader(fh) if not l["state"].startswith("RIGHT")]
+    seen = set()
+    for l in lines:
+        print(f"== {l['job']} {l['fam']} {l['state']}  pro: {l['pro_qty']} @ {l['pro_len'] or '-'}  "
+              f"estimator: {l['gold_qty']} @ {l['gold_len'] or '-'}  disputed={l['disputed']}")
+        if l["restrict"]:
+            print("   held by:", l["restrict"])
+        if l["job"] in seen:
+            continue
+        seen.add(l["job"])
+        d = _run_dir(jobs, base, a.label, l)
+        print(f"   page text chars: {_text_chars(_pdf_of(jobs, l))} (under 200 = scanned)")
+        for s in _params_reads(d):
+            print("   read:", s)
+        for s in _investigation(d):
+            print("   check:", s)
+    return 0
+
+
 def cmd_save_baseline(a: argparse.Namespace) -> int:
     base = Path(a.jobs).parent
     src = base / f"summary_{a.label}.json"
@@ -145,6 +230,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     s.add_argument("--jobs", required=True)
     s.add_argument("--label", required=True)
     s.set_defaults(fn=cmd_save_baseline)
+    e = sub.add_parser("explain")
+    e.add_argument("--jobs", required=True)
+    e.add_argument("--label", required=True)
+    e.set_defaults(fn=cmd_explain)
     a = p.parse_args(argv)
     return a.fn(a)
 

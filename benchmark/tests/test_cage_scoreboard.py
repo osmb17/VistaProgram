@@ -150,3 +150,22 @@ def test_replay_recorded_reads_the_replay_report(tmp_path, monkeypatch):
     assert ok["status"] == "OK" and ok["barlist"].name == "barlist.csv"
     assert miss["status"] == "CACHE_MISS" and miss["barlist"] is None
     assert calls[0][2:4] == ["/rec", "x.pdf"]
+
+
+def test_cause_counts():
+    from benchmark.cage_scoreboard.score import cause_counts
+    lines = [{"job": "J", "fam": "spiral", "state": "WRONG_HELD"},
+             {"job": "J", "fam": "braces", "state": "MISSING"},
+             {"job": "J", "fam": "verticals", "state": "RIGHT_READY"}]
+    causes = [{"case": "J", "fam": "spiral", "cause": "not_seen"}]
+    assert cause_counts(lines, causes) == {"not_seen": 1, "unsorted": 1}
+
+
+def test_explain_lists_only_non_right_lines(tmp_path, capsys):
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _setup(tmp_path, "11-0")
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 0
+    capsys.readouterr()
+    assert main(["explain", "--jobs", str(jobs), "--label", "t"]) == 0
+    out = capsys.readouterr().out
+    assert "J verticals WRONG_READY" in out and "RIGHT" not in out

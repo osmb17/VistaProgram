@@ -124,3 +124,18 @@ def drift(cur: Dict[str, Set[Tuple]], base: Dict[str, Set[Tuple]]) -> List[str]:
         out += [f"+ {run} {' '.join(map(str, t))}" for t in sorted(c - b)]
         out += [f"- {run} {' '.join(map(str, t))}" for t in sorted(b - c)]
     return out
+
+
+CAUSES = ("not_seen", "wrong_meaning", "not_on_drawing", "pipeline")
+
+
+def cause_counts(lines: List[Dict[str, Any]], causes: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Count the hand-sorted cause of every line that is not right; lines with no cause are ``unsorted``."""
+    by = {(c["case"], c["fam"]): c.get("cause") or "unsorted" for c in causes}
+    out: Dict[str, int] = {}
+    for l in lines:
+        if l["state"].startswith("RIGHT"):
+            continue
+        k = by.get((l["job"], l["fam"]), "unsorted")
+        out[k] = out.get(k, 0) + 1
+    return out
