@@ -69,6 +69,7 @@ GEOMETRY_TOKENS: Dict[str, str] = {
     "tie_length_inconsistent_with_section": "the tie length does not fit the section it wraps",
     "symbolic_length_unresolved": "the length is a symbol that was not resolved",
     "run_length_not_on_view": "the dimension the bar runs along is not on this view",
+    "quantity_not_on_view": "no quantity is printed for the row on this view; a cut list needs a count",
     "length_referent_unsupported": "the calculated length comes from a dimension that does not measure this bar "
                                    "(e.g. a plan width for a vertical, an embedment requirement as a length)",
 }
