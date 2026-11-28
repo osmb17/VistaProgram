@@ -92,10 +92,13 @@ def score_job(job: str, rows: List[Dict[str, Any]], gold: List[GoldFamily]) -> L
         qty_ok = q is not None and int(q) == g.qty
         length = ft_in((r.get("CutLengthFinal") or r.get("EstimatedCutLength") or "").strip())
         len_ok = None if g.length_in is None else (length is not None and abs(length - g.length_in) <= LENGTH_TOL_IN)
+        if _ready(r) and length is None:      # a released cut with no readable length is never right
+            len_ok = False
         right = qty_ok and len_ok is not False
         out.append(_line(job, g, ("RIGHT" if right else "WRONG") + ("_READY" if _ready(r) else "_HELD"), r))
-    stray = GoldFamily("(not on estimator sheet)", "", "", 0, None)
-    out += [_line(job, stray, "STRAY_READY", r) for i, r in enumerate(rows) if i not in used and _ready(r)]
+    left = [r for i, r in enumerate(rows) if i not in used and _ready(r)]
+    out += [_line(job, GoldFamily(f"(not on estimator sheet) #{n}", "", "", 0, None), "STRAY_READY", r)
+            for n, r in enumerate(left, 1)]
     return out
 
 

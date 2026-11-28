@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .replay import gauntlet_runs, load_jobs, replay_cached, replay_gauntlet
+from .replay import ForeignDir, claim_dir, gauntlet_runs, load_jobs, replay_cached, replay_gauntlet
 from .score import cause_counts, drift, ready_set, score_job, totals
 
 SETS = ("jobs", "gauntlet")
@@ -37,8 +37,10 @@ def _rows(barlist: Optional[Path]) -> List[Dict[str, Any]]:
 
 def _collect(jobs: Dict[str, Any], base: Path, label: str, skip_replay: bool) -> Dict[str, Any]:
     out_dir = base / "runs" / label
-    out_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(out_dir, 0o700)
+    if skip_replay:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        claim_dir(out_dir)
     lines: List[Dict[str, Any]] = []
     ready: Dict[str, List[List[str]]] = {}
     status: Dict[str, str] = {}
@@ -59,6 +61,8 @@ def _collect(jobs: Dict[str, Any], base: Path, label: str, skip_replay: bool) ->
     if g:
         runs = gauntlet_runs(g, label) if skip_replay else replay_gauntlet(g, label, Path.cwd())
         for r in runs:
+            if r.get("missing"):
+                status[r["run"]] = "MISSING_RUN"
             rows = _rows(r["barlist"])
             ready[r["run"]] = sorted(map(list, ready_set(rows)))
             if r["case"] in jobs["gold"]:
@@ -76,7 +80,12 @@ def cmd_run(a: argparse.Namespace) -> int:
     jobs_path = Path(a.jobs)
     base = jobs_path.parent
     jobs = load_jobs(jobs_path)
-    res = _collect(jobs, base, a.label, a.skip_replay)
+    try:
+        res = _collect(jobs, base, a.label, a.skip_replay)
+    except ForeignDir as exc:
+        print("STOP:", exc)
+        return 2
+    misses = sorted(j for j, st in res["status"].items() if st in ("CACHE_MISS", "MISSING_RUN"))
     keys = ["set", "job", "fam", "state", "pro_qty", "pro_len", "gold_qty", "gold_len", "restrict", "disputed"]
     score_csv = base / f"score_{a.label}.csv"
     with score_csv.open("w", newline="") as fh:
@@ -84,7 +93,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         w.writeheader()
         w.writerows(res["lines"])
     os.chmod(score_csv, 0o600)
-    summary = {"label": a.label, "totals": res["totals"], "ready": res["ready"],
+    summary = {"label": a.label, "incomplete": bool(misses), "totals": res["totals"], "ready": res["ready"],
                "states": {f"{l['set']}|{l['job']}|{l['fam']}": l["state"] for l in res["lines"]}}
     _private_write(base / f"summary_{a.label}.json", json.dumps(summary, indent=1))
 
@@ -101,9 +110,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     if cf.exists():
         with cf.open(newline="") as fh:
             print("causes:", cause_counts(res["lines"], list(csv.DictReader(fh))))
-    misses = sorted(j for j, st in res["status"].items() if st == "CACHE_MISS")
     if misses:
-        print("CACHE_MISS (not replayed, nothing paid):", ", ".join(misses))
+        print("INCOMPLETE, not replayed (nothing paid):", ", ".join(f"{j} {res['status'][j]}" for j in misses))
 
     code = 2 if misses else 0
     bf = base / "baseline.json"
@@ -120,8 +128,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     for line in drift(to_sets(summary["ready"]), to_sets(b["ready"])):
         print("  " + line)
     worse = [s for s in SETS if res["totals"][s]["released_wrong"] > b["totals"].get(s, {}).get("released_wrong", 0)]
+    bad = ("WRONG_READY", "STRAY_READY")
+    newly = sorted(k for k, st in summary["states"].items() if st in bad and b["states"].get(k) != st)
     if worse:
         print("FAIL: released_wrong went up in", ", ".join(worse))
+    if newly:
+        print("FAIL: newly released wrong:", ", ".join(newly))
+    if worse or newly:
         return 1
     return code
 
@@ -216,6 +229,9 @@ def cmd_save_baseline(a: argparse.Namespace) -> int:
     src = base / f"summary_{a.label}.json"
     if not src.exists():
         print(f"no run for label {a.label}; run it first")
+        return 2
+    if json.loads(src.read_text()).get("incomplete"):
+        print(f"run {a.label} is incomplete (missed replays); not saved as baseline")
         return 2
     _private_write(base / "baseline.json", src.read_text())
     print("baseline =", a.label)

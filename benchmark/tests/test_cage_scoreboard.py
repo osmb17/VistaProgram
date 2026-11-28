@@ -184,3 +184,105 @@ def test_explain_helpers_read_real_layouts(tmp_path):
     assert any("cage_depth=8ft" in r and "PIER" in r for r in reads)
     assert any(r.startswith("rings=[1]") for r in reads)
     assert _investigation(tmp_path) == ["conflict comment_vs_print: Which governs?"]
+
+
+# ── final-review fixes (2026-11-28) ─────────────────────────────────────────
+
+def test_released_garbage_length_is_wrong_even_without_gold_length():
+    g = [GoldFamily("ties", "#3", "transverse", 3, None)]
+    L = score_job("J", [row("#3", "tie", 3, cut="??")], g)
+    assert L[0]["state"] == "WRONG_READY"
+
+
+def test_stray_lines_have_distinct_keys():
+    rows = [row("#8", "straight", 1, cut="1-0"), row("#8", "straight", 2, cut="2-0")]
+    L = [l for l in score_job("J", rows, GOLD) if l["state"] == "STRAY_READY"]
+    assert len({l["fam"] for l in L}) == 2
+
+
+def test_unanswered_call_in_cache_path_is_a_miss(tmp_path, monkeypatch):
+    from benchmark.cage_scoreboard import replay
+    from benchmark.gauntlet import e2e
+
+    def fake_run_case(case, *, case_dir, **kw):      # pipeline swallowed the 401 and still wrote a barlist
+        vo = case_dir / "vista_out"
+        (vo / "debug" / "calls" / "0001_bar_takeoff_page_1").mkdir(parents=True)
+        (vo / "barlist.csv").write_text("BarSize\n")
+        return {"cost": {"usd": 0}}
+
+    monkeypatch.setattr(e2e, "run_case", fake_run_case)
+    res = replay.replay_cached({"case": "J", "case_id": "MVP_J", "input": "x", "corpus_exclude": []}, tmp_path)
+    assert res["status"] == "CACHE_MISS"
+
+
+def test_replay_clears_its_own_old_output_but_not_foreign_dirs(tmp_path, monkeypatch):
+    import pytest
+    from benchmark.cage_scoreboard import replay
+    from benchmark.gauntlet import e2e
+    monkeypatch.setattr(e2e, "run_case", lambda case, *, case_dir, **kw: {"error": "boom"})
+    out = tmp_path / "runs" / "t"
+    replay.claim_dir(out)
+    stale = out / "J" / "vista_out"
+    stale.mkdir(parents=True)
+    (stale / "barlist.csv").write_text("BarSize\n")             # left over from an earlier run of this label
+    res = replay.replay_cached({"case": "J", "case_id": "MVP_J", "input": "x", "corpus_exclude": []}, out)
+    assert res["status"] == "ERROR" and not (stale / "barlist.csv").exists()
+    foreign = tmp_path / "someone_elses_label"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("x")
+    with pytest.raises(replay.ForeignDir):
+        replay.claim_dir(foreign)
+    assert (foreign / "keep.txt").exists()
+
+
+def _gauntlet_setup(tmp_path, names_on_disk):
+    import json
+    jobs = _setup(tmp_path, "10-0")
+    d = json.loads(jobs.read_text())
+    ga = tmp_path / "ga"
+    (ga / "runs" / "t").mkdir(parents=True)
+    (ga / "runs.json").write_text(json.dumps([{"name": "m__CASEJ__r1"}, {"name": "m__CASEJ__r2"}]))
+    for n in names_on_disk:
+        (ga / "runs" / "t" / n).mkdir()
+    d["gauntlet"] = {"run_all": str(ga / "run_all.py"), "case_of_run": {"CASEJ": "J"}, "piers": {"J": 1}}
+    jobs.write_text(json.dumps(d))
+    return jobs
+
+
+def test_missing_gauntlet_run_is_incomplete(tmp_path, capsys):
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _gauntlet_setup(tmp_path, ["m__CASEJ__r1"])
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 2
+    assert "m__CASEJ__r2" in capsys.readouterr().out
+
+
+def test_incomplete_run_cannot_become_baseline(tmp_path, capsys):
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _gauntlet_setup(tmp_path, ["m__CASEJ__r1"])
+    main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"])
+    assert main(["save-baseline", "--jobs", str(jobs), "--label", "t"]) == 2
+    assert not (tmp_path / "baseline.json").exists()
+
+
+def test_swapping_a_right_release_for_a_wrong_one_fails(tmp_path, capsys):
+    import json
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _setup(tmp_path, "10-0")
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 0
+    s = json.loads((tmp_path / "summary_t.json").read_text())
+    k = next(iter(s["states"]))
+    s["states"][k] = "WRONG_READY"                    # baseline already had one released wrong...
+    s["totals"]["jobs"]["released_wrong"] = 1
+    s["states"]["jobs|J|braces"] = "RIGHT_READY"       # ...and a right release that now turns wrong
+    (tmp_path / "baseline.json").write_text(json.dumps(s))
+    d = json.loads(jobs.read_text())
+    d["gold"]["J"].append({"name": "braces", "size": "#4", "cls": "u_bar", "qty": 2, "length_in": 60.0, "disputed": False})
+    jobs.write_text(json.dumps(d))
+    import csv
+    bl = tmp_path / "runs" / "t" / "J" / "vista_out" / "barlist.csv"
+    rows = list(csv.DictReader(bl.open()))
+    rows.append({**rows[0], "BarSize": "#4", "BarShape": "u_bar", "Quantity": "2", "CutLengthFinal": "6-0"})
+    with bl.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, list(rows[0])); w.writeheader(); w.writerows(rows)
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 1
+    assert "newly released wrong" in capsys.readouterr().out
