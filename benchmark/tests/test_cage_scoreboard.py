@@ -82,3 +82,71 @@ def test_replay_cached_ok_and_refused(tmp_path, monkeypatch):
     no = replay.replay_cached({"case": "NO", "case_id": "MVP_NO", "input": "x", "corpus_exclude": []}, tmp_path)
     assert ok["status"] == "OK" and ok["barlist"].name == "barlist.csv"
     assert no["status"] == "REFUSED" and no["barlist"] is None
+
+
+def test_drift_reports_added_and_removed():
+    from benchmark.cage_scoreboard.score import drift
+    out = drift({"r1": {("#4", "2", "u_bar", "6-0")}}, {"r1": {("#4", "2", "u_bar", "5-11")}})
+    assert len(out) == 2 and out[0].startswith("+ r1") and out[1].startswith("- r1")
+
+
+def _setup(tmp_path, cut):
+    import csv, json
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"gold": {"J": [{"name": "verticals", "size": "#5", "cls": "long", "qty": 10,
+                                                "length_in": 120.0, "disputed": False}]},
+                                "cached_jobs": [{"case": "J", "case_id": "MVP_J", "input": "x", "corpus_exclude": [], "piers": 1}]}))
+    d = tmp_path / "runs" / "t" / "J" / "vista_out"
+    d.mkdir(parents=True)
+    with (d / "barlist.csv").open("w", newline="") as fh:
+        w = csv.DictWriter(fh, ["BarSize", "BarShape", "Quantity", "CutLengthFinal", "EstimatedCutLength", "NeedsReviewReason"])
+        w.writeheader()
+        w.writerow({"BarSize": "#5", "BarShape": "straight", "Quantity": "10", "CutLengthFinal": cut,
+                    "EstimatedCutLength": "", "NeedsReviewReason": ""})
+    return jobs
+
+
+def test_run_without_baseline_exits_zero(tmp_path, capsys):
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _setup(tmp_path, "10-0")
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 0
+    out = capsys.readouterr().out
+    assert "no baseline" in out and "released_wrong=0" in out
+    assert (tmp_path / "score_t.csv").stat().st_mode & 0o077 == 0
+
+
+def test_more_released_wrong_than_baseline_exits_one(tmp_path, capsys):
+    from benchmark.cage_scoreboard.__main__ import main
+    jobs = _setup(tmp_path, "10-0")
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 0
+    assert main(["save-baseline", "--jobs", str(jobs), "--label", "t"]) == 0
+    jobs = _setup(tmp_path / "x", "11-0")                 # same job, now released at the wrong length
+    (tmp_path / "x" / "baseline.json").write_text((tmp_path / "baseline.json").read_text())
+    assert main(["run", "--jobs", str(jobs), "--label", "t", "--skip-replay"]) == 1
+    out = capsys.readouterr().out
+    assert "RIGHT_READY -> WRONG_READY" in out and "released_wrong=1" in out
+
+
+def test_replay_recorded_reads_the_replay_report(tmp_path, monkeypatch):
+    import json, subprocess
+    from benchmark.cage_scoreboard import replay
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = __import__("pathlib").Path(cmd[4])
+        out.mkdir(parents=True, exist_ok=True)
+        misses = 1 if "MISS" in cmd[4] else 0
+        (out / "_replay.json").write_text(json.dumps({"error": None, "misses": ["x"] * misses}))
+        if not misses:
+            (out / "barlist.csv").write_text("BarSize\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(replay.subprocess, "run", fake_run)
+    script = tmp_path / "replay_pipeline.py"
+    ok = replay.replay_cached({"case": "OK", "recording": "/rec", "input": "x.pdf"}, tmp_path, replay_script=script)
+    miss = replay.replay_cached({"case": "MISS", "recording": "/rec", "input": "x.pdf"}, tmp_path, replay_script=script)
+    assert ok["status"] == "OK" and ok["barlist"].name == "barlist.csv"
+    assert miss["status"] == "CACHE_MISS" and miss["barlist"] is None
+    assert calls[0][2:4] == ["/rec", "x.pdf"]

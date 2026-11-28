@@ -13,7 +13,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 
 from .score import GoldFamily
 
@@ -41,8 +41,28 @@ def _dummy_key() -> Iterator[None]:
             os.environ["ANTHROPIC_API_KEY"] = old
 
 
-def replay_cached(job: Dict[str, Any], out_dir: Path) -> Dict[str, Any]:
-    """Replay one cached job. status: OK | CACHE_MISS | REFUSED | ERROR. Never spends."""
+def replay_recorded(job: Dict[str, Any], out_dir: Path, replay_script: Path) -> Dict[str, Any]:
+    """Replay a job from its recorded model calls (keyed by invocation + context, not prompt text,
+    so prompt edits still replay). A call the recording can't answer is a CACHE_MISS."""
+    out = Path(out_dir) / job["case"]
+    subprocess.run([sys.executable, str(replay_script), str(job["recording"]), str(job["input"]), str(out),
+                    str(job.get("pages", 1))], cwd=str(Path.cwd()), capture_output=True, text=True, check=False)
+    rep_f, barlist = out / "_replay.json", out / "barlist.csv"
+    rep = json.loads(rep_f.read_text()) if rep_f.exists() else {"error": "no replay report"}
+    if rep.get("misses"):
+        return {"case": job["case"], "barlist": None, "status": "CACHE_MISS", "error": f"{len(rep['misses'])} unrecorded calls"}
+    if barlist.exists():
+        return {"case": job["case"], "barlist": barlist, "status": "OK"}
+    err = str(rep.get("error") or "")
+    return {"case": job["case"], "barlist": None, "status": "ERROR" if err else "REFUSED", "error": err[:200]}
+
+
+def replay_cached(job: Dict[str, Any], out_dir: Path, replay_script: Optional[Path] = None) -> Dict[str, Any]:
+    """Replay one job. status: OK | CACHE_MISS | REFUSED | ERROR. Never spends.
+    Jobs with a ``recording`` replay from it; others go through the exact cache with a dummy key."""
+    if job.get("recording") and replay_script:
+        with _dummy_key():
+            return replay_recorded(job, out_dir, replay_script)
     from benchmark.gauntlet import e2e
     case_dir = Path(out_dir) / job["case"]
     case = {k: job[k] for k in ("case_id", "input", "corpus_exclude")}

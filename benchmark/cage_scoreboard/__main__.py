@@ -1,0 +1,153 @@
+"""Cage scoreboard command ($0, no model calls).
+
+    python -m benchmark.cage_scoreboard run --jobs PRIVATE/jobs.json --label LABEL [--skip-replay]
+    python -m benchmark.cage_scoreboard save-baseline --jobs PRIVATE/jobs.json --label LABEL
+
+Run from a worktree root: the replay uses that worktree's code. Everything written goes next to the
+private jobs file (0600). Exit 0 = ok, 1 = more released-wrong rows than the baseline, 2 = a replay
+missed the cache (incomplete; nothing was paid).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .replay import gauntlet_runs, load_jobs, replay_cached, replay_gauntlet
+from .score import drift, ready_set, score_job, totals
+
+SETS = ("jobs", "gauntlet")
+
+
+def _private_write(path: Path, text: str) -> None:
+    path.write_text(text)
+    os.chmod(path, 0o600)
+
+
+def _rows(barlist: Optional[Path]) -> List[Dict[str, Any]]:
+    if not barlist or not Path(barlist).exists():
+        return []
+    with Path(barlist).open(newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def _collect(jobs: Dict[str, Any], base: Path, label: str, skip_replay: bool) -> Dict[str, Any]:
+    out_dir = base / "runs" / label
+    out_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(out_dir, 0o700)
+    lines: List[Dict[str, Any]] = []
+    ready: Dict[str, List[List[str]]] = {}
+    status: Dict[str, str] = {}
+    piers = {"jobs": 0, "gauntlet": 0}
+    for job in jobs.get("cached_jobs", []):
+        if skip_replay:
+            bl = out_dir / job["case"] / ("barlist.csv" if job.get("recording") else "vista_out/barlist.csv")
+            res = {"status": "OK" if bl.exists() else "REFUSED", "barlist": bl if bl.exists() else None}
+        else:
+            script = jobs.get("replay_pipeline")
+            res = replay_cached(job, out_dir, replay_script=Path(script) if script else None)
+        status[job["case"]] = res["status"]
+        rows = _rows(res["barlist"])
+        ready[job["case"]] = sorted(map(list, ready_set(rows)))
+        lines += [{**l, "set": "jobs"} for l in score_job(job["case"], rows, jobs["gold"][job["case"]])]
+        piers["jobs"] += int(job.get("piers", 1))
+    g = jobs.get("gauntlet")
+    if g:
+        runs = gauntlet_runs(g, label) if skip_replay else replay_gauntlet(g, label, Path.cwd())
+        for r in runs:
+            rows = _rows(r["barlist"])
+            ready[r["run"]] = sorted(map(list, ready_set(rows)))
+            if r["case"] in jobs["gold"]:
+                lines += [{**l, "set": "gauntlet"} for l in score_job(r["run"], rows, jobs["gold"][r["case"]])]
+                piers["gauntlet"] += int(g.get("piers", {}).get(r["case"], 1))
+    return {"lines": lines, "ready": ready, "status": status, "piers": piers,
+            "totals": {s: totals([l for l in lines if l["set"] == s], piers[s]) for s in SETS}}
+
+
+def _fmt(t: Dict[str, Any]) -> str:
+    return " ".join(f"{k}={v}" for k, v in t.items())
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    jobs_path = Path(a.jobs)
+    base = jobs_path.parent
+    jobs = load_jobs(jobs_path)
+    res = _collect(jobs, base, a.label, a.skip_replay)
+    keys = ["set", "job", "fam", "state", "pro_qty", "pro_len", "gold_qty", "gold_len", "restrict", "disputed"]
+    score_csv = base / f"score_{a.label}.csv"
+    with score_csv.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, keys, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(res["lines"])
+    os.chmod(score_csv, 0o600)
+    summary = {"label": a.label, "totals": res["totals"], "ready": res["ready"],
+               "states": {f"{l['set']}|{l['job']}|{l['fam']}": l["state"] for l in res["lines"]}}
+    _private_write(base / f"summary_{a.label}.json", json.dumps(summary, indent=1))
+
+    by_job: Dict[str, Dict[str, int]] = {}
+    for l in res["lines"]:
+        if l["set"] == "jobs":
+            c = by_job.setdefault(l["job"], {})
+            c[l["state"]] = c.get(l["state"], 0) + 1
+    for job, c in sorted(by_job.items()):
+        print(f"  {job:<10} {res['status'].get(job, '')} {dict(sorted(c.items()))}")
+    for s in SETS:
+        print(f"{s:<9} {_fmt(res['totals'][s])}")
+    misses = sorted(j for j, st in res["status"].items() if st == "CACHE_MISS")
+    if misses:
+        print("CACHE_MISS (not replayed, nothing paid):", ", ".join(misses))
+
+    code = 2 if misses else 0
+    bf = base / "baseline.json"
+    if not bf.exists():
+        print("no baseline (save one with save-baseline)")
+        return code
+    b = json.loads(bf.read_text())
+    print(f"vs baseline {b['label']}:")
+    for k in sorted(set(summary["states"]) | set(b["states"])):
+        old, new = b["states"].get(k, "-"), summary["states"].get(k, "-")
+        if old != new:
+            print(f"  {k}: {old} -> {new}")
+    to_sets = lambda d: {k: set(map(tuple, v)) for k, v in d.items()}
+    for line in drift(to_sets(summary["ready"]), to_sets(b["ready"])):
+        print("  " + line)
+    worse = [s for s in SETS if res["totals"][s]["released_wrong"] > b["totals"].get(s, {}).get("released_wrong", 0)]
+    if worse:
+        print("FAIL: released_wrong went up in", ", ".join(worse))
+        return 1
+    return code
+
+
+def cmd_save_baseline(a: argparse.Namespace) -> int:
+    base = Path(a.jobs).parent
+    src = base / f"summary_{a.label}.json"
+    if not src.exists():
+        print(f"no run for label {a.label}; run it first")
+        return 2
+    _private_write(base / "baseline.json", src.read_text())
+    print("baseline =", a.label)
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m benchmark.cage_scoreboard")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--jobs", required=True)
+    r.add_argument("--label", required=True)
+    r.add_argument("--skip-replay", action="store_true")
+    r.set_defaults(fn=cmd_run)
+    s = sub.add_parser("save-baseline")
+    s.add_argument("--jobs", required=True)
+    s.add_argument("--label", required=True)
+    s.set_defaults(fn=cmd_save_baseline)
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
