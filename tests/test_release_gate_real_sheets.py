@@ -82,3 +82,17 @@ def test_a_row_with_no_printed_quantity_is_restricted(reason):
 def test_a_not_placed_row_with_a_printed_count_still_releases():
     # existing rule (tests/test_partial_cage_duplicate_reads.py): printed count + printed length stays cut-ready
     assert restriction("geometry_basis_missing missing_or_bad_structure_dims placeholder_bar_mark") is None
+
+
+def test_a_spiral_with_a_separate_tie_note_is_not_two_pitch_zones():
+    s = _circ("P1", rings=[
+        {"bar_size": "#4", "spacing": "4\"", "verbatim": "#4 SPIRAL @ 4\" PITCH", "evidence_view": "SECTION"},
+        {"bar_size": "#3", "spacing": "12\"", "verbatim": "#3 TIES @ 12\" OC", "evidence_view": "SECTION"}])
+    _structs, rows, _review = _run([s])
+    spi = [r for r in rows if r["shape"] == "spiral"]
+    assert spi and not any("pitches" in r["reason"] for r in spi)
+
+
+def test_not_shown_to_scale_is_a_printed_extent():
+    rec = resolve_extent("cage_depth", {"verbatim": "CAGE LENGTH 20'-0\" (not shown to scale)", "authority": "DESIGN"})
+    assert rec["status"] == "single"

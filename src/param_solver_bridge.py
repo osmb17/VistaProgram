@@ -1773,7 +1773,10 @@ def _flag_spiral_pitch_zones(rings: List[Any], out: Dict[str, Any], prov: Dict[s
     which withholds the spiral cut; the verticals are not affected."""
     pitches = []
     for e in rings:
-        if isinstance(e, dict):
+        text = " ".join(str(e.get(k) or "") for k in ("verbatim", "distribution")) if isinstance(e, dict) else ""
+        # Only the spiral's own notes ("#4 SPIRAL @ 4\"", "THEN #4 AT 5\" PITCH"); a separate tie / hoop
+        # note beside the spiral is another bar, not a second pitch.
+        if isinstance(e, dict) and (_SPIRAL_RE.search(text) or re.search(r"\bpitch\b", text, re.I)):
             v = normalize_dim(e.get("spacing"))
             if v is not None and v > 0 and all(abs(v - p) >= 0.01 for p in pitches):
                 pitches.append(v)

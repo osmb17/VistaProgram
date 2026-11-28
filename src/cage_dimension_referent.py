@@ -84,7 +84,7 @@ _SEGMENT_CUES = {"above", "below"}
 # The reader says the extent is not on this view (real pile sheets, 2026-11-28: "not shown (cut-off to
 # tip elevation per Note 1) + 4'-0\" rebar extension"). Any dimension in such a reading measures
 # something else; it never becomes the cage extent as a single reading.
-_ABSENT_RE = re.compile(r"\bnot\s+(?:shown|dimensioned|defined|given|stated|indicated|legible|on\s+this\s+(?:sheet|page|view))\b",
+_ABSENT_RE = re.compile(r"\bnot\s+(?:shown(?!\s+to\s+scale)|dimensioned|defined|given|stated|indicated|legible|on\s+this\s+(?:sheet|page|view))\b",
                         re.I)
 
 
