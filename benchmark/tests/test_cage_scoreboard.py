@@ -169,3 +169,18 @@ def test_explain_lists_only_non_right_lines(tmp_path, capsys):
     assert main(["explain", "--jobs", str(jobs), "--label", "t"]) == 0
     out = capsys.readouterr().out
     assert "J verticals WRONG_READY" in out and "RIGHT" not in out
+
+
+def test_explain_helpers_read_real_layouts(tmp_path):
+    import json
+    from benchmark.cage_scoreboard.__main__ import _investigation, _params_reads
+    call = tmp_path / "debug" / "calls" / "0001_bar_takeoff_page_1"
+    call.mkdir(parents=True)
+    (call / "response_normalized.json").write_text(json.dumps({"structures": [{"cage_params": {
+        "cage_depth": {"value": "8ft", "verbatim": "8'-0\" PIER"}, "rings": [{"verbatim": "#4 SPIRAL @ 6\""}]}}]}))
+    (tmp_path / "cage_investigation.json").write_text(json.dumps([{"findings": [
+        {"severity": "conflict", "check": "comment_vs_print", "question": "Which governs?"}]}]))
+    reads = _params_reads(tmp_path)
+    assert any("cage_depth=8ft" in r and "PIER" in r for r in reads)
+    assert any(r.startswith("rings=[1]") for r in reads)
+    assert _investigation(tmp_path) == ["conflict comment_vs_print: Which governs?"]

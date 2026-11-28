@@ -154,17 +154,21 @@ def _text_chars(pdf: Optional[str]) -> Optional[int]:
 
 
 def _params_reads(run_dir: Path) -> List[str]:
-    """Each cage-params field the reader filled: value and the printed text it quoted."""
-    out = []
-    for rp in sorted(run_dir.glob("debug/calls/*params*/response_parsed.json")):
+    """Each cage field the reader filled (last read of the page): value and the printed text it quoted."""
+    last: Dict[str, Any] = {}
+    for rp in sorted(run_dir.glob("debug/calls/*/response_normalized.json")):
         data = json.loads(rp.read_text())
-        for k, v in (data.items() if isinstance(data, dict) else []):
-            if isinstance(v, dict):
-                out.append(f"{k}={v.get('value', v.get('bar_size', ''))!s} | {str(v.get('verbatim', ''))[:90]}")
-            elif isinstance(v, list):
-                out.append(f"{k}=[{len(v)}] " + "; ".join(str(x.get('verbatim', ''))[:60] for x in v if isinstance(x, dict))[:160])
-            elif v not in (None, ""):
-                out.append(f"{k}={str(v)[:90]}")
+        for st in (data.get("structures") or []) if isinstance(data, dict) else []:
+            if isinstance(st, dict) and isinstance(st.get("cage_params"), dict):
+                last = st["cage_params"]
+    out = []
+    for k, v in last.items():
+        if isinstance(v, dict):
+            out.append(f"{k}={v.get('value', v.get('bar_size', ''))!s} | {str(v.get('verbatim', ''))[:90]}")
+        elif isinstance(v, list):
+            out.append(f"{k}=[{len(v)}] " + "; ".join(str(x.get('verbatim', ''))[:60] for x in v if isinstance(x, dict))[:160])
+        elif v not in (None, ""):
+            out.append(f"{k}={str(v)[:90]}")
     return out
 
 
@@ -173,9 +177,9 @@ def _investigation(run_dir: Path) -> List[str]:
     if not f.exists():
         return []
     data = json.loads(f.read_text())
-    items = data.get("findings", data) if isinstance(data, dict) else data
-    return [f"{i.get('severity', '')} {i.get('check', i.get('kind', ''))}: {str(i.get('question', i.get('message', '')))[:140]}"
-            for i in (items if isinstance(items, list) else []) if isinstance(i, dict)]
+    pages = data if isinstance(data, list) else [data]
+    return [f"{i.get('severity', '')} {i.get('check', '')}: {str(i.get('question') or i.get('statement') or '')[:140]}"
+            for pg in pages if isinstance(pg, dict) for i in (pg.get("findings") or []) if isinstance(i, dict)]
 
 
 def cmd_explain(a: argparse.Namespace) -> int:
