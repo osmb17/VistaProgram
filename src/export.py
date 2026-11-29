@@ -438,6 +438,10 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
             "fabrication_ready_weight_lb": 0.0, "withheld_weight_lb": 0.0,
         })
+        if p.get("cage_count") and "cage_count" not in s:
+            # Cages this one detail covers (src/foundation_read.py). Additive; rows and
+            # Quantity stay one cage's bars.
+            s["cage_count"] = p["cage_count"]
         s["rows"].append([
             r.get("mark"), r.get("size"), r.get("qty"), f.get("length"), r.get("shape"), r.get("bend_type"),
             *[(legs.get(L) or {}).get("fmt", "") for L in ("a", "b", "c", "d", "g", "j", "k", "o")],

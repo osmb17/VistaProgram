@@ -46,6 +46,58 @@ AUTO_OCR_MIN_WORDS = 40
 AUTO_OCR_GAIN_RATIO = 1.5
 
 
+def _foundation_read_enabled() -> bool:
+    return str(os.getenv("VISTA_FOUNDATION_READ", "")).strip().lower() in {"1", "true", "yes"}
+
+
+def _foundation_prepass(page_artifacts, extractor, debug_dir) -> list:
+    """One pile data read per job (src/foundation_read.py), before the page loop.
+
+    Page words: the page's own when it has at least AUTO_OCR_MIN_WORDS, else a
+    separate OCR copy (``p.words`` is never touched). Skipped without a Claude
+    client or when the job's token budget is spent. The call's tokens count toward
+    that budget and its usage log. Any failure reads nothing (cages run as today)."""
+    from . import foundation_read as fr
+    client = getattr(extractor, "client", None)
+    if client is None or not hasattr(client, "messages"):
+        return []
+    budget = getattr(extractor, "_token_budget", None)
+    if budget and int(getattr(extractor, "_tokens_used", 0) or 0) >= budget:
+        logger.info("foundation read skipped: token budget spent")
+        return []
+    page_words, page_images = {}, {}
+    for p in page_artifacts:
+        words = p.words if len(p.words or []) >= AUTO_OCR_MIN_WORDS else None
+        if words is not None:   # PDF words are in points; table_crop measures the image in pixels
+            words = words_to_pixel_space(words, float(getattr(p, "page_width_pt", 0) or 0),
+                                         float(getattr(p, "page_height_pt", 0) or 0), p.width, p.height)
+        if words is None:
+            try:
+                words = ocr_words_for_page(p.image_path)
+            except Exception as exc:  # noqa: BLE001
+                logger.info("foundation read: OCR failed on page %s (%s)", p.page_number, exc)
+                words = list(p.words or [])
+        page_words[p.page_number] = words
+        page_images[p.page_number] = p.image_path
+
+    def on_usage(u):
+        extractor._tokens_used = int(getattr(extractor, "_tokens_used", 0) or 0) + \
+            int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
+        log = getattr(extractor, "token_usage_log", None)
+        if isinstance(log, list):
+            log.append({**u, "total": int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0),
+                        "running_total": extractor._tokens_used})
+
+    try:
+        supports = fr.read_foundation(client, getattr(extractor, "model", None), page_images, page_words,
+                                      debug_dir, on_usage=on_usage)
+    except Exception as exc:  # noqa: BLE001 — never lose the job over the pile read
+        logger.warning("foundation read failed (non-fatal): %s", exc)
+        return []
+    logger.info("foundation read: %d support(s)", len(supports))
+    return supports
+
+
 def _deduplicate_bars(bar_records: list) -> list:
     """
     Remove duplicate bar rows produced when adjacent page regions both capture
@@ -478,6 +530,10 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     from .pdf_comments import read_pdf_comments as _read_pdf_comments
     _pdf_comments = _read_pdf_comments(pdf)
     cage_investigations: list = []   # src/cage_investigator.py reports, one per page with cages
+    # Pile count / pile length (src/foundation_read.py): off unless VISTA_FOUNDATION_READ=1.
+    foundation_supports = (_foundation_prepass(page_artifacts, extractor, out_dir / "debug")
+                           if _foundation_read_enabled() else [])
+    foundation_used: set = set()
     for p in tqdm(page_artifacts, desc="Pages"):
         if pages and p.page_number not in pages:
             continue
@@ -857,7 +913,8 @@ def run(pdf: Path, out_dir: Path, job_id: str,
                 page_bars, _cage_summary = run_page_cage_pass(
                     page_cage_reads, page_bars, job_id=job_id, page_number=p.page_number,
                     page_map=all_page_maps.get(p.page_number), engine_review=engine_review,
-                    comments=[c for c in _pdf_comments if c["page_number"] == p.page_number], pdf_path=pdf)
+                    comments=[c for c in _pdf_comments if c["page_number"] == p.page_number], pdf_path=pdf,
+                    foundation=foundation_supports or None, foundation_used=foundation_used)
                 if _cage_summary.get("investigation"):
                     cage_investigations.append(_cage_summary["investigation"])
 

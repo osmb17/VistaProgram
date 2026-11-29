@@ -59,15 +59,42 @@ def markup_notes(comments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
              "authority": "MARKUP", "evidence_view": "PDF comment"} for c in comments if c.get("text")]
 
 
+_DEPTH_ONLY_REFUSAL = "required facts missing: ['cage_depth_ft']"
+
+
+def _buildable_cages(solve: List[Dict[str, Any]], page_map: Optional[Dict[str, Any]]) -> Any:
+    """Predicate for the foundation read: the cage reads the engine builds, or would build but
+    for the missing depth. Found with a dry solve of copies (no model call, nothing kept)."""
+    from .parametric_dispatcher import apply_parametric_solvers
+    try:
+        dry = apply_parametric_solvers({"structures": copy.deepcopy(solve)}, page_map, param_extractor=None)
+    except Exception:  # noqa: BLE001 — no eligibility, no attachment
+        return lambda s: False
+    ok = set()
+    for s in dry.get("structures") or []:
+        if not isinstance(s, dict) or s.get("view_of"):
+            continue
+        refusal = s.get("engine_refusal")
+        reason = str((refusal or {}).get("reason") or "")
+        if (s.get("parametric_plan") and not refusal) or reason.endswith(_DEPTH_ONLY_REFUSAL):
+            ok.add((str(s.get("structure_ref") or ""), str(s.get("structure_label") or "")))
+    return lambda s: (str(s.get("structure_ref") or ""), str(s.get("structure_label") or "")) in ok
+
+
 def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *, job_id: str,
                        page_number: int, page_map: Optional[Dict[str, Any]],
                        engine_review: Optional[List[Dict[str, Any]]],
                        comments: Optional[List[Dict[str, Any]]] = None,
-                       pdf_path: Any = None) -> Tuple[List[Any], Dict[str, Any]]:
+                       pdf_path: Any = None, foundation: Optional[List[Dict[str, Any]]] = None,
+                       foundation_used: Optional[set] = None) -> Tuple[List[Any], Dict[str, Any]]:
     """Solve every deferred cage read of the page together. Returns (page bars, summary).
 
     ``comments``: the page's PDF comments (src/pdf_comments.read_pdf_comments). Each cage read carries
-    them as ``cage_params["_markup_notes"]`` (MARKUP evidence, never DESIGN)."""
+    them as ``cage_params["_markup_notes"]`` (MARKUP evidence, never DESIGN).
+
+    ``foundation``: the job's pile supports (src/foundation_read.read_foundation); attached to
+    the page's cages before the solve. ``foundation_used`` is shared across pages so a
+    support attaches once per job."""
     from .bar_takeoff import convert_barlist_to_records
     from .parametric_dispatcher import apply_parametric_solvers, associate_cage_views
     from .rebar_calculator import generate_full_barlist
@@ -111,6 +138,12 @@ def run_page_cage_pass(collector: List[Dict[str, Any]], page_bars: List[Any], *,
                       "status": "done" if inv.enrich_cage_reads(solve, evidence, findings) else "skipped"})
         steps.append({"step": "typed_overlay_dimensions",
                       "status": "done" if inv.contest_typed_overlays(solve, evidence, findings) else "skipped"})
+    if foundation:
+        from .foundation_read import attach_foundation
+        attach_foundation(solve, foundation, foundation_used, eligible=_buildable_cages(solve, page_map))
+        attached = [str(s.get("structure_label") or s.get("structure_ref") or "") for s in solve if s.get("foundation")]
+        if attached:
+            summary["foundation"] = attached
     try:
         ex = apply_parametric_solvers({"job_id": job_id, "structures": solve}, page_map, param_extractor=None)
     except Exception as exc:  # never lose the page's other rows
