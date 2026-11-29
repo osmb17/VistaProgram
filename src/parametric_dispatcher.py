@@ -585,6 +585,22 @@ def _spiral_hook_from_callouts(dims: Dict[str, Any], struct: Dict[str, Any]) -> 
         dims.setdefault("_ambiguities", []).append(hook)
 
 
+def _apply_foundation(struct: Dict[str, Any], dims: Dict[str, Any], info: Dict[str, Any]) -> None:
+    """Pile length / cage count from the job's foundation read (src/foundation_read.py).
+    No-op without struct["foundation"] (VISTA_FOUNDATION_READ off, or no matching support)."""
+    if isinstance(struct.get("foundation"), dict):
+        from . import foundation_read
+        saved_dims, saved_info = copy.deepcopy(dims), copy.deepcopy(info)
+        try:
+            foundation_read.apply_to_cage_dims(struct, dims, info)
+        except Exception as exc:  # noqa: BLE001 — the cage runs as it would without the pile read
+            logger.warning("parametric_dispatcher: pile read not applied to %r (%s)",
+                           struct.get("structure_label"), exc)
+            dims.clear(); dims.update(saved_dims)
+            info.clear(); info.update(saved_info)
+            struct["foundation"]["error"] = f"{type(exc).__name__}: {exc}"
+
+
 def _spiral_turns_from_callouts(dims: Dict[str, Any], struct: Dict[str, Any]) -> None:
     """Printed spiral finishing turns quoted only in the structure's callout evidence.
 
@@ -926,6 +942,7 @@ def apply_parametric_solvers(
                 _apply_view_facts(struct, solver_dims, cage_info)
             _spiral_hook_from_callouts(solver_dims, struct)
             _spiral_turns_from_callouts(solver_dims, struct)
+            _apply_foundation(struct, solver_dims, cage_info)
             struct["cage_params_extraction"] = cage_info
             cage_plan = direct_plan_code
             cage_blocking = list(cage_info.get("blocking") or [])

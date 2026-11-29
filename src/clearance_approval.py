@@ -61,8 +61,15 @@ FIELD_NAMES = dict(_END_CLEARANCE_NAMES)
 SPIRAL_FAMILY, BRACE_FAMILY = _RINGS, _BRACES
 HELD_FAMILIES: Dict[str, str] = {SPIRAL_FAMILY: "Circular cage spiral", BRACE_FAMILY: "Rack braces"}
 TURNS, BRACE_LEG, BRACE_COUNT = "spiral_end_turns", "brace_leg_in", "brace_count"
-HELD_FIELDS: Tuple[str, ...] = (TURNS, BRACE_LEG, BRACE_COUNT)
-FIELD_NAMES.update({TURNS: "finishing turns each end", BRACE_LEG: "brace leg", BRACE_COUNT: "brace count"})
+# Pile read (src/foundation_read.py, 2026-11-29): the cage depth worked out from the pile table
+# (a row field of the verticals) and the number of cages a detail covers (a structure field:
+# no row changes, no re-run; it only lets a total be shown).
+DEPTH, COUNT = "cage_depth_ft", "cage_count"
+VERTS_FAMILY, STRUCTURE_FAMILY = "rule_cage_verticals", "structure"
+HELD_FAMILIES[STRUCTURE_FAMILY] = "Cage count"
+HELD_FIELDS: Tuple[str, ...] = (TURNS, BRACE_LEG, BRACE_COUNT, DEPTH, COUNT)
+FIELD_NAMES.update({TURNS: "finishing turns each end", BRACE_LEG: "brace leg", BRACE_COUNT: "brace count",
+                    DEPTH: "cage depth", COUNT: "cage count"})
 # kind: enter (type a value in range) | choose (one of the options) | confirm (the shown value only)
 FIELD_SPECS: Dict[str, Dict[str, Any]] = {
     "top_clear_in": {"kind": "enter", "unit": "in", "min": 0.0, "max": 12.0},
@@ -70,6 +77,10 @@ FIELD_SPECS: Dict[str, Dict[str, Any]] = {
     TURNS: {"kind": "choose", "unit": "turns"},
     BRACE_LEG: {"kind": "enter", "unit": "in", "min": 6.0, "max": 48.0},
     BRACE_COUNT: {"kind": "confirm", "unit": "bars"},
+    # Confirm only: a different depth also changes the ring count, so it releases nothing
+    # until the job re-runs with it (recalculate's other-bars check); it is refused, not recorded.
+    DEPTH: {"kind": "confirm", "unit": "in"},
+    COUNT: {"kind": "enter", "unit": "cages", "min": 1.0, "max": 500.0, "integer": True},
 }
 APPROVED_VALUE_TOKEN = "value_approved"        # marks a released held row; NOT a restriction token
 ENGINE_DEFAULT_IN = 3.0
@@ -165,6 +176,8 @@ def fingerprint(job_id: str, s: Dict[str, Any], family: str, row_reason: str, re
                  for b in s.get("bars") or []],
         "row_reason": row_reason,
     }
+    if s.get("cage_count") is not None:          # only when read, so older fingerprints are unchanged
+        body["cage_count"] = s.get("cage_count")
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
@@ -221,6 +234,11 @@ def field_options(s: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
                             "label": f"Vista standard ({pv['rule_id']}): {v:g} turns each end",
                             "evidence": pv.get("evidence")})
         return out
+    if field == DEPTH:
+        if pv.get("value") is None:
+            return []
+        v = round(float(pv["value"]) * 12.0, 2)
+        return [{"value": v, "source": "pile_read", "label": f"{_ft_in(v)} from the pile read", "evidence": pv.get("evidence")}]
     if field == BRACE_COUNT:
         v = pv.get("value", (s.get("inputs") or {}).get(field))
         if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -243,7 +261,23 @@ def held_fields(s: Dict[str, Any], bar: Dict[str, Any]) -> List[str]:
         return []
     if family == BRACE_FAMILY:
         return [f for f in (BRACE_LEG, BRACE_COUNT) if _open_default(prov.get(f) or {})]
+    if family == VERTS_FAMILY and _open_pile_depth(prov.get(DEPTH) or {}):
+        return [DEPTH]
     return []
+
+
+def _open_pile_depth(pv: Dict[str, Any]) -> bool:
+    """A cage depth the pile read set and nobody has confirmed."""
+    return pv.get("source") == "foundation_read" and pv.get("class") == "UNRESOLVED" \
+        and pv.get("value") is not None and not pv.get("accepted_by")
+
+
+def open_cage_count(s: Dict[str, Any]) -> bool:
+    """The pile read gave this cage a count that is not printed (counted, size-matched,
+    conflicting or missing), and the structure has no confirmed count."""
+    c = s.get(COUNT)
+    return isinstance(c, dict) and not c.get("accepted_by") and not (
+        c.get("class") == "OBSERVED" and isinstance(c.get("value"), int))
 
 
 def decision_fields(s: Dict[str, Any], bar: Dict[str, Any]) -> List[str]:
@@ -268,6 +302,8 @@ def validate_field_value(state: Dict[str, Any], value: Any) -> float:
         if not any(abs(v - a) < 1e-9 for a in allowed):
             raise DecisionError(422, f"The {name} must be one of: " + ", ".join(f"{a:g}" for a in allowed) + ".")
         return v
+    if state.get("integer") and v != int(v):
+        raise DecisionError(422, f"The {name} must be a whole number.")
     if not (float(state["min"]) <= v <= float(state["max"])):
         raise DecisionError(422, f"The {name} must be between {state['min']:g} and {state['max']:g} {state['unit']}.")
     return v
@@ -329,6 +365,11 @@ def apply_held_value(field: str, a: Dict[str, Any], inputs: Dict[str, Any],
     old = copy.deepcopy(provenance.get(field) or {})
     who = {"accepted_by": a["reviewer_id"], "accepted_at": a.get("decided_at"), "accepted_note": a.get("reason"),
            "acceptance": "explicit_value", "decision_id": a.get("id")}
+    if field == DEPTH:                     # entered / confirmed in inches; the engine runs feet
+        provenance[field] = {**old, "class": OBSERVED, "value": round(v / 12.0, 4),
+                             "original": {k: old.get(k) for k in ("value", "class", "evidence")}, **who}
+        inputs[field] = round(v / 12.0, 4)
+        return
     if field == TURNS:
         printed = old.get("printed") or {}
         convention = old.get("rule_id") and abs(float(old.get("value") or -1) - v) < 1e-9
@@ -494,6 +535,11 @@ def _strip_resolved(reason: str, fields: List[str], held_row: bool) -> List[str]
     return out
 
 
+def _ft_in(inches: float) -> str:
+    ft, rem = divmod(round(float(inches), 2), 12.0)
+    return f"{int(ft)}'-{round(rem, 2):g}\""
+
+
 def _fmt(v: Optional[float]) -> str:
     return _format_inches_with_step(float(v), step_in=0.25) if v is not None else ""
 
@@ -508,6 +554,10 @@ def _held_line(field: str, a: Dict[str, Any], s: Dict[str, Any]) -> str:
         src = (f"Vista standard {pv['rule_id']}; the drawing prints {float(printed):g}" if convention and printed is not None
                else f"Vista standard {pv.get('rule_id')}" if convention else "the drawing")
         return f"{APPROVED_VALUE_TOKEN}: {FIELD_NAMES[field]} {v:g} ({src}); {who}"
+    if field == DEPTH:
+        was = pv.get("value")
+        return (f"{APPROVED_VALUE_TOKEN}: cage depth {_ft_in(v)} (pile read: {pv.get('evidence') or 'no evidence'}"
+                f"{'' if was is None else f'; shown {_ft_in(float(was) * 12.0)}'}); {who}")
     if field == BRACE_LEG:
         return (f"{APPROVED_VALUE_TOKEN}: brace leg {v:g}\" (was {float(pv.get('value') or 0):g}\", "
                 f"{pv.get('value_origin') or pv.get('class')}); {who}")
@@ -582,7 +632,23 @@ def _held_state(s: Dict[str, Any], field: str) -> Dict[str, Any]:
         out.update(min=spec["min"], max=spec["max"])
     if field == TURNS and pv.get("printed"):
         out["printed"] = pv["printed"]
+    if spec.get("integer"):
+        out["integer"] = True
+    if field == DEPTH:
+        out.update(value_in=round(float(pv["value"]) * 12.0, 2) if pv.get("value") is not None else None,
+                   breakdown=pv.get("breakdown"), supports=pv.get("supports"))
     return out
+
+
+def _count_state(s: Dict[str, Any]) -> Dict[str, Any]:
+    c = s.get(COUNT) or {}
+    spec = FIELD_SPECS[COUNT]
+    return {"field": COUNT, "label": FIELD_NAMES[COUNT].capitalize(), "kind": spec["kind"], "unit": spec["unit"],
+            "min": spec["min"], "max": spec["max"], "integer": True, "options": [],
+            "value": c.get("value"), "class": c.get("class"),
+            "source": "drawing" if c.get("class") == "OBSERVED" else "unresolved" if c.get("class") else "missing",
+            "why": c.get("evidence"), "supports": c.get("supports"), "match": c.get("match"),
+            "source_ref": c.get("evidence")}
 
 
 def _bar_shape(r: Dict[str, Any]) -> str:
@@ -687,7 +753,42 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
                                        for f, a in effective.items()},
                 "_effective": effective, "_reason": reason, "_structure": s, "_calc": calc,
             })
+        if open_cage_count(s):
+            items.append(_count_item(job, s, key, heads, revision))
     return items
+
+
+def _count_item(job: Dict[str, Any], s: Dict[str, Any], key: str, heads: Dict[Tuple[str, str, str], Dict[str, Any]],
+                revision: Optional[str]) -> Dict[str, Any]:
+    """The cage count as a structure-level held value: no barlist row, no re-run. Approved, it
+    is the count a total may use; until then no total is shown (spec 2026-11-28)."""
+    fp = fingerprint(str(job.get("job_id")), s, STRUCTURE_FAMILY, "", revision)
+    head = heads.get((key, STRUCTURE_FAMILY, COUNT))
+    st = field_state(head, fp)
+    dim = {**_count_state(s), "needs_approval": True, "state": st,
+           "head_id": int(head["id"]) if head else None,
+           "approved_value_in": head["value_in"] if st == "approved" else None,
+           "decided_by": head["reviewer_id"] if head else None, "decided_at": head["decided_at"] if head else None}
+    effective = {COUNT: head} if st == "approved" else {}
+    blockers: List[str] = []
+    if revision is None:
+        blockers.append("the job's drawing file is not available, so a decision cannot be tied to a revision")
+    if not effective:
+        blockers.append("cage count has no approval in force")
+    count = int(round(float(head["value_in"]))) if effective and not blockers else None
+    return {
+        "structure_key": key, "structure_ref": s.get("structure_ref"), "structure_label": s.get("structure_label"),
+        "page_number": s.get("page_number"), "family": STRUCTURE_FAMILY, "family_label": HELD_FAMILIES[STRUCTURE_FAMILY],
+        "row_idx": None, "bar": None, "estimated_length": None, "extent": None, "clearances": [dim],
+        "evidence": {"text": dim.get("why"), "bbox": None, "approximate": [], "page": s.get("page_number"),
+                     "review_reasons": []},
+        "other_restrictions": [], "calc_fingerprint": fp, "drawing_revision": revision,
+        "outcome": {"released": count is not None, "cut_length": None, "cut_length_in": None,
+                    "cage_count": count, "blockers": blockers},
+        "approvals_in_force": {f: {k: a[k] for k in ("id", "value_in", "reviewer_id", "reviewer_kind",
+                                                         "decided_at", "reason")} for f, a in effective.items()},
+        "_effective": effective, "_reason": "", "_structure": s, "_calc": None,
+    }
 
 
 def _candidate_texts(row: Dict[str, Any], limit: int = 3) -> List[str]:

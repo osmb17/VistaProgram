@@ -271,6 +271,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
     dims, authority = apply_authority(dims, DIMENSION_FIELDS, REQUIRED_FIELDS)
     has_conf = bool(dims.pop("has_confinement_zone", False))
     shape_rule = dims.pop("_shop_shape_rule", None)   # src/shop_shape_rules.round_cage_dims
+    cage_count = dims.pop("_cage_count", None)        # src/foundation_read.apply_to_cage_dims (rows untouched)
+    prov_extra = dict(dims.pop("_provenance_extra", None) or {})   # field -> extra provenance keys (source, breakdown)
 
     missing = [f for f in REQUIRED_FIELDS if dims.get(f) in (None, "")]
     if dims.get("ring_spacing_in") in (None, "") and not str(dims.get("ring_schedule") or "").strip():
@@ -313,6 +315,9 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
             if cls not in PROVENANCE_CLASSES:
                 cls = OBSERVED
             provenance[f] = {"class": cls, "value": dims[f], "evidence": evidence.get(f)}
+            extra = prov_extra.get(f)
+            if isinstance(extra, dict):
+                provenance[f].update({k: v for k, v in extra.items() if k not in ("class", "value", "evidence")})
 
     def _assume(field: str, value: Any, cls: str, affects: Tuple[str, ...], why: str) -> None:
         provenance[field] = {"class": cls, "value": value, "evidence": None, "assumed": True}
@@ -429,6 +434,8 @@ def build_contract(dims: Dict[str, Any]) -> Dict[str, Any]:
         contract["shop_shape_rule"] = shape_rule
         if not provenance[SHAPE_FIELD].get("confirmed"):
             contract["dimension_authority"]["approval_ready"] = False
+    if isinstance(cage_count, dict):
+        contract["cage_count"] = cage_count
     attach_dropped_families(contract, dims)
     return contract
 
@@ -1028,6 +1035,7 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
         "provenance": contract["provenance"],
         "assumptions": affected,
         "engine_warnings": warnings,
+        **({"cage_count": contract["cage_count"]} if contract.get("cage_count") else {}),
         "needs_review": bool(reasons),
         "review_reasons": reasons,
         "fabrication_withheld": withheld,
@@ -1099,6 +1107,7 @@ def withheld_transverse_callout(contract: Dict[str, Any], warnings: List[Dict[st
         "provenance": contract["provenance"],
         "assumptions": affected,
         "engine_warnings": warnings,
+        **({"cage_count": contract["cage_count"]} if contract.get("cage_count") else {}),
         "needs_review": True,
         "review_reasons": reasons,
         "fabrication_withheld": {"token": token, "field": field, "why": why,
@@ -1166,6 +1175,7 @@ def unmodelled_family_callout(contract: Dict[str, Any], family: Dict[str, Any], 
         "provenance": contract["provenance"],
         "assumptions": [],
         "engine_warnings": warnings,
+        **({"cage_count": contract["cage_count"]} if contract.get("cage_count") else {}),
         "needs_review": True,
         "review_reasons": reasons,
         "fabrication_withheld": {"token": FAMILY_NOT_MODELLED_TOKEN, "field": f"{family.get('role')}_family",

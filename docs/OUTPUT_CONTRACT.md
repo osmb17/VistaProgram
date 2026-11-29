@@ -131,8 +131,17 @@ Cnstruct/RebarGenerator barlist losslessly; `barlist.csv` keeps its v1.0 columns
                 "legs": {a..r: {"in","fmt"}}, "length", "weight_lb", "bend_dims_required",
                 "assumptions", "needs_review", "review_reasons",
                 "fabrication_withheld": null | {"token","field","why"[,"fields"][,"provisional_length_in","placeholder_lap_in"]}}],
-    "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb"}]}
+    "total_weight_lb", "fabrication_ready_weight_lb", "withheld_weight_lb",
+    "cage_count"?: {"value": int|null, "class": "OBSERVED"|"INFERRED"|"CONFLICT"|null,
+                    "evidence", "supports": [...], "match": "location"|"pile_size"}}]}
 ```
+
+`cage_count` (added 2026-11-29, additive, only with `VISTA_FOUNDATION_READ=1` and a
+matching pile support): how many cages this one detail covers, read from the pile data
+table / plan (`src/foundation_read.py`). Rows and `Quantity` stay ONE cage's bars. Only
+an `OBSERVED` value is a printed count; `INFERRED` (counted symbols / rows, or matched by
+pile size only) and `CONFLICT` must be confirmed before any total is shown. Absent key =
+no count read.
 
 `fabrication_withheld` (added 2026-11-03, additive) names why a row carries no cut
 length in `barlist.csv`: `shop_default_not_on_drawing` (the row exists only because of
