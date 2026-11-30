@@ -149,9 +149,35 @@ _SHAPE_MAP = {
 _UNSUPPORTED_SHAPES = {"Rect", "Rng", "C", "L13", "S", "S6", "T1", "T14", "SPI"}
 
 
+def _in_barlist_letters(row: Any) -> tuple:
+    """(row, classic bend type or None). A Classic type 17 bar (B, C, D) in the leg letters
+    barlist.csv can carry (A, B, G; there is no D column and the calculator has no type 17).
+
+    Same bar, same legs, same cut length: a U's tails go to A and G with the body in B
+    (type 2); an L keeps the order its rule wrote (type 1). Works on a copy; the engine row
+    (and so classic parity) is untouched. Anything else is returned as it is.
+    """
+    if str(getattr(row, "bend_type", "") or "").strip() != "17":
+        return row, None
+    import copy as _copy
+    b, c, d = (getattr(row, f"leg_{k}_in", None) for k in "bcd")
+    shape = str(getattr(row, "shape", "") or "")
+    out = _copy.copy(row)
+    if shape == "U" and b and c and d:
+        out.bend_type, out.leg_a_in, out.leg_b_in, out.leg_g_in = "2", b, c, d
+        out.leg_c_in = out.leg_d_in = None
+        return out, "17"
+    if shape == "L" and b and c and not d:
+        first, second = getattr(row, "_l_as_written", None) or (c, b)
+        out.bend_type, out.leg_a_in, out.leg_b_in, out.leg_c_in = "1", first, second, None
+        return out, "17"
+    return row, None
+
+
 def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
     """Convert a vistadetail BarRow dataclass into the dict shape the
     parametric dispatcher / rebar_calculator expect."""
+    row, classic_bend = _in_barlist_letters(row)
     mark = str(getattr(row, "mark", "") or "").strip()
     shape = str(getattr(row, "shape", "") or "Str")
     bend_type = str(getattr(row, "bend_type", "") or "").strip()
@@ -198,6 +224,8 @@ def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
     out["shape_type"] = mapped_shape or "straight"
     if bend_type:
         out["bend_chart_type"] = bend_type
+    if classic_bend:
+        out["classic_bend_type"] = classic_bend      # Classic prints this bar as type 17 (B, C, D)
 
     flags = [review] if review else []
     if mapped_shape is None:
@@ -385,6 +413,50 @@ class VistaTemplateSolver(StandardPlanSolver):
         return callouts
 
 
+class GInletSolver(VistaTemplateSolver):
+    """Caltrans G1 / G3 / G4 / G5 / G6 inlets on the Classic "G Inlet" calculator
+    (pinned in vistadetail/UPSTREAM_INLET.json).
+
+    Input card:
+      * inlet_type and H (y_dim_ft) are always required;
+      * G1 / G3 / G5: wall thickness falls back to the 6" standard; box length and grate
+        type do not apply (fixed 3'-0" x 2'-0" interior);
+      * G4 / G6: not routed yet (see _resolve_inputs). When they are, wall thickness, box
+        length and grate type will all be required: their standard wall is 9", not the
+        template's 6" default, and the box length varies, so nothing is assumed.
+    The solver never fires from a label alone: the type must arrive as an input. Rows are
+    ONE inlet's bars; a count in the inputs is ignored here (it is carried as a count,
+    not multiplied into the rows).
+    """
+
+    _FIXED_BOX = {"G1", "G3", "G5"}
+    _VARIABLE_BOX = {"G4", "G6"}
+
+    def _resolve_inputs(self, dimensions: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        dims = {self._dim_aliases.get(k, k): v for k, v in (dimensions or {}).items() if v is not None}
+        inlet_type = str(dims.get("inlet_type") or "").strip().upper()
+        if inlet_type not in self._FIXED_BOX | self._VARIABLE_BOX or "y_dim_ft" not in dims:
+            return None
+        if inlet_type in self._VARIABLE_BOX:
+            # Not routed yet (2026-11-30): the barlist path recomputes a bent bar's length from
+            # its legs with its own bend deduction, and the G4 / G6 rules cut some L-bars without
+            # one (3/4" apart on a 7'-4" bar). Until the engine length is carried as written,
+            # a G4 / G6 gives no rows here rather than a cut that differs from Classic.
+            return None
+        template = self._template_cls()
+        raw = {f.name: f.default for f in template.inputs}
+        keep = {"inlet_type", "y_dim_ft", "wall_thick_in"} | ({"x_dim_ft", "grate_type"} if inlet_type in self._VARIABLE_BOX else set())
+        raw.update({k: dims[k] for k in keep if k in dims})
+        raw["inlet_type"] = inlet_type
+        raw["num_structures"] = 1
+        return raw
+
+    def matches(self, structure_label: str, dimensions: Dict[str, Any]) -> float:
+        if self._resolve_inputs(dimensions) is not None:
+            return 0.8
+        return 0.0
+
+
 # ---------------------------------------------------------------------------
 # Registrations — first wave, chosen to cover clean_examples gold cases.
 # Aliases let Claude emit generic dimension names in caltrans_params.
@@ -422,6 +494,17 @@ def _register_all() -> None:
     except ImportError as exc:
         logger.warning("vista_engine_adapter: vendored engine unavailable: %s", exc)
         return
+
+    try:
+        from vistadetail.engine.templates.g_inlet import GInletTemplate
+        register_solver(GInletSolver(
+            "VISTA_G_INLET", GInletTemplate, keywords=[],
+            dim_aliases={"H_ft": "y_dim_ft", "height_ft": "y_dim_ft", "T_in": "wall_thick_in",
+                         "wall_thickness_in": "wall_thick_in", "L1_ft": "x_dim_ft", "box_length_ft": "x_dim_ft"},
+            plan_description="Caltrans D72B/D72C G1/G3/G4/G5/G6 inlet (CNStruct Classic G Inlet engine, pinned)",
+        ))
+    except ImportError as exc:
+        logger.warning("vista_engine_adapter: G Inlet engine unavailable: %s", exc)
 
     register_solver(VistaTemplateSolver(
         "VISTA_COLLAR", CollarTemplate,
