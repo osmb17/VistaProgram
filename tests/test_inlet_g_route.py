@@ -186,3 +186,58 @@ def test_a_non_engine_counted_row_without_plan_dims_is_still_skipped():
     s = {"structure_label": "Slab", "structure_ref": "S1", "element_type": "slab", "page_number": 1, "dimensions": {},
          "rebar_callouts": [{"bar_size": "#4", "quantity": 4, "bar_type": "fixed_qty", "dim_b": "3-0", "location": "mat"}]}
     assert generate_full_barlist({"structures": [s]}) == []
+
+
+# ── the inlet read's trust decides the hold ──────────────────────────────
+
+def _read_struct(**height_kw):
+    from src import inlet_read as ir
+    inlet = {"mark": "DI-1", "inlet_type": {"value": "G1", "verbatim": "TYPE G1 INLET"},
+             "height": {"value_text": "4'-6\"", "verbatim": "H = 4'-6\"", "how": "printed"}}
+    inlet.update(height_kw)
+    structs = ir.inlet_structures([ir.classify_inlet(inlet), ir.classify_inlet({**inlet, "mark": "DI-2"})], page=1)
+    assert len(structs) == 1
+    return structs[0]
+
+
+def _recs_of(struct):
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.rebar_calculator import generate_full_barlist
+    ex = apply_parametric_solvers({"structures": [copy.deepcopy(struct)]}, None)
+    return [r.model_dump() for r in convert_barlist_to_records(generate_full_barlist(ex), "t", 1)]
+
+
+def test_a_printed_height_releases_the_cuts():
+    recs, eng = _recs_of(_read_struct()), _engine(inlet_type="G1", y_dim_ft=4.5)
+    assert len(recs) == len(eng)
+    for r, e in zip(recs, eng):
+        assert _same(r.get("cut_length_final"), e.length_in), e.mark
+        assert "unverified_dimension" not in (r.get("needs_review_reason") or "")
+        assert int(r["quantity"]) == e.qty                      # one inlet's bars, not times the count
+
+
+def test_a_height_from_elevations_stays_held_with_its_breakdown():
+    s = _read_struct(height=None, top_elev_ft={"value": 105.5, "verbatim": "TG 105.50"},
+                     flowline_elev_ft={"value": 101.0, "verbatim": "FL 101.00"})
+    for r in _recs_of(s):
+        assert not r.get("cut_length_final")
+        assert "unverified_dimension" in r["needs_review_reason"] and "105.5" in r["needs_review_reason"]
+
+
+def test_the_count_rides_the_payload_and_the_classic_file(tmp_path):
+    import json as _json
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.export import export_classic_barlist
+    from src.rebar_calculator import generate_full_barlist
+    ex = apply_parametric_solvers({"structures": [_read_struct()]}, None)
+    recs = convert_barlist_to_records(generate_full_barlist(ex), "t", 1)
+    s = _json.loads(export_classic_barlist(recs, tmp_path).read_text())["structures"][0]
+    assert s["structure_count"] == {"value": 2, "class": "INFERRED", "evidence": s["structure_count"]["evidence"]}
+    assert "DI-1" in s["structure_count"]["evidence"]
+
+
+def test_a_trust_label_alone_cannot_release_without_the_read_evidence():
+    """Only OBSERVED with its quoted evidence releases; anything else is held."""
+    for params in ({"h_trust": "OBSERVED"}, {"h_trust": "observed", "h_evidence": ""}, {"h_trust": "INFERRED", "h_evidence": "x"}):
+        recs = _records("G1", H_ft=4.5, **params)
+        assert recs and all(not r.get("cut_length_final") for r in recs)

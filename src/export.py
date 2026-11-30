@@ -439,6 +439,10 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
             "fabrication_ready_weight_lb": 0.0, "withheld_weight_lb": 0.0,
         })
+        if p.get("structure_count") and "structure_count" not in s:
+            # Identical standard-plan structures this one entry covers (src/inlet_read.py).
+            # Additive; rows and Quantity stay one structure's bars.
+            s["structure_count"] = p["structure_count"]
         if p.get("cage_count") and "cage_count" not in s:
             # Cages this one detail covers (src/foundation_read.py). Additive; rows and
             # Quantity stay one cage's bars.

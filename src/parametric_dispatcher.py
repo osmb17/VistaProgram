@@ -877,6 +877,11 @@ def apply_parametric_solvers(
                     solver_dims[k] = float(v)
                 except (TypeError, ValueError):
                     solver_dims[k] = v
+            if not isinstance(struct.get("inlet_read"), dict):
+                # Trust labels come only from the inlet read (src/inlet_read.py); a general
+                # extraction cannot assert that a height was verified.
+                for _k in ("h_trust", "h_evidence", "structure_count", "count_trust", "count_evidence"):
+                    solver_dims.pop(_k, None)
             _raw_code = str(caltrans_params["plan_code"]).upper().strip()
             if direct_plan_code == "VISTA_G_INLET" and "inlet_type" not in solver_dims and _raw_code in ("G1", "G3", "G5", "G6"):
                 solver_dims["inlet_type"] = _raw_code      # the plan code IS the inlet type

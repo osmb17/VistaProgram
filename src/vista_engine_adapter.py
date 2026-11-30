@@ -494,7 +494,24 @@ class GInletSolver(VistaTemplateSolver):
                                      "inputs": dict(raw), "rows": tuple(rows), "row_refs": None}
             _notify_engine_rows(event)
             row_refs = _valid_row_refs(event.get("row_refs"), len(rows))
-        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=dict(self._HEIGHT_HOLD)) for r in rows]
+        # Only the inlet read's OBSERVED height, with its quoted evidence, releases a cut
+        # (src/inlet_read.py). Derived, unlabelled or unquoted: held, with what is known.
+        trust, proof = str((dimensions or {}).get("h_trust") or ""), str((dimensions or {}).get("h_evidence") or "").strip()
+        withheld: Optional[Dict[str, Any]] = None
+        if not (trust == "OBSERVED" and proof):
+            withheld = dict(self._HEIGHT_HOLD)
+            if trust == "DERIVED" and proof:
+                withheld["why"] = ("y_dim_ft: inlet height worked out from elevations, not printed: " + proof +
+                                   " — cut length withheld until the dimension is verified; count, size and shape stay for review")
+        count = None
+        if (dimensions or {}).get("structure_count") is not None:
+            count = {"value": int(float(dimensions["structure_count"])),
+                     "class": str(dimensions.get("count_trust") or "INFERRED"),
+                     "evidence": str(dimensions.get("count_evidence") or "")}
+        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=withheld) for r in rows]
+        if count:
+            for c in callouts:
+                c["classic_engine_row"]["structure_count"] = count
         if row_refs is not None:
             for callout, ref in zip(callouts, row_refs):
                 callout["_topology_refs"] = (ref,)
