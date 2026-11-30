@@ -149,35 +149,9 @@ _SHAPE_MAP = {
 _UNSUPPORTED_SHAPES = {"Rect", "Rng", "C", "L13", "S", "S6", "T1", "T14", "SPI"}
 
 
-def _in_barlist_letters(row: Any) -> tuple:
-    """(row, classic bend type or None). A Classic type 17 bar (B, C, D) in the leg letters
-    barlist.csv can carry (A, B, G; there is no D column and the calculator has no type 17).
-
-    Same bar, same legs, same cut length: a U's tails go to A and G with the body in B
-    (type 2); an L keeps the order its rule wrote (type 1). Works on a copy; the engine row
-    (and so classic parity) is untouched. Anything else is returned as it is.
-    """
-    if str(getattr(row, "bend_type", "") or "").strip() != "17":
-        return row, None
-    import copy as _copy
-    b, c, d = (getattr(row, f"leg_{k}_in", None) for k in "bcd")
-    shape = str(getattr(row, "shape", "") or "")
-    out = _copy.copy(row)
-    if shape == "U" and b and c and d:
-        out.bend_type, out.leg_a_in, out.leg_b_in, out.leg_g_in = "2", b, c, d
-        out.leg_c_in = out.leg_d_in = None
-        return out, "17"
-    if shape == "L" and b and c and not d:
-        first, second = getattr(row, "_l_as_written", None) or (c, b)
-        out.bend_type, out.leg_a_in, out.leg_b_in, out.leg_c_in = "1", first, second, None
-        return out, "17"
-    return row, None
-
-
 def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
     """Convert a vistadetail BarRow dataclass into the dict shape the
     parametric dispatcher / rebar_calculator expect."""
-    row, classic_bend = _in_barlist_letters(row)
     mark = str(getattr(row, "mark", "") or "").strip()
     shape = str(getattr(row, "shape", "") or "Str")
     bend_type = str(getattr(row, "bend_type", "") or "").strip()
@@ -224,8 +198,6 @@ def _bar_row_to_callout(row: Any, plan_code: str) -> Dict[str, Any]:
     out["shape_type"] = mapped_shape or "straight"
     if bend_type:
         out["bend_chart_type"] = bend_type
-    if classic_bend:
-        out["classic_bend_type"] = classic_bend      # Classic prints this bar as type 17 (B, C, D)
 
     flags = [review] if review else []
     if mapped_shape is None:
@@ -413,6 +385,56 @@ class VistaTemplateSolver(StandardPlanSolver):
         return callouts
 
 
+_PAYLOAD_LEGS = ("a", "b", "c", "d", "g", "j", "k", "o")
+
+
+def classic_row_callout(row: Any, plan_code: str, template: Any, inputs: Dict[str, Any],
+                        withheld: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One Classic engine row as a callout the calculator maps verbatim
+    (rebar_calculator._classic_engine_bar): no length, bend-type or leg is recomputed.
+    Same lossless payload shape the cage engines emit (src/cage_engine.py)."""
+    import dataclasses
+    import json as _json
+    from pathlib import Path as _Path
+    from vistadetail.engine.hooks import BAR_WEIGHT_LB_FT
+    from vistadetail.engine.schema import fmt_inches
+    raw = dataclasses.asdict(row)
+    legs = {L: {"in": raw.get(f"leg_{L}_in"),
+                "fmt": fmt_inches(raw[f"leg_{L}_in"]) if raw.get(f"leg_{L}_in") is not None else ""}
+            for L in _PAYLOAD_LEGS}
+    review = str(raw.get("review_flag") or "").strip()
+    reasons = [f"engine: {review}"] if review else []
+    if withheld:
+        reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
+    try:
+        pin = _json.loads((_Path(__file__).resolve().parents[1] / "vistadetail" / "UPSTREAM_INLET.json").read_text())
+        upstream_commit = str(pin.get("upstream_commit") or "")
+    except (OSError, ValueError):
+        upstream_commit = ""
+    payload = {
+        "row": raw,
+        "fmt": {"length": fmt_inches(row.length_in), "legs": legs},
+        "weight_lb": round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2),
+        "engine": {"template": template.name, "template_version": getattr(template, "version", ""),
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": upstream_commit},
+        "contract_version": None, "dimension_authority": None,
+        "inputs": dict(inputs), "provenance": {}, "assumptions": [], "engine_warnings": [],
+        "needs_review": bool(reasons), "review_reasons": reasons, "fabrication_withheld": withheld or None,
+    }
+    out: Dict[str, Any] = {
+        "quantity": int(row.qty), "bar_size": str(row.size), "bar_type": "fixed_qty",
+        "bar_marks": [row.mark] if row.mark else [],
+        "location": raw.get("ref") or "", "description": raw.get("notes") or "",
+        "shape_type": _SHAPE_MAP.get(str(row.shape or "Str"), "straight"),
+        "source": f"vista_engine:{plan_code}", "confidence": 1.0,
+        "classic_engine_row": payload,
+    }
+    if reasons:
+        out["needs_review"], out["needs_review_reason"] = True, " | ".join(reasons)
+    return out
+
+
 class GInletSolver(VistaTemplateSolver):
     """Caltrans G1 / G3 / G4 / G5 / G6 inlets on the Classic "G Inlet" calculator
     (pinned in vistadetail/UPSTREAM_INLET.json).
@@ -421,14 +443,21 @@ class GInletSolver(VistaTemplateSolver):
       * inlet_type and H (y_dim_ft) are always required;
       * G1 / G3 / G5: wall thickness falls back to the 6" standard; box length and grate
         type do not apply (fixed 3'-0" x 2'-0" interior);
-      * G4 / G6: not routed yet (see _resolve_inputs). When they are, wall thickness, box
-        length and grate type will all be required: their standard wall is 9", not the
-        template's 6" default, and the box length varies, so nothing is assumed.
+      * G4 / G6: wall thickness, box length and grate type are all required. Their standard
+        wall is 9", not the template's 6" default, and the box length varies, so nothing
+        is assumed.
+    Rows leave as Classic's own rows (``classic_engine_row``, the cage engines' lane): the
+    calculator maps them onto the barlist without recomputing length, bend type or legs.
     The solver never fires from a label alone: the type must arrive as an input. Rows are
     ONE inlet's bars; a count in the inputs is ignored here (it is carried as a count,
     not multiplied into the rows).
     """
 
+    # Until the quoted inlet read supplies where H came from (printed vs worked out from
+    # elevations), no inlet cut is released: bars, legs and the engine length stay visible.
+    _HEIGHT_HOLD = {"token": "unverified_dimension", "field": "y_dim_ft", "fields": ["y_dim_ft"],
+                    "why": "y_dim_ft: inlet height is not yet verified against a quoted drawing value — "
+                           "cut length withheld until the dimension is verified; count, size and shape stay for review"}
     _FIXED_BOX = {"G1", "G3", "G5"}
     _VARIABLE_BOX = {"G4", "G6"}
 
@@ -437,11 +466,7 @@ class GInletSolver(VistaTemplateSolver):
         inlet_type = str(dims.get("inlet_type") or "").strip().upper()
         if inlet_type not in self._FIXED_BOX | self._VARIABLE_BOX or "y_dim_ft" not in dims:
             return None
-        if inlet_type in self._VARIABLE_BOX:
-            # Not routed yet (2026-11-30): the barlist path recomputes a bent bar's length from
-            # its legs with its own bend deduction, and the G4 / G6 rules cut some L-bars without
-            # one (3/4" apart on a 7'-4" bar). Until the engine length is carried as written,
-            # a G4 / G6 gives no rows here rather than a cut that differs from Classic.
+        if inlet_type in self._VARIABLE_BOX and any(k not in dims for k in ("wall_thick_in", "x_dim_ft", "grate_type")):
             return None
         template = self._template_cls()
         raw = {f.name: f.default for f in template.inputs}
@@ -455,6 +480,25 @@ class GInletSolver(VistaTemplateSolver):
         if self._resolve_inputs(dimensions) is not None:
             return 0.8
         return 0.0
+
+    def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
+        from vistadetail.engine.classic_parity import generate_barlist_classic
+        raw = self._resolve_inputs(dimensions)
+        if raw is None:
+            raise ValueError(f"{self.plan_code}: missing or unsupported inputs (got {sorted((dimensions or {}).keys())})")
+        template = self._template_cls()
+        rows = generate_barlist_classic(template, raw, cast(Any, _SilentReasoningLog()))
+        row_refs: Optional[tuple] = None
+        if _ENGINE_ROW_OBSERVERS:            # same capture contract as VistaTemplateSolver.solve
+            event: Dict[str, Any] = {"plan_code": self.plan_code, "template": self._template_cls.__name__,
+                                     "inputs": dict(raw), "rows": tuple(rows), "row_refs": None}
+            _notify_engine_rows(event)
+            row_refs = _valid_row_refs(event.get("row_refs"), len(rows))
+        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=dict(self._HEIGHT_HOLD)) for r in rows]
+        if row_refs is not None:
+            for callout, ref in zip(callouts, row_refs):
+                callout["_topology_refs"] = (ref,)
+        return callouts
 
 
 # ---------------------------------------------------------------------------

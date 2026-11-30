@@ -139,7 +139,7 @@ REVIEWABLE_FIELDS = (
 DERIVED_FIELDS = (
     "Length", "CutLength", "CutLengthRaw", "CutLengthFinal",
     "EstimatedCutLength", "FabricatorCutLength", "JipDeduction",
-    "DimA", "DimB", "DimC", "DimG", "BarShape", "BendType", "BendChartType",
+    "DimA", "DimB", "DimC", "DimD", "DimG", "BarShape", "BendType", "BendChartType",
 )
 # A customer revision ("Carlos wants the verticals at 48in") changes what the
 # job builds, not how the drawing was read, so it may also set the bar length.

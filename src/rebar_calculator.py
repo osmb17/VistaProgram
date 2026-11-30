@@ -4401,6 +4401,7 @@ def _classic_engine_bar(callout: Dict[str, Any]) -> Dict[str, Any]:
         "dim_a": _f(row.get("leg_a_in")),
         "dim_b": _f(row.get("leg_b_in")) if shape != "Str" else length_text,
         "dim_c": _f(row.get("leg_c_in")),
+        "dim_d": _f(row.get("leg_d_in")),      # type 17: B / C / D (U) or B / C (L)
         "dim_g": _f(row.get("leg_g_in")),
         "hoop_od_in": None,
         "lap_length_in": None,
@@ -4598,7 +4599,9 @@ def _classic_engine_entry(
     inputs = (callouts[0][CLASSIC_ROW_KEY].get("inputs") or {})
     try:
         from vistadetail.engine.schema import fmt_inches
-        if "section_width_in" in inputs:          # rectangular cage
+        if "inlet_type" in inputs:                # standard-plan inlet (Classic G Inlet)
+            dims_display = f"Type {inputs['inlet_type']} inlet, H {fmt_inches(float(inputs['y_dim_ft']) * 12)}"
+        elif "section_width_in" in inputs:        # rectangular cage
             dims_display = (
                 f"section {fmt_inches(float(inputs['section_width_in']))} x "
                 f"{fmt_inches(float(inputs['section_depth_in']))} x "

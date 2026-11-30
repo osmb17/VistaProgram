@@ -1,8 +1,9 @@
 """G inlets route to the Classic G Inlet calculator from a small input card (synthetic inputs).
 
-Card: G1 / G3 / G5 need the type and H; their wall thickness is the 6" standard.
-G4 / G6 are not routed yet: the barlist path does not carry their engine cut lengths exactly.
-G4 keeps its existing alias until the G2 comparison report is reviewed.
+Card: G1 / G3 / G5 need the type and H; their wall thickness is the 6" standard. G4 / G6 also need
+wall thickness, box length and grate type: their standards differ, so nothing is assumed.
+Rows are Classic's own rows: length, bend type and legs (B, C, D for type 17) verbatim.
+The plan code G4 keeps its existing alias until the G2 comparison report is reviewed.
 """
 from __future__ import annotations
 
@@ -33,10 +34,9 @@ def test_g1_with_type_and_height_gives_the_classic_rows():
     assert res is not None and len(res.bar_rows) == len(want)
     assert [(r["bar_size"], int(r["quantity"])) for r in res.bar_rows] == [(w["size"], w["qty"]) for w in want]
     assert all(r["bar_type"] == "fixed_qty" for r in res.bar_rows)
-    # barlist.csv has no D column: a Classic type 17 bar is carried in A / B / G letters,
-    # and the row remembers that Classic prints it as 17.
-    assert {r.get("classic_bend_type") for r in res.bar_rows} >= {"17"}
-    assert "17" not in {str(r.get("bend_chart_type") or "") for r in res.bar_rows}
+    # The rows are Classic's own rows (same path as the cage engines), bend type 17 included.
+    assert all(isinstance(r.get("classic_engine_row"), dict) for r in res.bar_rows)
+    assert [r["classic_engine_row"]["row"]["bend_type"] for r in res.bar_rows] == [w["bend_type"] for w in want]
 
 
 @pytest.mark.parametrize("code", ["G1", "G3", "G5", "G6", "G_INLET"])
@@ -67,9 +67,10 @@ def test_an_unknown_type_solves_nothing(bad):
 
 
 @pytest.mark.parametrize("inlet_type", ["G4", "G6"])
-def test_g4_and_g6_are_not_routed_yet(inlet_type):
-    """Their L-bars come out 3/4" from the engine on the barlist path; no rows beats a cut that differs."""
-    assert _solve(inlet_type=inlet_type, H_ft=6.0, T_in=9.0, L1_ft=4.0, grate_type="Type 24") is None
+def test_g4_and_g6_need_wall_thickness_box_length_and_grate(inlet_type):
+    assert _solve(inlet_type=inlet_type, H_ft=6.0) is None
+    assert _solve(inlet_type=inlet_type, H_ft=6.0, T_in=9.0, L1_ft=4.0) is None
+    assert _solve(inlet_type=inlet_type, H_ft=6.0, T_in=9.0, L1_ft=4.0, grate_type="Type 24") is not None
 
 
 def test_g1_uses_the_standard_wall_when_not_given_and_the_given_one_when_printed():
@@ -116,15 +117,64 @@ def _records(code, **params):
     return [r.model_dump() for r in convert_barlist_to_records(generate_full_barlist(ex), "t", 1)]
 
 
-@pytest.mark.parametrize("code", ["G1", "G3", "G5"])
-@pytest.mark.parametrize("h", [3.0, 4.5, 6.0, 8.0, 10.5])
-def test_barlist_rows_carry_the_engine_quantity_and_cut(code, h):
-    recs, eng = _records(code, H_ft=h), _engine(inlet_type=code, y_dim_ft=h)
+def _same(text, inches):
+    return (inches is None and not text) or (inches is not None and _inches(text) is not None and abs(_inches(text) - inches) < 0.13)
+
+
+def _check(recs, eng):
     assert len(recs) == len(eng) > 0
     for r, e in zip(recs, eng):
-        cut = _inches(r.get("cut_length_final") or r.get("cut_length"))
-        assert int(r["quantity"]) == e.qty and r["bar_size"] == e.size
-        assert cut is not None and abs(cut - e.length_in) <= 0.25, (e.mark, cut, e.length_in)
+        assert int(r["quantity"]) == e.qty and r["bar_size"] == e.size and r["bar_mark"] == e.mark
+        # The height is not yet verified against a quoted drawing value (the inlet read is the
+        # next phase), so the engine length is a labelled estimate and no cut is released.
+        assert not r.get("cut_length_final") and not r.get("cut_length")
+        assert _same(r.get("estimated_cut_length"), e.length_in), (e.mark, r.get("estimated_cut_length"), e.length_in)
+        assert "unverified_dimension" in (r.get("needs_review_reason") or "")
+        assert (r.get("bend_chart_type") or "") == (e.bend_type or "")
+        if e.shape != "Str":
+            for leg in "abcdg":
+                assert _same(r.get(f"dim_{leg}"), getattr(e, f"leg_{leg}_in")), (e.mark, leg)
+
+
+@pytest.mark.parametrize("code", ["G1", "G3", "G5"])
+@pytest.mark.parametrize("h", [3.0, 4.5, 6.0, 8.0, 10.5])
+def test_barlist_rows_are_the_engine_rows(code, h):
+    _check(_records(code, H_ft=h), _engine(inlet_type=code, y_dim_ft=h))
+
+
+@pytest.mark.parametrize("inlet_type", ["G4", "G6"])
+@pytest.mark.parametrize("grate", ["Type 24", "Type 18"])
+def test_g4_and_g6_barlist_rows_are_the_engine_rows(inlet_type, grate):
+    recs = _records("G_INLET", inlet_type=inlet_type, H_ft=6.0, T_in=9.0, L1_ft=4.0, grate_type=grate)
+    _check(recs, _engine(inlet_type=inlet_type, y_dim_ft=6.0, wall_thick_in=9.0, x_dim_ft=4.0, grate_type=grate))
+
+
+def test_a_type_17_u_bar_prints_b_c_d_and_no_a_or_g():
+    u = next(r for r in _records("G1", H_ft=4.5) if r["bar_mark"] == "400")
+    assert (u["bend_chart_type"], u["dim_a"], u["dim_g"]) == ("17", None, None)
+    assert (u["dim_b"], u["dim_c"], u["dim_d"]) == ("1-0", "2-6", "1-0")
+
+
+def test_barlist_csv_has_a_dim_d_column_next_to_dim_c(tmp_path):
+    import csv
+    from src.bar_takeoff import convert_barlist_to_records
+    from src.export import export_bar_takeoff
+    from src.rebar_calculator import generate_full_barlist
+    ex = apply_parametric_solvers({"structures": [_struct("G1", H_ft=4.5)]}, None)
+    export_bar_takeoff(convert_barlist_to_records(generate_full_barlist(ex), "t", 1), tmp_path)
+    rows = list(csv.DictReader(open(tmp_path / "barlist.csv")))
+    cols = list(rows[0])
+    assert cols[cols.index("DimC") + 1] == "DimD"
+    u = next(r for r in rows if r["BarMark"] == "400")
+    assert (u["BendChartType"], u["DimB"], u["DimC"], u["DimD"], u["DimA"], u["DimG"]) == ("17", "1-0", "2-6", "1-0", "", "")
+    assert u["CutLengthFinal"] == "" and u["EstimatedCutLength"] == "4-4"
+    assert "unverified_dimension" in u["NeedsReviewReason"] and "inlet height" in u["NeedsReviewReason"]
+
+
+def test_inlet_rows_are_restricted_by_the_fabrication_gate():
+    from src.fabrication_gate import restriction
+    for r in _records("G1", H_ft=4.5):
+        assert restriction(r.get("needs_review_reason") or "")
 
 
 def test_a_structure_read_with_only_a_height_keeps_its_engine_rows():

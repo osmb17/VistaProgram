@@ -203,6 +203,7 @@ class BarRecord(BaseModel):
     dim_a: Optional[str] = None               # Main span / gut length
     dim_b: Optional[str] = None               # First leg / hook (both U-bar and right-angle)
     dim_c: Optional[str] = None               # Second leg for type 3/4 bars
+    dim_d: Optional[str] = None               # Bend type 17 only: second tail of a U (B / C / D)
     dim_g: Optional[str] = None               # Second leg for U-bar ONLY (null for right-angle)
     hook_left: Optional[str] = None           # e.g., "0-10", "2-0", "none"
     hook_right: Optional[str] = None          # e.g., "0-10", "2-0", "none"

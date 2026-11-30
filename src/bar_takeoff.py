@@ -2154,6 +2154,7 @@ def convert_barlist_to_records(
                 dim_a=bar.get('dim_a'),
                 dim_b=bar.get('dim_b'),
                 dim_c=bar.get('dim_c'),
+                dim_d=bar.get('dim_d'),
                 dim_g=bar.get('dim_g'),
                 hook_left=bar.get('hook_left', 'none'),
                 hook_right=bar.get('hook_right', 'none'),

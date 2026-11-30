@@ -280,7 +280,7 @@ BAR_COLUMNS = [
     "BarMark", "BarSize", "Quantity", "Spacing", "Location", "Description",
     # ── Bend chart (Step 6) ───────────────────────────────────────────────────
     "BarShape", "BendType", "BendChartType",
-    "DimA", "DimB", "DimC", "DimG",
+    "DimA", "DimB", "DimC", "DimD", "DimG",
     "HookLeft", "HookRight",
     # ── Cut lengths (Step 7) ──────────────────────────────────────────────────
     # EstimatedCutLength = geometric sum of legs before JIP deduction
@@ -341,6 +341,7 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
             "DimA": bar.dim_a,
             "DimB": bar.dim_b,
             "DimC": bar.dim_c,
+            "DimD": bar.dim_d,
             "DimG": bar.dim_g,
             "HookLeft": bar.hook_left,
             "HookRight": bar.hook_right,
@@ -1112,6 +1113,7 @@ def export_interactive_report(
                 "dim_a": b.dim_a or "",
                 "dim_b": b.dim_b or "",
                 "dim_c": b.dim_c or "",
+                "dim_d": b.dim_d or "",
                 "dim_g": b.dim_g or "",
                 "location": b.location or "",
                 "description": b.description or "",
