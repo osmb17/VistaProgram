@@ -278,6 +278,10 @@ class JobStore:
                 """
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_clearance_job ON clearance_approvals(job_id, id)")
+            # What the reviewer was shown when deciding (value, source, the drawing's own words),
+            # kept on the decision so a later re-run of the job cannot change the record. Nullable:
+            # earlier decisions and an older release's inserts leave it empty.
+            self._ensure_columns(conn, "clearance_approvals", {"original_evidence": "TEXT"})
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS clearance_approvals_no_update
@@ -483,6 +487,7 @@ class JobStore:
     _CLEARANCE_COLS = ("job_id", "structure_key", "family", "field", "action", "value_in", "reason",
                        "reviewer_id", "reviewer_kind", "reviewer_email", "decided_at",
                        "calc_fingerprint", "drawing_revision", "request_id")
+    _CLEARANCE_OPTIONAL_COLS = ("original_evidence",)
 
     def append_clearance_decision(self, expected_head_id: Optional[int] = None,
                                   **record: Any) -> Tuple[Dict[str, Any], bool]:
@@ -515,10 +520,11 @@ class JobStore:
             if head_id != expected_head_id:
                 conn.execute("ROLLBACK")
                 raise ClearanceConflict(head_id)
+            cols = self._CLEARANCE_COLS + tuple(c for c in self._CLEARANCE_OPTIONAL_COLS if c in record)
             cur = conn.execute(
-                f"INSERT INTO clearance_approvals ({', '.join(self._CLEARANCE_COLS)}) "
-                f"VALUES ({', '.join('?' for _ in self._CLEARANCE_COLS)})",
-                tuple(record[c] for c in self._CLEARANCE_COLS))
+                f"INSERT INTO clearance_approvals ({', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)})",
+                tuple(record[c] for c in cols))
             row = conn.execute("SELECT * FROM clearance_approvals WHERE id = ?", (cur.lastrowid,)).fetchone()
             conn.execute("COMMIT")
             return dict(row), True

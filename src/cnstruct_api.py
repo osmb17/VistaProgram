@@ -1588,18 +1588,19 @@ def create_app(
         ? `Signed in as ${d.reviewer.id}. Enter the actual clearance for each missing end. Your identity and the time are recorded by the server.`
         : 'You can see what is withheld, but you are not authorized to approve engineering clearances.';
       document.getElementById('clearanceItems').innerHTML = d.items.map((it, i) => {
-        const dims = [Object.assign({}, it.extent, {name: 'Cage extent', extent: true})]
-          .concat(it.clearances.map(c => Object.assign({}, c, {name: c.field === 'top_clear_in' ? 'Top clearance' : 'Bottom clearance'})));
+        const dims = (it.extent ? [Object.assign({}, it.extent, {name: 'Cage extent', extent: true})] : [])
+          .concat(it.clearances.map(c => Object.assign({}, c, {name: c.label || c.field})));
         const dimRows = dims.map(c => `
           <tr>
             <td style="padding:3px 8px 3px 0;">${esc(c.name)}</td>
-            <td style="padding:3px 8px;font-family:var(--mono);">${c.extent ? esc(c.value) + ' ft' : clrInches(c.value)}</td>
+            <td style="padding:3px 8px;font-family:var(--mono);">${c.extent ? esc(c.value) + ' ft' : (c.unit && c.unit !== 'in') ? esc(c.value) + ' ' + esc(c.unit) : clrInches(c.value)}</td>
             <td style="padding:3px 8px;">${clrBadge(c.source)}</td>
             <td style="padding:3px 8px;font-size:10px;" class="muted">${c.needs_approval
               ? (c.state === 'approved' ? `approved ${clrInches(c.approved_value_in)} by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
                 : c.state === 'superseded' ? 'earlier approval no longer applies: the engineering inputs changed'
                 : c.state === 'revoked' ? `approval withdrawn by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
-                : `engine assumed ${clrInches(c.engine_default_in)}; needs approval`)
+                : c.engine_default_in !== undefined ? `engine assumed ${clrInches(c.engine_default_in)}; needs approval`
+                : `${(c.options || []).map(o => o.label).join(' / ') || 'shop estimate'}; needs approval`)
               : esc(c.verbatim || c.source_ref || '')}</td>
           </tr>`).join('');
         const out = it.outcome;
@@ -1609,7 +1610,7 @@ def create_app(
         const blockers = out.blockers.length ? `<ul style="margin:4px 0 6px 16px;font-size:10px;">${out.blockers.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
         const forms = !d.can_approve ? '' : it.clearances.filter(c => c.needs_approval).map(c => {
           const key = `${i}_${c.field}`;
-          const name = c.field === 'top_clear_in' ? 'top clearance' : 'bottom clearance';
+          const name = (c.label || c.field).toLowerCase();
           if (c.state === 'approved') {
             return `<div style="margin-top:6px;font-size:11px;">
               ${esc(name)}: approved ${clrInches(c.approved_value_in)}.
@@ -2781,11 +2782,11 @@ def create_app(
         item = next((it for it in _clearance_items(job)
                      if it["structure_key"] == structure_key and it["family"] == family), None)
         if item is None:
-            raise HTTPException(status_code=404, detail="No bar family on this job is waiting on a clearance "
-                                                        "for that cage.")
+            raise HTTPException(status_code=404, detail="No bar family on this job is waiting on a reviewer "
+                                                        "value for that cage.")
         if field not in [c["field"] for c in item["clearances"] if c["needs_approval"]]:
-            raise HTTPException(status_code=409, detail="That clearance is stated on the drawing for this cage; "
-                                                        "there is nothing to approve.")
+            raise HTTPException(status_code=409, detail="That value is stated on the drawing for this cage (or "
+                                                        "not held); there is nothing to approve.")
         return item
 
     def _clearance_reviewer_or_403(request: Request) -> Dict[str, Any]:
@@ -2839,10 +2840,11 @@ def create_app(
             if payload.calc_fingerprint != item["calc_fingerprint"]:
                 raise _clearance.DecisionError(409, "This cage's engineering inputs changed since you loaded it. "
                                                     "Reload and review it again.")
-            value = _clearance.validate_value(payload.value_in)
+            field_state = next(c for c in item["clearances"] if c["field"] == payload.field)
+            value = _clearance.validate_field_value(field_state, payload.value_in)
             if isinstance(payload.confirm_value_in, bool) or not isinstance(payload.confirm_value_in, (int, float)) \
                     or float(payload.confirm_value_in) != value:
-                raise _clearance.DecisionError(422, "Confirm the clearance by entering the same value twice.")
+                raise _clearance.DecisionError(422, "Confirm the value by entering the same value twice.")
             if payload.confirm_structure_ref.strip() != str(item["structure_ref"] or item["structure_label"] or "").strip() \
                     or not payload.confirm_structure_ref.strip():
                 raise _clearance.DecisionError(422, "Confirm the cage this clearance applies to.")
@@ -2855,7 +2857,8 @@ def create_app(
             "reviewer_id": reviewer["id"], "reviewer_kind": reviewer["kind"], "reviewer_email": reviewer["email"],
             "decided_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "calc_fingerprint": item["calc_fingerprint"], "drawing_revision": item["drawing_revision"],
-            "request_id": request_id}, payload.expected_head_id)
+            "request_id": request_id, "original_evidence": _clearance.evidence_snapshot(item, payload.field)},
+            payload.expected_head_id)
         return {**out, **_clearance_payload(job, request)}
 
     @app.post("/api/v1/jobs/{job_id}/clearance-approvals/revoke")
