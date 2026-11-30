@@ -1,0 +1,23 @@
+{
+  "upstream": "RebarGenerator",
+  "upstream_commit": "9fc91617dbe638be1fca2f8ff7f2d96c4aa3473c",
+  "revendored": "2026-11-30",
+  "purpose": "Takeoff inlets phase 1: PRO routes G1/G3/G4/G5/G6 inlets to the Classic G Inlet engine",
+  "byte_identical_files": {
+    "vistadetail/engine/templates/g_inlet.py": "1a6f6c70bdc1f98dbcfff2fae715c09b3c04238a9172184b981bc01630af59de",
+    "vistadetail/engine/templates/g1_inlet.py": "7ba4f52d5385bf8ed16e8097fe1133f23e8eed6749caa788e27a2b6545c70e5f",
+    "vistadetail/engine/templates/g3_inlet.py": "7cda790bc8675b884ee71414652165b00696b1e162b65cbf3acba79d73449c11",
+    "vistadetail/engine/templates/g4_inlet.py": "89ed14f10b370e7a818d9aa6862227f3d7ec80a77f07ce22d1682f87e0bb6a6d",
+    "vistadetail/engine/templates/g5_inlet.py": "a77e0b1a8a7dc5d430de271a9b5e348324b58f7e9e13e11dc41576ec175a1465",
+    "vistadetail/engine/templates/g6_inlet.py": "c36722c4c0d80a36ead99439dd3af572a10abbbfc6f1888454ec93c3f0e1cbc8",
+    "vistadetail/engine/rules/g_type_inlet_rules.py": "5ee8db23f43921adc94b891dc2cc3836f9dbf56f6e74f74d1eb7e6fe13fe18bf"
+  },
+  "local_edits": {
+    "vistadetail/engine/rules/__init__.py": "registry: g_type_inlet_rules import block as upstream (+ rule_g_inlet; per-type top_slab/hoops rules of G1/G3/G5 removed upstream)",
+    "vistadetail/engine/calculator.py": "_REF_MAP: G1/G3/G4/G5/G6 inlet entries as upstream (D72B/D72C references; retired top_slab/hoops keys removed)"
+  },
+  "not_vendored": {
+    "vistadetail/engine/schema.py": "upstream BarRow adds leg_h_in; no G inlet row sets it (tests/test_inlet_engine_parity.py)"
+  },
+  "parity_fixture": "tests/fixtures/g_inlet_parity.json"
+}

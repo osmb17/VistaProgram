@@ -1,5 +1,5 @@
 """
-Caltrans D72 CIP Drainage Inlet Type G6.
+Caltrans D72B / D72C CIP Drainage Inlet Type G6.
 
 Same-slope gutter type (no depression) -- #4 all around. Standard W = 2'-11¾".
 Grate flush with gutter grade, no flowline depression.

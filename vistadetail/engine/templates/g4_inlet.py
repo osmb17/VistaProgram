@@ -1,5 +1,5 @@
 """
-Caltrans D72 CIP Drainage Inlet Type G4.
+Caltrans D72B / D72C CIP Drainage Inlet Type G4.
 
 Concrete curb type -- #5 all around. Standard W = 2'-11¾".
 Can accommodate pipe penetration (2'-11¾" min or 15° max diameter).
