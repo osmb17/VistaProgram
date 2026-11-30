@@ -105,7 +105,7 @@ def _related_overall(field: str, cands: List[Dict[str, Any]]) -> List[Dict[str, 
     import re
     global _INCLUDES_RE
     if _INCLUDES_RE is None:
-        _INCLUDES_RE = re.compile(r"\binclud(?:es|ing|ed)\s+(?:an?\s+|the\s+)?"
+        _INCLUDES_RE = re.compile(r"(?:\binclud(?:es|ing|ed)|\bincl\.?)\s+(?:an?\s+|the\s+)?"
                                   r"(\d+\s*'\s*-?\s*\d+(?:\s*\d+/\d+)?\s*\"?|\d+(?:\.\d+)?\s*(?:\"|'|in\b|ft\b))", re.I)
     primary = next((c for c in cands if c.get("origin") == "dims"), None)
     if primary is None or not isinstance(_num(primary["value"]), float):
@@ -117,6 +117,9 @@ def _related_overall(field: str, cands: List[Dict[str, Any]]) -> List[Dict[str, 
         if c is primary or c.get("origin") != "candidate" or not isinstance(_num(c["value"]), float):
             continue
         text = " ".join(str(c.get(k) or "") for k in ("source_ref", "verbatim"))
+        if _primary_states_overall(primary, c, unit):
+            related.append(c)
+            continue
         for m in _INCLUDES_RE.finditer(text):
             off_in = normalize_dim(m.group(1))
             if not off_in or off_in <= 0:
@@ -129,6 +132,28 @@ def _related_overall(field: str, cands: List[Dict[str, Any]]) -> List[Dict[str, 
                 related.append(c)
                 break
     return related
+
+
+def _primary_states_overall(primary: Dict[str, Any], c: Dict[str, Any], unit: float) -> bool:
+    """The primary reading's own note names the candidate as the overall it belongs to:
+    "overall 16'-0\" incl. 1'-0\" recess" on a 15'-0\" reading, candidate 16'-0\". Both numbers
+    are printed in the note and must add up (within 0.1"); otherwise nothing is related."""
+    import re
+    from src.param_extract import normalize_dim
+    dim = r"(\d+\s*'\s*-?\s*\d+(?:\s*\d+/\d+)?\s*\"?|\d+(?:\.\d+)?\s*(?:\"|'|in\b|ft\b))"
+    pat = re.compile(rf"\boverall\s+{dim}\s*,?\s*(?:includ(?:es|ing|ed)|incl\.?)\s+(?:an?\s+|the\s+)?{dim}", re.I)
+    text = " ".join(str(primary.get(k) or "") for k in ("source_ref", "verbatim"))
+    for m in pat.finditer(text):
+        overall_in, off_in = normalize_dim(m.group(1)), normalize_dim(m.group(2))
+        if not overall_in or not off_in:
+            continue
+        p_in, c_in = float(primary["value"]) * unit, float(c["value"]) * unit
+        if abs(overall_in - c_in) <= 0.1 and abs(p_in + off_in - c_in) <= 0.1:
+            c["relation"] = "OVERALL_INCLUDES_STATED_OFFSET"
+            c["note"] = (f"different measurement, not a competing value: the reading's own note says "
+                         f"overall {m.group(1).strip()} includes {m.group(2).strip()}")
+            return True
+    return False
 
 
 def resolve_field(field: str, cands: List[Dict[str, Any]],
