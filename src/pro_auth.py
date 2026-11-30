@@ -99,6 +99,10 @@ READ_PATH_RE = re.compile(
     r"/api/v1/jobs/[A-Za-z0-9_\-]{1,128}/(?:pages/[1-9][0-9]{0,2}"
     r"|download/[A-Za-z0-9_.\-]{1,128}|export/(?:xlsx|pdf))")
 
+# Takeoff marked-copy save (PDF Studio). [0-9], not \d: ASCII digits only.
+JOB_MARKED_SAVE_RE = re.compile(
+    r"/api/v1/jobs/[A-Za-z0-9_\-]{1,128}/marked-copies/[0-9]{1,10}/versions")
+
 LINK_TTL_SECONDS = 15 * 60
 _LINK_DOMAIN = "cnstruct-pro-link-v2"
 
@@ -468,8 +472,8 @@ class BodySizeLimitMiddleware:
     Checks Content-Length up front and counts the bytes actually streamed (a
     chunked body has no Content-Length), so neither multipart parsing nor JSON
     decoding can be fed an unbounded body. Uploads get CNSTRUCT_MAX_UPLOAD_MB
-    (the handler's own limit) plus 1 MiB of multipart framing; every other
-    request gets CNSTRUCT_MAX_BODY_KB (default 2048 KiB).
+    (the handler's own limit) plus 1 MiB of multipart framing, and so does a Takeoff marked-copy save while
+    PDF Studio is switched on; every other request gets CNSTRUCT_MAX_BODY_KB (default 2048 KiB).
     """
 
     def __init__(self, app):
@@ -477,8 +481,15 @@ class BodySizeLimitMiddleware:
 
     @staticmethod
     def _limit(path: str) -> int:
+        upload = (_int_env("CNSTRUCT_MAX_UPLOAD_MB", 50) + 1) * 1024 * 1024
         if path == "/api/v1/jobs/upload":
-            return (_int_env("CNSTRUCT_MAX_UPLOAD_MB", 50) + 1) * 1024 * 1024
+            return upload
+        # A Takeoff marked-copy save is a whole marked-up PDF as the raw body:
+        # the upload cap, and only while PDF Studio is switched on (read inline).
+        # fullmatch(): "$" alone would also accept a trailing "\n".
+        if (_truthy(os.getenv("CNSTRUCT_TAKEOFF_PDF_STUDIO", ""))
+                and JOB_MARKED_SAVE_RE.fullmatch(path)):
+            return upload
         return _int_env("CNSTRUCT_MAX_BODY_KB", 2048) * 1024
 
     async def __call__(self, scope, receive, send):

@@ -20,9 +20,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from dotenv import load_dotenv
+from typing import Annotated
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -32,6 +35,7 @@ from .cnstruct_diff import build_addendum_diff
 from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
 from . import pro_auth
+from . import job_marked_copies as _job_marked
 from .llm_claude import ClaudeExtractor, live_model, model_request_kwargs
 from .logging_config import configure_logging, compress_old_debug_dirs
 
@@ -56,6 +60,13 @@ _ALLOWED_MODELS = {
 # were created with: extract/reprocess/chat read it from the job row, and a row
 # with no stored model uses this default, never a silent Sonnet fallback.
 from .llm_claude import DEFAULT_PRO_MODEL  # noqa: E402
+
+# Marked-copy numbers in paths and queries are bounded (SQLite cannot bind an
+# int above 2**63-1; an unbounded number would end as a 500, not a 422).
+_STUDIO_MAX = 2**31 - 1
+_StudioNumber = Annotated[int, PathParam(ge=1, le=_STUDIO_MAX)]
+_StudioBaseVersion = Annotated[int, Query(ge=0, le=_STUDIO_MAX)]
+_StudioOptionalVersion = Annotated[Optional[int], Query(ge=1, le=_STUDIO_MAX)]
 assert DEFAULT_PRO_MODEL in _ALLOWED_MODELS
 
 
@@ -574,6 +585,9 @@ def create_app(
     from . import ops_backup as _ops_backup
     _ops_backup.clear_maintenance_marker(db_path)
     store = JobStore(db_path)
+    # PDF Studio in Takeoff: marked copies saved on the job. Off = no store, no routes.
+    _studio = (_job_marked.JobMarkedCopyStore(db_path, _job_marked.default_marked_dir(db_path))
+               if _job_marked.studio_enabled() else None)
 
     # ── Engineering clearance approvals (src/clearance_approval.py) ───────────
     # Every reader of the barlist inside this app (rows, XLSX, PDF, CSV download,
@@ -2175,6 +2189,12 @@ def create_app(
             else:
                 store.update_job_status(job_id, "queued",
                                         message=f"Queued on {queue_name} ({rq_id})")
+            if _studio is not None:
+                # A record only: the pipeline reads the original, never a marked copy.
+                try:
+                    _studio.record_sent(job_id)
+                except Exception:
+                    _api_logger.exception("could not record the marked version sent for %s", job_id)
             fresh = store.get_job(job_id)
             return _job_to_out(fresh or row)
 
@@ -2320,6 +2340,73 @@ def create_app(
         if not p.exists():
             raise HTTPException(status_code=404, detail="Page render not found")
         return FileResponse(str(p), media_type="image/png")
+
+    # ── PDF Studio in Takeoff (switch CNSTRUCT_TAKEOFF_PDF_STUDIO) ──────────
+    # Off = none of these routes exist (404). The job's owner (and admins) are
+    # authorized by pro_auth like every other /jobs/{job_id} route. No signed
+    # links: these paths are not in READ_TEMPLATES.
+    if _studio is not None:
+        _STUDIO_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+
+        def _studio_call(fn, *a, **kw):
+            try:
+                return fn(*a, **kw)
+            except _job_marked.MarkedCopyError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+        def _studio_job(job_id: str) -> Dict[str, Any]:
+            row = store.get_job(job_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="Job not found")
+            return row
+
+        @app.get("/api/v1/jobs/{job_id}/source")
+        def get_job_source_pdf(job_id: str) -> FileResponse:
+            """The job's original PDF, for PDF Studio. Always a download with a
+            neutral name; the page checks %PDF- itself."""
+            row = _studio_job(job_id)
+            p = Path(row["pdf_path"])
+            if not p.is_file():
+                raise HTTPException(status_code=404, detail="Original PDF is no longer available")
+            return FileResponse(str(p), media_type="application/octet-stream",
+                                filename="original.pdf", headers=_STUDIO_HEADERS)
+
+        @app.get("/api/v1/jobs/{job_id}/marked-copies")
+        def get_job_marked_copies(job_id: str) -> Dict[str, Any]:
+            """Each marked copy with its versions, the newest save, and the
+            version that was current when the job last went to AI takeoff."""
+            _studio_job(job_id)
+            return {"enabled": True, **_studio.summary(job_id)}
+
+        @app.get("/api/v1/jobs/{job_id}/marked-copies/{copy}/file")
+        def get_job_marked_copy_file(job_id: str, copy: _StudioNumber,
+                                     version: _StudioOptionalVersion = None) -> Response:
+            """One marked copy as a download. No ``version`` = its latest."""
+            _studio_job(job_id)
+            data = _studio_call(_studio.read, job_id, copy, version)
+            name = f"marked-copy-{copy}" + (f"-v{version}" if version is not None else "") + ".pdf"
+            return Response(content=data, media_type="application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                     **_STUDIO_HEADERS})
+
+        @app.post("/api/v1/jobs/{job_id}/marked-copies/{copy}/versions")
+        async def save_job_marked_version(job_id: str, copy: _StudioNumber,
+                                          base_version: _StudioBaseVersion,
+                                          request: Request) -> Dict[str, Any]:
+            """The marked-up PDF is the raw request body. A save based on an
+            older version becomes a new conflict copy; nothing is overwritten.
+            Signed-in people only: no service key, no signed link."""
+            row = _studio_job(job_id)
+            who = pro_auth.current_principal(request)
+            if who.kind != "user" or not who.user_id:   # refused before the body is read
+                if not (who.kind == "dev" and not pro_auth.is_server()):
+                    raise HTTPException(status_code=403,
+                                        detail="A marked copy must be saved by a signed-in person.")
+            data = await request.body()
+            # PDF check, hashing, fsync and the SQLite write stay off the event loop.
+            return await run_in_threadpool(
+                _studio_call, _studio.save, job_id, str(row.get("filename") or ""), copy,
+                base_version, data, user_id=who.user_id or "local-dev", email=who.email)
 
     @app.get("/api/v1/jobs/{job_id}/render-integrity")
     def get_render_integrity(job_id: str) -> Dict[str, Any]:
