@@ -59,15 +59,18 @@ SCHEMA: Dict[str, Any] = {
 
 # ── quotes ───────────────────────────────────────────────────────────────
 
-_FT_IN_RE = re.compile(r"^\s*(\d+)\s*'\s*(?:-?\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*\"?)?\s*$")
-_IN_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*\"\s*$")
-_DEC_FT_RE = re.compile(r"^\s*(\d+\.\d+)\s*'\s*$")
+_FT = r"(?:'|FT\.?|FEET|FOOT)"
+_IN = r"(?:\"|IN\.?|INCH(?:ES)?)"
+_FT_IN_RE = re.compile(rf"^\s*(\d+)\s*{_FT}\s*(?:-?\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*({_IN})?)?\s*$", re.I)
+_IN_RE = re.compile(rf"^\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*{_IN}\s*$", re.I)
+_DEC_FT_RE = re.compile(rf"^\s*(\d+\.\d+)\s*{_FT}\s*$", re.I)
 
 
 def one_dimension_in(text: Any) -> Optional[float]:
     """Inches of a text that is exactly ONE printed dimension, else None.
 
-    4'-6" / 4'-6 / 4' 6 1/2" / 4' / 54" / 6 1/2" / 4.5'. Parsed here, not with the shared
+    4'-6" / 4'-6 / 4' 6 1/2" / 4' / 54" / 6 1/2" / 4.5', and the same written out
+    (5ft-0in, 5 ft 6 in, 66in, 5 feet 6 inches). Parsed here, not with the shared
     normalize_dim: that reader takes "4'-6" (no inch mark) as 4'-0", which is 6" short.
     """
     s = str(text or "")
@@ -76,6 +79,9 @@ def one_dimension_in(text: Any) -> Optional[float]:
         return float(m.group(1)) * 12.0
     m = _FT_IN_RE.match(s)
     if m:
+        written_out = not re.search(r"'", s)
+        if written_out and m.group(2) is not None and not m.group(5):
+            return None                 # "5ft-0": a written-out dimension must say what the second number is
         frac = int(m.group(3)) / int(m.group(4)) if m.group(3) and int(m.group(4)) else 0.0
         return int(m.group(1)) * 12.0 + float(m.group(2) or 0.0) + frac
     m = _IN_RE.match(s)

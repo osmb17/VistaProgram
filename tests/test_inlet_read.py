@@ -274,3 +274,24 @@ def test_one_dimension_is_parsed_exactly(text, inches):
 @pytest.mark.parametrize("text", ["about 4 to 5 feet", "4'-6\" x 3'-0\"", "4", "", "4'-6\" MIN", "1/0\""])
 def test_anything_else_is_not_one_dimension(text):
     assert ir.one_dimension_in(text) is None
+
+
+@pytest.mark.parametrize("text,inches", [("5ft-0in", 60.0), ("4ft-6in", 54.0), ("5 ft 6 in", 66.0), ("5ft", 60.0), ("66in", 66.0),
+                                          ("4 FT - 6 IN", 54.0), ("6ft-6 1/2in", 78.5), ("4.5ft", 54.0), ("5 feet 6 inches", 66.0)])
+def test_dimensions_written_with_ft_and_in_are_parsed(text, inches):
+    assert ir.one_dimension_in(text) == inches
+
+
+@pytest.mark.parametrize("text", ["5ft-0", "5ft 6in wide", "ft", "5in-6ft", "5ftin"])
+def test_malformed_ft_in_text_is_not_one_dimension(text):
+    assert ir.one_dimension_in(text) is None
+
+
+def test_a_height_printed_with_ft_and_in_is_observed():
+    h = ir.classify_inlet(_inlet(height={"value_text": "5ft-0in", "verbatim": "H= 5ft-0in", "how": "printed"}))["height"]
+    assert h["value_in"] == 60.0 and h["class"] == "OBSERVED"
+
+
+def test_ft_in_value_that_is_part_of_a_longer_one_is_dropped():
+    h = ir.classify_inlet(_inlet(height={"value_text": "5ft-0in", "verbatim": "H= 15ft-0in", "how": "printed"}))["height"]
+    assert h["value_in"] is None
