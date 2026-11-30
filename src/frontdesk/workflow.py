@@ -259,20 +259,50 @@ class FrontDeskStore:
                     requested_by TEXT NOT NULL,
                     requested_at TEXT NOT NULL,
                     finished_at TEXT,
-                    failure TEXT
+                    failure TEXT,
+                    source_copy INTEGER,
+                    source_version INTEGER
                 );
-                CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active
-                    ON fd_pro_links(order_id, attachment_idx) WHERE status IN ('pending','linked');
                 CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_job
                     ON fd_pro_links(pro_job_id) WHERE pro_job_id IS NOT NULL;
-                CREATE TRIGGER IF NOT EXISTS fd_pro_links_final BEFORE UPDATE ON fd_pro_links
-                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
-                      OR NEW.order_id <> OLD.order_id OR NEW.attachment_idx <> OLD.attachment_idx
-                      OR NEW.attachment_sha256 <> OLD.attachment_sha256
-                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
-                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_pro_links_no_delete BEFORE DELETE ON fd_pro_links
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
+            """)
+            # Marked copies: write-once versions of a PDF attachment that an
+            # estimator marks up; the original attachment is never touched.
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_marked_copies (
+                    order_id TEXT NOT NULL,
+                    attachment_idx INTEGER NOT NULL,
+                    copy_no INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    from_sha256 TEXT NOT NULL,
+                    forked_from_copy INTEGER,
+                    forked_from_version INTEGER,
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (order_id, attachment_idx, copy_no)
+                );
+                CREATE TABLE IF NOT EXISTS fd_marked_versions (
+                    order_id TEXT NOT NULL,
+                    attachment_idx INTEGER NOT NULL,
+                    copy_no INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    base_version INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    saved_by TEXT NOT NULL,
+                    saved_at TEXT NOT NULL,
+                    PRIMARY KEY (order_id, attachment_idx, copy_no, version)
+                );
+                CREATE TRIGGER IF NOT EXISTS fd_marked_copies_no_update BEFORE UPDATE ON fd_marked_copies
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_copies_no_delete BEFORE DELETE ON fd_marked_copies
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_versions_no_update BEFORE UPDATE ON fd_marked_versions
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_marked_versions_no_delete BEFORE DELETE ON fd_marked_versions
+                    BEGIN SELECT RAISE(ABORT, 'marked copies are write-once'); END;
             """)
             # AI page reading. fd_page_reads: one stored reading per (file hash,
             # page, reading configuration), so the same page is never paid for
@@ -315,6 +345,42 @@ class FrontDeskStore:
             # attachments of added sources: additive, NULL = the order's first source
             if "source_id" not in {r[1] for r in conn.execute("PRAGMA table_info(fd_attachments)")}:
                 conn.execute("ALTER TABLE fd_attachments ADD COLUMN source_id TEXT")
+            # Send to Takeoff source: NULL/NULL = the original attachment, else
+            # a marked copy version. Databases made before marked copies get the
+            # columns by ALTER, the old one-per-attachment index is replaced by
+            # one per source, and the freeze trigger is rebuilt to cover them.
+            # Fresh and old databases end in the same state.
+            # The per-source index keeps the OLD name: the release before marked
+            # copies runs CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active
+            # on start, which must stay a no-op, so a rollback still starts once
+            # an original and a marked copy of one attachment are both linked.
+            link_cols = {r[1] for r in conn.execute("PRAGMA table_info(fd_pro_links)")}
+            for col in ("source_copy", "source_version"):
+                if col not in link_cols:
+                    conn.execute(f"ALTER TABLE fd_pro_links ADD COLUMN {col} INTEGER")
+            idx = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' "
+                               "AND name='fd_pro_links_active'").fetchone()
+            if idx is not None and "source_copy" not in (idx[0] or ""):
+                conn.execute("DROP INDEX fd_pro_links_active")
+            conn.execute("DROP INDEX IF EXISTS fd_pro_links_active_src")  # earlier builds' name
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS fd_pro_links_active ON fd_pro_links("
+                "order_id, attachment_idx, IFNULL(source_copy,0), IFNULL(source_version,0)) "
+                "WHERE status IN ('pending','linked')")
+            trg = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
+                               "AND name='fd_pro_links_final'").fetchone()
+            if trg is not None and "source_copy" not in (trg[0] or ""):
+                conn.execute("DROP TRIGGER fd_pro_links_final")
+            conn.execute("""
+                CREATE TRIGGER IF NOT EXISTS fd_pro_links_final BEFORE UPDATE ON fd_pro_links
+                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
+                      OR NEW.order_id <> OLD.order_id OR NEW.attachment_idx <> OLD.attachment_idx
+                      OR NEW.attachment_sha256 <> OLD.attachment_sha256
+                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
+                      OR NEW.source_copy IS NOT OLD.source_copy
+                      OR NEW.source_version IS NOT OLD.source_version
+                    BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END
+            """)
         finally:
             conn.close()
 
@@ -720,7 +786,8 @@ class FrontDeskStore:
     def _link_out(r: sqlite3.Row) -> Dict[str, Any]:
         return {k: r[k] for k in ("link_id", "order_id", "attachment_idx", "attachment_sha256", "filename",
                                   "status", "pro_job_id", "pro_input_sha256", "requested_by",
-                                  "requested_at", "finished_at", "failure")}
+                                  "requested_at", "finished_at", "failure", "source_copy",
+                                  "source_version")}
 
     def pro_links(self, order_id: str) -> List[Dict[str, Any]]:
         """Every Send-to-PRO attempt on this order, oldest first."""
@@ -731,33 +798,71 @@ class FrontDeskStore:
         return [self._link_out(r) for r in rows]
 
     def claim_pro_takeoff(self, actor: Actor, order_id: str, index: int, *,
+                          source: Optional[Tuple[int, int]] = None,
+                          source_data: Optional[bytes] = None,
                           stale_after_s: float = PRO_PENDING_STALE_S) -> Dict[str, Any]:
-        """Reserve one attachment for a PRO upload, before the upload starts.
+        """Reserve one source of an attachment for a PRO upload, before the
+        upload starts.
 
-        Returns ``{"link": ..., "existing": True}`` when the attachment is
-        already linked (a repeat click opens the same job), or a new pending
-        link plus the original bytes (``"data"``). A second claim while one
-        is pending is refused (409) unless the pending one is older than
-        ``stale_after_s`` (a crashed attempt), which is closed as failed."""
+        The source is the original attachment (``source`` None, the default)
+        or the stored marked-copy version ``source=(copy, version)``, storage
+        numbers. For a marked copy the caller reads the bytes and passes them
+        as ``source_data`` (pro_takeoff.send_to_pro); they must hash to the
+        version's recorded SHA-256, and that hash is the link's
+        ``attachment_sha256``.
+
+        Each source has its own link. Returns ``{"link": ..., "existing":
+        True}`` when that source is already linked (a repeat click opens the
+        same job), or a new pending link plus the bytes to send (``"data"``).
+        A second claim of the same source while one is pending is refused
+        (409) unless the pending one is older than ``stale_after_s`` (a
+        crashed attempt), which is closed as failed. Another source's links
+        are never looked at, refused against or closed here."""
+        if (source is None) != (source_data is None):
+            raise ValueError("source and source_data go together")
         actor.require(ROLE_EDITOR, "Sending to PRO")
         if not actor.is_human:
             raise Forbidden("Sending to PRO must be started by a signed-in person.")
+        idx = int(index)
+        copy: Optional[int] = None
+        version: Optional[int] = None
+        if source is not None:
+            copy, version = int(source[0]), int(source[1])
+            # stored copies and versions start at 1; 0 stands for "the original"
+            # in the active-link index (IFNULL(source_copy, 0)), so it is never a copy
+            if copy < 1 or version < 1:
+                raise NotFound("No such marked copy.")
+        src = {"source_copy": copy, "source_version": version}
         with self._conn(write=True) as c:
             row = self._row(c, order_id)
             if row["status"] == OrderStatus.REJECTED.value:
                 raise Conflict("A rejected order cannot be sent to PRO.")
-            a = c.execute("SELECT filename, sha256, data FROM fd_attachments WHERE order_id=? AND idx=?",
-                          (order_id, int(index))).fetchone()
+            a = c.execute("SELECT filename, sha256 FROM fd_attachments WHERE order_id=? AND idx=?",
+                          (order_id, idx)).fetchone()
             if a is None:
                 raise NotFound("No such attachment.")
-            data = bytes(a["data"])
-            if hashlib.sha256(data).hexdigest() != a["sha256"]:
-                # the stored original no longer matches its intake hash
-                raise Conflict("The stored attachment does not match its recorded SHA-256; not sent.")
+            if source_data is None:          # no source: the original, as stored at intake
+                data = bytes(c.execute("SELECT data FROM fd_attachments WHERE order_id=? AND idx=?",
+                                       (order_id, idx)).fetchone()[0])
+                sent_sha = a["sha256"]
+                if hashlib.sha256(data).hexdigest() != sent_sha:
+                    # the stored original no longer matches its intake hash
+                    raise Conflict("The stored attachment does not match its recorded SHA-256; not sent.")
+            else:                            # a stored marked-copy version (write-once row)
+                v = c.execute("SELECT sha256 FROM fd_marked_versions WHERE order_id=? AND attachment_idx=? "
+                              "AND copy_no=? AND version=?", (order_id, idx, copy, version)).fetchone()
+                if v is None:
+                    raise NotFound("No such marked copy.")
+                data, sent_sha = bytes(source_data), v["sha256"]
+                if hashlib.sha256(data).hexdigest() != sent_sha:
+                    raise Conflict("The marked copy does not match its recorded SHA-256; not sent.")
             if data[:4] != b"%PDF":
                 raise FrontDeskError("Only PDF drawings can be sent to PRO Takeoff.")
+            # the same key as the unique index fd_pro_links_active: at most one row
             cur = c.execute("SELECT * FROM fd_pro_links WHERE order_id=? AND attachment_idx=? "
-                            "AND status IN ('pending','linked')", (order_id, int(index))).fetchone()
+                            "AND IFNULL(source_copy,0)=? AND IFNULL(source_version,0)=? "
+                            "AND status IN ('pending','linked')",
+                            (order_id, idx, copy or 0, version or 0)).fetchone()
             ts = now_iso()
             if cur is not None and cur["status"] == "linked":
                 return {"link": self._link_out(cur), "existing": True}
@@ -769,16 +874,17 @@ class FrontDeskStore:
                 c.execute("UPDATE fd_pro_links SET status='failed', finished_at=?, failure=? WHERE link_id=?",
                           (ts, "abandoned: the earlier attempt did not finish", cur["link_id"]))
                 self._audit(c, order_id, actor, "pro_takeoff_failed", row["status"], row["status"],
-                            {"link_id": cur["link_id"], "attachment_index": int(index),
+                            {"link_id": cur["link_id"], "attachment_index": idx, **src,
                              "failure": "abandoned"})
             link_id = "pl_" + uuid.uuid4().hex[:16]
             c.execute("INSERT INTO fd_pro_links(link_id,order_id,attachment_idx,attachment_sha256,filename,"
-                      "status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)",
-                      (link_id, order_id, int(index), a["sha256"], a["filename"], "pending",
-                       actor.user_id, ts))
+                      "status,requested_by,requested_at,source_copy,source_version) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (link_id, order_id, idx, sent_sha, a["filename"], "pending",
+                       actor.user_id, ts, copy, version))
             self._audit(c, order_id, actor, "pro_takeoff_requested", row["status"], row["status"],
-                        {"link_id": link_id, "attachment_index": int(index),
-                         "attachment_sha256": a["sha256"], "extract": False})
+                        {"link_id": link_id, "attachment_index": idx, **src,
+                         "attachment_sha256": sent_sha, "extract": False})
             link = self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
                                             (link_id,)).fetchone())
         return {"link": link, "existing": False, "data": data}
@@ -786,8 +892,9 @@ class FrontDeskStore:
     def finish_pro_takeoff(self, actor: Actor, link_id: str, *, pro_job_id: Optional[str],
                            pro_input_sha256: Optional[str], failure: Optional[str] = None) -> Dict[str, Any]:
         """Close a pending link. It becomes ``linked`` only when the PRO job's
-        input file hashes to the attachment's SHA-256; any other outcome is
-        ``failed`` (kept, with the PRO job id when one was made)."""
+        input file hashes to the SHA-256 of the bytes sent (the attachment's,
+        or the marked-copy version's); any other outcome is ``failed`` (kept,
+        with the PRO job id when one was made)."""
         with self._conn(write=True) as c:
             r = c.execute("SELECT * FROM fd_pro_links WHERE link_id=?", (link_id,)).fetchone()
             if r is None:
@@ -798,7 +905,8 @@ class FrontDeskStore:
             ok = (failure is None and bool(pro_job_id)
                   and pro_input_sha256 is not None and pro_input_sha256 == r["attachment_sha256"])
             if failure is None and not ok:
-                failure = ("sha256_mismatch: the PRO job input does not match the attachment"
+                sent = "the attachment" if r["source_copy"] is None else "the marked copy"
+                failure = (f"sha256_mismatch: the PRO job input does not match {sent}"
                            if pro_job_id else "no PRO job was created")
             ts = now_iso()
             c.execute("UPDATE fd_pro_links SET status=?, pro_job_id=?, pro_input_sha256=?, finished_at=?, "
@@ -808,6 +916,7 @@ class FrontDeskStore:
             self._audit(c, r["order_id"], actor, "pro_takeoff_linked" if ok else "pro_takeoff_failed",
                         order["status"], order["status"],
                         {"link_id": link_id, "attachment_index": r["attachment_idx"],
+                         "source_copy": r["source_copy"], "source_version": r["source_version"],
                          "pro_job_id": pro_job_id, "attachment_sha256": r["attachment_sha256"],
                          "pro_input_sha256": pro_input_sha256, "sha256_match": ok, "extract": False,
                          **({} if ok else {"failure": failure})})

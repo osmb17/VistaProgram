@@ -3625,8 +3625,14 @@ def create_app(
             from .frontdesk.attachment_reader import pro_page_call as _fd_reader
             from .frontdesk import read_jobs as _fd_read_jobs
             _fd_read_jobs.start_worker(_fd_store, _fd_reader)
+        # Marked copies (Markup): their own switch. Off = no marked-copy routes, and
+        # pro_auth (same switch, read inline) keeps the default body cap on the save path.
+        from .frontdesk.marked_copies import MarkedCopyStore, default_marked_dir, markup_enabled
+        _fd_marked = (MarkedCopyStore(_fd_store, default_marked_dir(default_db_path(db_path)))
+                      if markup_enabled() else None)
         app.include_router(build_router(_fd_store, _FdProJobs(create=_fd_pro_create, get=_fd_pro_get),
-                                        page_reader=_fd_reader, ai_model=DEFAULT_PRO_MODEL))
+                                        page_reader=_fd_reader, ai_model=DEFAULT_PRO_MODEL,
+                                        marked=_fd_marked))
         # Daily verified owner-only backup of frontdesk.db (counts-only logs,
         # never deletes). Exists only while Front Desk is enabled.
         _fd_backup.start(default_db_path(db_path))

@@ -5,9 +5,15 @@ dormant while the feature is off. Every run:
 
 * skips quietly if ``frontdesk.db`` does not exist yet;
 * takes a consistent, verified, owner-only copy with ``backup.backup``
-  (0600 file, 0700 folder) into ``<db dir>/backups/frontdesk/``;
-* skips the copy when nothing changed since the newest backup (same order,
-  audit and attachment digests), so identical copies do not pile up;
+  (0600 file, 0700 folder) into ``<db dir>/backups/frontdesk/``, which also
+  copies the marked-copy files that folder's ``frontdesk_marked/`` does not
+  have yet;
+* skips the database copy when nothing changed since the newest backup
+  (same order, audit, attachment and marked-copy digests: ``_DIGEST_KEYS``),
+  so identical copies do not pile up. Such a run still copies any marked
+  file the backup folder lacks (status ``marked_files_copied``) and is
+  ``unhealthy`` (ERROR) when a live original or marked file, or a backed-up
+  marked copy, is missing or damaged; only a clean run is ``unchanged``;
 * logs counts and digests only: never order content, names, addresses or
   file names.
 
@@ -38,7 +44,7 @@ DEFAULT_HOURS = 24.0
 FIRST_RUN_DELAY_S = 10 * 60      # let a fresh deploy settle first
 _DIGEST_KEYS = ("order_ids_sha256", "audit_sha256", "attachments_sha256", "audit_max_seq",
                 "sources_sha256", "inbound_sha256", "pro_links_sha256",
-                "read_jobs_sha256", "page_reads_sha256")
+                "read_jobs_sha256", "page_reads_sha256", "marked_versions_sha256")
 
 
 def backup_dir(db: Path) -> Path:
@@ -85,7 +91,16 @@ def run_once(db: Path, dest: Optional[Path] = None) -> Dict[str, Any]:
         now = fb.summary(db)
         last = _newest_summary(dest)
         if last and all(last.get(k) == now.get(k) for k in _DIGEST_KEYS):
-            return {"status": "unchanged", **_counts_only(now)}
+            # No new database copy, but never "unchanged" without checking: the
+            # marked files live outside the database, so copy any the backup
+            # folder still lacks (a copy that failed before is retried here)
+            # and report damage to the live files or the backed-up copies.
+            sync = fb.sync_marked_files(db, dest)
+            bad = (not fb.healthy(now) or sync["backup_marked_files_missing"]
+                   or sync["backup_marked_files_mismatched"])
+            status = ("unhealthy" if bad else
+                      "marked_files_copied" if sync["marked_files_copied"] else "unchanged")
+            return {"status": status, **_counts_only(now), **sync}
         out = fb.backup(db, dest)
         info = json.loads(out.with_suffix(".json").read_text())
         status = "ok" if fb.healthy(info) else "attachments_mismatched"
@@ -101,11 +116,14 @@ def run_once(db: Path, dest: Optional[Path] = None) -> Dict[str, Any]:
 
 def _counts_only(info: Dict[str, Any]) -> Dict[str, Any]:
     return {k: info.get(k) for k in ("integrity", "orders", "audit_events", "attachments",
-                                     "attachments_bytes", "attachments_mismatched")}
+                                     "attachments_bytes", "attachments_mismatched",
+                                     "marked_versions", "marked_bytes_total",
+                                     "marked_files_missing", "marked_files_mismatched")}
 
 
 def _log(report: Dict[str, Any]) -> None:
-    level = logging.INFO if report.get("status") in {"ok", "unchanged", "skipped"} else logging.ERROR
+    level = (logging.INFO if report.get("status") in {"ok", "unchanged", "skipped", "marked_files_copied"}
+             else logging.ERROR)
     log.log(level, "frontdesk scheduled backup %s", json.dumps(report, sort_keys=True))
 
 

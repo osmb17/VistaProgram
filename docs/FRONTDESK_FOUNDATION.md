@@ -17,8 +17,9 @@ no Pinnacle connection, no inbox/phone access, and no model call.
 * It shares nothing else: its own SQLite file (`frontdesk.db`, next to the
   main `cnstruct.db`), its own tables, no imports from the takeoff pipeline,
   no change to `barlist.csv` or `docs/OUTPUT_CONTRACT.md`.
-* The only edit outside the package is a 6-line, env-gated `include_router`
-  at the end of `create_app` in `src/cnstruct_api.py`. With
+* The edits outside the package are the env-gated Front Desk block at the end
+  of `create_app` in `src/cnstruct_api.py` and, for Markup only, the
+  marked-copy save path's body cap in `src/pro_auth.py`. With
   `CNSTRUCT_FRONTDESK_ENABLED` unset (the default) the routes do not exist.
 
 If Front Desk later needs its own deploy cadence, the package can be lifted
@@ -124,6 +125,28 @@ python -m src.frontdesk.backup restore --db /data/frontdesk.db --from /data/back
   them). `verify` exits non-zero on a mismatch. A backup is still written
   when an original mismatches, so the damaged state is preserved for
   investigation, and the mismatch is reported.
+* Marked copies (Markup): every summary reports `marked_versions` and
+  `marked_versions_sha256` (the `fd_marked_versions` rows), and, for the
+  files those rows name, `marked_files_missing` and
+  `marked_files_mismatched` (each file re-hashed against its name). Either
+  above 0 makes `verify` exit non-zero. `marked_bytes_total` is the storage
+  the marked copies take (each distinct file once); it is reported, not
+  compared. The files live outside the database
+  (`frontdesk_marked/` beside it), so the database copy does not carry
+  them. Instead `backup` copies them **incrementally** into
+  `<dest>/frontdesk_marked/` (folder `0700`, files `0600`):
+  - It copies only the files that folder does not have yet. Names are
+    SHA-256 hashes, so a file is never copied twice, and identical saves
+    share one file.
+  - Each copy is re-hashed before it gets its name. A copy that does not
+    match its name is left out and counted as missing.
+  - Nothing in either folder is ever replaced or deleted. A damaged file
+    already in the backup folder stays as it is and is counted as
+    mismatched.
+* A restore puts back the database only and never touches
+  `<db dir>/frontdesk_marked/`. If the volume itself is lost, copy the
+  backup folder's `frontdesk_marked/*.pdf` back there (folder `0700`, files
+  `0600`); until then `verify` counts them as missing.
 * Backup files, `.json` summaries, staging and `pre_restore` copies are
   `0600`; a destination directory the tool creates is `0700`. Keep backups on
   the protected data volume — never under job output (`out/`), artifacts,
@@ -148,13 +171,28 @@ thread, no folder and no file.
 * Destination: `<db dir>/backups/frontdesk/` (production:
   `/data/backups/frontdesk/` on the encrypted PRO volume), folder `0700`,
   files `0600`. `CNSTRUCT_FRONTDESK_BACKUP_DIR` overrides it.
-* Each run is verified (integrity, schema, attachment hashes). It is skipped
-  when nothing changed since the newest backup (same order, audit and
-  attachment digests), when the database doesn't exist yet, or when another
-  run holds the lock.
-* The log line (`cnstruct.frontdesk.backup`) carries status, counts and the
-  backup file name only. It never includes order text, names, contacts or
-  attachment names. A failure or attachment mismatch logs at ERROR.
+* Each run is verified (integrity, schema, attachment hashes, marked-copy
+  files). When something changed it makes a new database copy, and it
+  copies the marked-copy files not yet in `<destination>/frontdesk_marked/`,
+  and only those.
+* When nothing changed since the newest backup (same order, audit,
+  attachment and marked-copy digests), no new database copy is made, but
+  the run still:
+  - copies any marked-copy file the backup folder lacks (only those,
+    re-hashed, never replacing), so a copy that failed earlier is repaired
+    by the next run. Status `marked_files_copied`, with
+    `marked_files_copied` in the log line;
+  - checks the live originals and marked files and the backed-up marked
+    copies. Any one missing or damaged makes the status `unhealthy`
+    (logged at ERROR), never `unchanged`.
+  Only a clean run with nothing to copy reports `unchanged`. A run is
+  skipped when the database doesn't exist yet or another run holds the
+  lock.
+* The log line (`cnstruct.frontdesk.backup`) carries status, counts
+  (including `marked_versions`, `marked_bytes_total`, `marked_files_missing`
+  and `marked_files_mismatched`) and the backup file name only. It never includes order text, names, contacts or
+  attachment names. A failure, or a damaged or missing original or
+  marked-copy file, logs at ERROR.
 * **Nothing is ever deleted.** There is no rotation. Old backups are removed
   only under an approved retention policy (below).
 
@@ -176,9 +214,20 @@ Each run:
 1. Takes a fresh verified backup on the server.
 2. Copies it with `fly ssh sftp get` (folder 0700, files 0600).
 3. Checks the SHA-256 on both ends.
-4. Re-verifies the copy: integrity, schema, attachment hashes, and counts and
-   digests equal to the server's.
-5. Runs a restore drill with the real `restore` command into a throwaway
+4. Pulls the marked-copy files **only when missing**. The run fetches just
+   the files the backup names that `<dest>/frontdesk_marked/` does not have
+   yet, from the server's backup folder, and reports how many in
+   `marked_files_fetched`. Each file must hash to its name, or it is not
+   kept and the run fails at `marked files sha256` (`marked files copy`
+   when a transfer fails). Such a file does not hold back the others, and
+   the next run asks for it again. A file already here is never fetched
+   again or replaced.
+5. Re-verifies the copy: integrity, schema, attachment hashes, marked-copy
+   files, and counts and digests equal to the server's. A server on the
+   release before marked copies reports no marked-copy keys; that counts as
+   a match only while the copy holds no marked versions. So the pre-deploy
+   off-site copy can run from the new checkout.
+6. Runs a restore drill with the real `restore` command into a throwaway
    folder, which must match exactly.
 
 The report and `offsite_log.jsonl` hold counts, digests and file names only.
@@ -205,18 +254,26 @@ Only `order` can be marked ready for order entry.
 ## Send to PRO Takeoff (`fd_pro_links`, `src/frontdesk/pro_takeoff.py`)
 
 A Front Desk editor/approver (a signed-in person, never a service key) sends one
-original PDF attachment of an order/RFQ into a NEW PRO job:
+PDF attachment of an order/RFQ into a NEW PRO job:
 
+- **Source.** The original attachment is the default. With
+  `?copy=&version=` the request sends that stored marked-copy version
+  instead. Both must be given, or neither. They are the storage numbers
+  the marked-copies list shows, from 1 up. One alone is 400, and with the
+  Markup switch off a marked source is 404.
 - Upload goes through PRO's own upload path (`_create_pdf_job`, shared with
   `POST /api/v1/jobs/upload`) with `extract=false`: PRO renders sheets and stops
   at status `rendered`. No model call, no paid gate is touched. The estimator
   starts extraction inside PRO ("Generate Barlist").
-- Before upload a `pending` row is claimed (unique per order+attachment), so a
-  double click or retry cannot create two jobs; a repeat returns the existing
-  link. A pending row older than 10 min is closed as `failed` (abandoned).
-- After upload the PRO job's input file is re-hashed; only a SHA-256 equal to
-  the attachment's makes the link `linked`. Anything else is `failed` (kept,
-  with the PRO job id) and the request answers 409.
+- Before upload a `pending` row is claimed. A link is unique per order,
+  attachment and source, so the original and each marked version can each
+  have their own PRO job. A double click or retry cannot create two jobs for
+  one source; a repeat returns that source's existing link. A pending row
+  older than 10 min is closed as `failed` (abandoned).
+- After upload the PRO job's input file is re-hashed. Only a SHA-256 equal to
+  the sent bytes' (the attachment's, or the marked version's) makes the link
+  `linked`. Anything else is `failed` (kept, with the PRO job id) and the
+  request answers 409.
 - Rows are permanent (triggers: finished rows never change, no deletes). Audit
   events: `pro_takeoff_requested`, `pro_takeoff_linked`, `pro_takeoff_failed`
   (who + when + job id + both hashes).
@@ -224,9 +281,95 @@ original PDF attachment of an order/RFQ into a NEW PRO job:
   (`/?cnMode=pro&job=<id>`). It never reads or copies bars, quantities or cage
   counts back, and never approves or releases anything in PRO.
 - Routes: `GET /orders/{id}/pro-takeoffs`,
-  `POST /orders/{id}/attachments/{index}/pro-takeoff`. Backups count and digest
-  `fd_pro_links` (`pro_links`, `pro_links_sha256`).
+  `POST /orders/{id}/attachments/{index}/pro-takeoff[?copy=&version=]`.
+  Backups count and digest `fd_pro_links` (`pro_links`, `pro_links_sha256`).
+  A marked copy's link also hashes its source (copy, version); the
+  original's hashes exactly as before.
 - PRO's per-user upload rate limit (`CNSTRUCT_MAX_UPLOADS_PER_HOUR`) applies.
+
+## Marked copies (Markup) (`src/frontdesk/marked_copies.py`) — off by default
+
+An estimator marks up an order's PDF attachment in cnstruct's Markup view;
+each save is stored as a new version of a **marked copy**. The contractor's
+original attachment is never changed.
+
+**Switch.** `CNSTRUCT_FRONTDESK_MARKUP_ENABLED` (`1`/`true`/`yes`/`on`), on top
+of `CNSTRUCT_FRONTDESK_ENABLED`. Unset (the default): none of the routes below
+exist (they answer 404), the route count is unchanged, no marked-copy store is
+built, no folder is created, and the save path keeps the default body cap.
+Turning it off keeps everything saved; turning it on again shows it again.
+Switched on, Front Desk gains exactly four routes:
+
+| Method | Path (under `/api/v1/admin/frontdesk`) | Who | Answer |
+|---|---|---|---|
+| GET | `/marked-copies/enabled` | editor | `{"enabled": true}` (the screen's probe; 404 = off) |
+| GET | `/orders/{id}/attachments/{index}/marked-copies` | editor | The original (file name, size, SHA-256) and each copy with its versions. Who saved a version is `saved_by_label` ("Owner", "Editor", …), never a user id. |
+| GET | `/orders/{id}/attachments/{index}/marked-copies/file?copy=&version=` | editor | The bytes, always as a download (`application/octet-stream`, `nosniff`). No `copy` = the original; `copy` alone = its latest version; a `version` without a `copy` is 400. |
+| POST | `/orders/{id}/attachments/{index}/marked-copies/{copy}/versions?base_version=` | editor, signed-in person (never the service key) | Body = the whole marked-up PDF (raw). Answers `{copy, version, conflict, label}`. |
+
+"editor" means either Front Desk role (approvers can also edit); staff
+admins with neither role get 403. Numbers in paths and queries must be
+0 … 2³¹−1 (422 otherwise).
+
+**Saving.**
+- `base_version` is the version the person opened; 0 = the original, nothing
+  saved yet. A save on the copy's latest version becomes the next version.
+- A save based on an older version (two tabs, two people, or a second save
+  from the original) becomes version 1 of a new **conflict copy**, labelled
+  `<label> (conflict YYYY-MM-DD)`; both saves survive. A `base_version` above
+  the latest is 400.
+- The body must be a PDF that opens with at least one page (400 otherwise).
+- Body cap: `CNSTRUCT_MAX_UPLOAD_MB` (default 50) + 1 MiB on the save path
+  only, and only while both switches are on (`pro_auth` reads them itself;
+  it never imports Front Desk). Every other request keeps
+  `CNSTRUCT_MAX_BODY_KB` (default 2048 KiB).
+- A save that would leave less than 20% of the volume free is refused with
+  507 `Storage is nearly full; nothing was saved`. Every refusal stores
+  nothing: no row, no file.
+
+**Storage.**
+- Files: `<frontdesk.db dir>/frontdesk_marked/<sha256>.pdf` (production:
+  `/data/frontdesk_marked/`), folder `0700`, files `0600`. Each is written to
+  a temp file, fsynced, then renamed. Identical bytes share one file.
+- Rows: `fd_marked_copies` (one per copy: label, fork point, creator) and
+  `fd_marked_versions` (one per save: base version, SHA-256, size, who,
+  when). Both are write-once: triggers refuse UPDATE and DELETE, and no route
+  deletes anything.
+- A read re-hashes the file and answers 409 when the file is missing or no
+  longer matches its row's SHA-256.
+
+**Audit and logs.** `marked_copy_saved` and `marked_copy_conflict` carry
+ids, numbers and hashes only, never a file name. A storage-full refusal logs
+the order id, attachment index, free fraction and bytes needed only. The
+file route's download names are neutral (`attachment-<index>`,
+`attachment-<index>-marked-copy-<copy>[-v<version>].pdf`), never the
+customer's file name.
+
+**Backups.** Every `frontdesk.db` backup (scheduled, off-site, manual)
+carries the marked-copy rows, and the backup tools keep the marked **files**
+too. Each backup copies, incrementally, the files its rows name that
+`<backup dir>/frontdesk_marked/` does not have yet. The off-site copy pulls
+a file only when it is missing locally. Every copy is re-hashed against its
+name, and summaries count and digest the versions (`marked_versions*`) and
+check the files (`marked_files_missing`, `marked_files_mismatched`). See
+"Backup and restore".
+
+**Turn off:** unset `CNSTRUCT_FRONTDESK_MARKUP_ENABLED`; marked copies stay
+stored.
+
+**Rolling back.** Prefer turning Markup off over rolling back the release.
+- Until a marked copy is first sent to Takeoff, the release before marked
+  copies runs safely on the migrated database. It ignores the new columns and
+  tables.
+- After that, it still starts, because the per-source unique index keeps the
+  old name `fd_pro_links_active`, so that release's `CREATE UNIQUE INDEX IF
+  NOT EXISTS` does nothing. But it does not know link sources: an attachment's
+  marked-copy link reads as the original's link, and Send to Takeoff for that
+  original opens the marked copy's PRO job instead of making a new one. Its
+  backups also skip the marked files.
+- Rule: roll back only to a release that has marked copies. To go back past
+  it, restore the Front Desk backup taken before the deploy. Front Desk
+  changes made since that backup are lost.
 
 ## Front Desk roadmap (2026-11-12)
 
@@ -311,12 +454,16 @@ fly secrets set CNSTRUCT_ADMIN_IDS="user_<staff1>,user_<staff2>" CNSTRUCT_FRONTD
   `CNSTRUCT_SERVICE_KEY` and `CNSTRUCT_DEV_OPEN` all unset. No other user and
   no service principal can reach Front Desk.
 
-## Enabling (owner decision — not done)
+## Enabling (owner decision — owner-only pilot active since 2026-11-12)
 
 `CNSTRUCT_FRONTDESK_ENABLED` is unset by default; with it unset no Front Desk
-route is registered and no `frontdesk.db` is created. Before setting it:
-retention policy decided and role lists set. Scheduled backups start with
-the flag (see above).
+route is registered and no `frontdesk.db` is created. Production has run the
+**owner-only pilot** since 2026-11-12: the flag is set on `cnstruct-pro-api`
+with the owner-only role configuration above. Retention is still the proposal
+above, not active. Any user beyond the owner is a separate owner decision.
+Scheduled backups start with the flag (see above). Turn off:
+`fly secrets unset -a cnstruct-pro-api CNSTRUCT_FRONTDESK_ENABLED`.
+Markup has its own switch on top of this one (see "Marked copies (Markup)").
 The Pinnacle adapter remains a dry-run mock regardless of this flag.
 
 ## Known limitations

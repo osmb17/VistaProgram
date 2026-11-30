@@ -7,9 +7,13 @@ script makes a copy that does not depend on that volume, that machine or Fly:
 2. copies the backup and its summary here with ``fly ssh sftp get``
    (folder 0700, files 0600; keep it on an encrypted disk, e.g. FileVault);
 3. checks the SHA-256 on both ends;
-4. re-verifies the local copy (integrity, schema, attachment hashes) and
-   checks its counts and digests against the server's;
-5. restore drill: restores the local copy into a throwaway folder with the
+4. fetches the marked-copy files the backup names that ``<dest>/frontdesk_marked/``
+   does not have yet (only those), from the server's backup folder; each must
+   hash to its name, or that file is not kept and the run fails (after
+   fetching the others);
+5. re-verifies the local copy (integrity, schema, attachment hashes,
+   marked-copy files) and checks its counts and digests against the server's;
+6. restore drill: restores the local copy into a throwaway folder with the
    real restore command and checks it matches exactly, then removes only
    that throwaway folder.
 
@@ -44,7 +48,8 @@ MATCH_KEYS = ("orders", "audit_events", "audit_max_seq", "order_ids_sha256", "au
               "sources", "sources_sha256",
               "inbound", "inbound_bytes", "inbound_sha256",
               "pro_links", "pro_links_sha256",
-              "read_jobs", "read_jobs_sha256", "page_reads", "page_reads_sha256")
+              "read_jobs", "read_jobs_sha256", "page_reads", "page_reads_sha256",
+              "marked_versions", "marked_versions_sha256")
 
 
 class Remote(Protocol):
@@ -91,8 +96,19 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
+# The marked-copy keys' values when nothing is marked. A server still on the
+# release before marked copies reports no such keys; for a copy with no
+# marked versions that is the same fact, so the off-site copy taken just
+# before the deploy still verifies.
+_MARKED_NONE = {"marked_versions": 0, "marked_versions_sha256": fb._digest(())}
+
+
 def _mismatch(a: Dict[str, Any], b: Dict[str, Any]) -> list:
-    return [k for k in MATCH_KEYS if a.get(k) != b.get(k)]
+    """The MATCH_KEYS whose values differ between summary ``a`` (this side)
+    and ``b``. A marked-copy key that ``b`` lacks matches only while ``a``
+    holds nothing marked for it."""
+    return [k for k in MATCH_KEYS if a.get(k) != b.get(k)
+            and not (k not in b and k in _MARKED_NONE and a.get(k) == _MARKED_NONE[k])]
 
 
 def pull(remote: Remote, *, remote_db: str, remote_dest: str, dest: Path) -> Dict[str, Any]:
@@ -129,6 +145,46 @@ def pull(remote: Remote, *, remote_db: str, remote_dest: str, dest: Path) -> Dic
     rep["sha256_match"] = _sha256(local) == remote_sha
     if not rep["sha256_match"]:
         return fail("sha256")
+
+    # Marked-copy files sit beside a backup, outside the database, named by
+    # their SHA-256; the server's backup keeps them in <remote_dest>/frontdesk_marked/.
+    # Fetch only the ones not here yet, each into a throwaway folder first:
+    # it gets its place only when its bytes hash to its name. One file that
+    # cannot be fetched or is refused does not hold back the others; the run
+    # then fails at the first such step, and the next run asks for it again.
+    rep["marked_files_fetched"] = 0
+    marked = fb.default_marked_dir(local)
+    try:
+        missing = [sha for sha in fb.marked_shas(local) if not (marked / f"{sha}.pdf").exists()]
+    except Exception as exc:
+        rep["error"] = type(exc).__name__
+        return fail("marked files copy")
+    failed_step = None
+    if missing:
+        marked.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(marked, 0o700)
+        incoming = Path(tempfile.mkdtemp(prefix="fd_marked_incoming_", dir=dest))
+        try:
+            for sha in missing:
+                got = incoming / f"{sha}.pdf"
+                try:
+                    remote.get(f"{remote_dest}/{marked.name}/{sha}.pdf", got)
+                    same = _sha256(got) == sha
+                except Exception as exc:
+                    rep["error"] = type(exc).__name__
+                    failed_step = failed_step or "marked files copy"
+                    continue
+                if not same:                                   # refused: never kept
+                    failed_step = failed_step or "marked files sha256"
+                    continue
+                os.chmod(got, 0o600)
+                if not (marked / got.name).exists():
+                    os.replace(got, marked / got.name)
+                    rep["marked_files_fetched"] += 1
+        finally:
+            shutil.rmtree(incoming, ignore_errors=True)        # the throwaway incoming folder only
+    if failed_step:
+        return fail(failed_step)
 
     here = fb.summary(local)
     rep["local_healthy"] = fb.healthy(here)
