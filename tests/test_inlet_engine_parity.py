@@ -76,3 +76,44 @@ def test_retired_per_type_templates_still_import_and_resolve(mod):
     from vistadetail.engine.rules import RULE_REGISTRY
     m = importlib.import_module(f"vistadetail.engine.templates.{mod}")
     assert all(name in RULE_REGISTRY for name in m.TEMPLATE.rules)
+
+
+# ── final barlist (Classic post-processing, bend types included) ─────────
+
+def _final(inlet_type, h, grate, n):
+    from vistadetail.engine.classic_parity import generate_barlist_classic
+    from vistadetail.engine.templates.g_inlet import TEMPLATE
+    raw = {f.name: f.default for f in TEMPLATE.inputs}
+    raw.update(inlet_type=inlet_type, y_dim_ft=h, grate_type=grate, num_structures=n)
+    return [{f: getattr(r, f) for f in FIX["fields"]} for r in generate_barlist_classic(TEMPLATE, raw, _Log())]
+
+
+@pytest.mark.parametrize("inlet_type,h,grate,n", GRID)
+def test_final_barlist_equals_upstream(inlet_type, h, grate, n):
+    assert _digest(_final(inlet_type, h, grate, n)) == FIX["final_digests"][f"{inlet_type}|{h}|{grate}|{n}"]
+
+
+@pytest.mark.parametrize("key", sorted(FIX["final_rows"]))
+def test_final_barlist_equals_upstream_field_by_field(key):
+    t, h, grate, n = key.split("|")
+    got, want = _final(t, float(h), grate, int(n)), FIX["final_rows"][key]
+    assert len(got) == len(want)
+    for g, w in zip(got, want):
+        assert json.loads(json.dumps(g, default=str)) == w
+
+
+def test_relabel_module_matches_its_pin():
+    pin = json.loads(PIN.read_text())["partial_copies"]["vistadetail/engine/dane_bend_types.py"]
+    assert hashlib.sha256((ROOT / "vistadetail" / "engine" / "dane_bend_types.py").read_bytes()).hexdigest() == pin["sha256"]
+
+
+def test_relabel_runs_only_for_the_inlet_calculator():
+    from vistadetail.engine.classic_parity import DANE_BEND_TYPE_TEMPLATES
+    assert DANE_BEND_TYPE_TEMPLATES == frozenset({"G Inlet"})
+
+
+def test_cage_and_slab_pinned_files_are_untouched():
+    for name in ("UPSTREAM_CAGE.json", "UPSTREAM_SLAB.json"):
+        pin = json.loads((ROOT / "vistadetail" / name).read_text())
+        for rel, sha in (pin.get("byte_identical_files") or {}).items():
+            assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() == sha, rel

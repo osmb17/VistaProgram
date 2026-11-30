@@ -27,6 +27,7 @@ Do not edit the copied functions here: fix upstream, then re-copy and re-pin.
 from __future__ import annotations
 
 from vistadetail.engine.calculator import _apply_refs, _validate_bend_dims
+from vistadetail.engine.dane_bend_types import dane_bend_type_review, to_dane_bend_type
 from vistadetail.engine.gold_overrides import override_path
 from vistadetail.engine.reasoning_logger import ReasoningLogger
 from vistadetail.engine.rules import RULE_REGISTRY
@@ -37,7 +38,12 @@ UPSTREAM_COMMIT = "d6d2c41+63ea636"  # cage pin d6d2c41 + cherry-picked ring-lap
 # "Slab on Grade" (v2.5) is pinned separately in vistadetail/UPSTREAM_SLAB.json;
 # upstream calculator.py is unchanged between UPSTREAM_COMMIT and that pin, so
 # the post-processing below is the same for both.
-UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage", "Rectangular Cage", "Slab on Grade"})
+UPSTREAM_PARITY_TEMPLATES = frozenset({"Circular Cage", "Rectangular Cage", "Slab on Grade", "G Inlet"})
+# "G Inlet" is pinned in vistadetail/UPSTREAM_INLET.json at a later upstream commit, whose
+# generate_barlist also relabels bend types (Dane 2026-10-23) right after the merge step.
+# The cage and slab pins predate that step, so it runs ONLY for templates pinned at or after
+# it: a slab U-bar with 1'-0" legs stays type 2 here until the slab pin itself moves.
+DANE_BEND_TYPE_TEMPLATES = frozenset({"G Inlet"})
 
 
 def generate_barlist_classic(
@@ -90,6 +96,10 @@ def generate_barlist_classic(
 
     all_bars = _merge_identical(all_bars)
 
+    # ── 3-. Dane's bend types (2026-10-23), as upstream at the inlet pin ──
+    if template.name in DANE_BEND_TYPE_TEMPLATES:
+        _apply_dane_bend_types(all_bars, log)
+
     # ── 3a. Scale to the structure count ─────────────────────────────────
     _apply_structure_count(all_bars, params, log)
 
@@ -115,6 +125,33 @@ def generate_barlist_classic(
 # ---------------------------------------------------------------------------
 # Verbatim from upstream calculator.py @ UPSTREAM_COMMIT
 # ---------------------------------------------------------------------------
+
+def _apply_dane_bend_types(bars: list[BarRow], log: ReasoningLogger) -> int:
+    """Relabel right-angle and long-tail U-bars to type 17. Returns the count.
+
+    See ``bend_types.to_dane_bend_type``. Runs before the bend-dimension gate,
+    which then checks the new letters against the type 17 chart.
+    """
+    changed = [b for b in bars if to_dane_bend_type(b)]
+    if changed:
+        log.step(f"Bend type 17 (Dane 10-23): {len(changed)} row(s) relabelled "
+                 f"— {', '.join(b.mark or b.source_rule for b in changed)}")
+    # U-bars the relabel leaves alone on purpose get a review reason instead of
+    # a guessed type (mixed tails, a second tail written in C). Flag only.
+    flagged = []
+    relabelled = {id(b) for b in changed}
+    for b in bars:
+        if id(b) in relabelled:
+            continue
+        reason = dane_bend_type_review(b)
+        if reason and reason not in (b.review_flag or ""):
+            b.review_flag = f"{b.review_flag} | {reason}" if b.review_flag else reason
+            flagged.append(b)
+    if flagged:
+        log.warn(f"Bend type 17 (Dane 10-23): {len(flagged)} U-bar row(s) left as typed "
+                 f"and flagged for review — {', '.join(b.mark or b.source_rule for b in flagged)}")
+    return len(changed)
+
 
 def _apply_structure_count(bars: list[BarRow], params, log: ReasoningLogger) -> int:
     """Multiply every quantity by the template's structure count.

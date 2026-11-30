@@ -224,7 +224,7 @@ def test_known_gap_standee_ref_label_only(upstream_tree):
 
 def test_adapter_routes_slab_through_classic_post_processing():
     from vistadetail.engine.classic_parity import UPSTREAM_PARITY_TEMPLATES
-    assert UPSTREAM_PARITY_TEMPLATES == {"Circular Cage", "Rectangular Cage", "Slab on Grade"}
+    assert UPSTREAM_PARITY_TEMPLATES == {"Circular Cage", "Rectangular Cage", "Slab on Grade", "G Inlet"}
     assert _rows(_bridge(G01_PARAMS)) == [("S400", "#4", 14, "31-2"), ("S401", "#4", 22, "20-4")]
 
 
