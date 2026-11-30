@@ -25,6 +25,7 @@ def _sig(row: pd.Series) -> str:
         _norm(row.get("DimA")),
         _norm(row.get("DimB")),
         _norm(row.get("DimC")),
+        _norm(row.get("DimD")),
         _norm(row.get("DimG")),
         _norm(row.get("CutLengthFinal")) or _norm(row.get("CutLength")),
         _norm(row.get("Location")),

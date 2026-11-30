@@ -219,3 +219,58 @@ def test_an_api_error_or_no_inlet_page_reads_nothing(tmp_path):
     assert ir.read_inlets(_Client(raises=RuntimeError("x")), "m", imgs, words, None)["structures"] == []
     c = _Client(_Resp([]))
     assert ir.read_inlets(c, "m", imgs, {1: _words("GENERAL", "NOTES")}, None)["structures"] == [] and c.calls == []
+
+
+# ── review fixes ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("text,verbatim", [("4'", "H = 4'-6\""), ("4'-6\"", "H = 14'-6\""), ("6\"", "T = 16\""),
+                                           ("4'-6", "H = 4'-6 1/2\""), ("4'-6\"", "H = 4'-6\".5")])
+def test_a_value_that_is_only_part_of_the_quoted_dimension_is_dropped(text, verbatim):
+    h = ir.classify_inlet(_inlet(height={"value_text": text, "verbatim": verbatim, "how": "printed"}))["height"]
+    assert h["value_in"] is None
+
+
+@pytest.mark.parametrize("text,verbatim,inches", [("4'-6\"", "H=4'-6\" MIN", 54.0), ("4'-6\"", "4'-6\" x 3'-0\"", 54.0),
+                                                  ("4'-6", "H = 4'-6\"", 54.0), ("54\"", "H 54\"", 54.0)])
+def test_a_whole_quoted_dimension_is_kept(text, verbatim, inches):
+    h = ir.classify_inlet(_inlet(height={"value_text": text, "verbatim": verbatim, "how": "printed"}))["height"]
+    assert h["value_in"] == inches
+
+
+@pytest.mark.parametrize("text", ["1'-6\"", "13'-0\""])
+def test_a_height_outside_the_calculator_range_is_listed_not_solved(text):
+    c = _c("DI-1", height={**_d(text), "how": "printed"})
+    assert ir.inlet_structures([c], page=1) == [] and "range" in ir.unsolved_notes([c])[0]
+
+
+def test_a_fixed_box_inlet_over_the_standard_height_is_held_not_released():
+    p = ir.inlet_structures([_c("DI-1", height={**_d("8'-0\""), "how": "printed"})], page=1)[0]["caltrans_params"]
+    assert p["h_trust"] == "REVIEW" and "6'-6\"" in p["h_evidence"]
+
+
+def test_marks_compare_without_case_or_spacing():
+    structs = ir.inlet_structures([_c("DI-1"), _c("di - 1")], page=1)
+    assert structs[0]["caltrans_params"]["structure_count"] == 1
+
+
+def test_a_mark_read_once_well_and_once_unreadably_is_not_solved():
+    cs = [_c("DI-1"), _c("DI-1", height=None)]
+    assert ir.inlet_structures(cs, page=1) == [] and any("DI-1" in n and "twice" in n for n in ir.unsolved_notes(cs))
+
+
+def test_other_inlet_pages_are_named_as_not_read(tmp_path):
+    imgs, words = _page(tmp_path)
+    imgs[2], words[2] = imgs[1], _words("TYPE", "G3", "INLET")
+    out = ir.read_inlets(_Client(_Resp([_Block("tool_use", name="inlet_data", input=_READ)])), "m", imgs, words, None)
+    assert any("page(s) 2" in n and "not read" in n for n in out["notes"])
+
+
+@pytest.mark.parametrize("text,inches", [("4'-6\"", 54.0), ("4'-6", 54.0), ("4' 6 1/2\"", 54.5), ("4'", 48.0), ("54\"", 54.0),
+                                          ("6 1/2\"", 6.5), ("4.5'", 54.0), ("4'-6.5\"", 54.5)])
+def test_one_dimension_is_parsed_exactly(text, inches):
+    assert ir.one_dimension_in(text) == inches
+
+
+@pytest.mark.parametrize("text", ["about 4 to 5 feet", "4'-6\" x 3'-0\"", "4", "", "4'-6\" MIN", "1/0\""])
+def test_anything_else_is_not_one_dimension(text):
+    assert ir.one_dimension_in(text) is None

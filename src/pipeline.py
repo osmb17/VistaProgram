@@ -127,6 +127,16 @@ def _inlet_bars(read: dict, job_id: str):
         for s in ex.get("structures") or []:
             if isinstance(s.get("engine_refusal"), dict):
                 items.append({"job_id": job_id, "page_number": page, **s["engine_refusal"]})
+        for s in ex.get("structures") or []:
+            if not isinstance(s.get("engine_refusal"), dict) and not s.get("rebar_callouts"):
+                # The calculator refused the inputs (e.g. a height past its range): say so.
+                items.append({"job_id": job_id, "page_number": page, "status": "INLET_NOT_SOLVED",
+                              "plan_code": "VISTA_G_INLET", "structure_ref": s.get("structure_ref"),
+                              "structure_label": s.get("structure_label"), "problems": [],
+                              "reason": "the G Inlet calculator did not accept the read inputs "
+                                        f"({ {k: v for k, v in (s.get('caltrans_params') or {}).items() if k in ('inlet_type', 'H_ft', 'T_in', 'L1_ft', 'grate_type')} })",
+                              "cage_params": None, "param_extraction": None, "withheld_callouts": [],
+                              "fabrication_rows": 0, "approval_ready": False})
         solved = [s for s in ex.get("structures") or [] if not isinstance(s.get("engine_refusal"), dict)]
         bars = list(convert_barlist_to_records(generate_full_barlist({**ex, "structures": solved}), job_id, page))
     for note in read.get("notes") or []:
@@ -981,7 +991,11 @@ def run(pdf: Path, out_dir: Path, job_id: str,
 
     # Standard-plan inlets (src/inlet_read.py): off unless VISTA_INLET_READ=1.
     if _inlet_read_enabled():
-        _inlet_rows, _inlet_items = _inlet_bars(_inlet_prepass(page_artifacts, extractor, out_dir / "debug"), job_id)
+        try:
+            _inlet_rows, _inlet_items = _inlet_bars(_inlet_prepass(page_artifacts, extractor, out_dir / "debug"), job_id)
+        except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
+            logger.warning("inlet rows not added (non-fatal): %s", exc)
+            _inlet_rows, _inlet_items = [], []
         all_bars.extend(_inlet_rows)
         engine_review.extend(_inlet_items)
 

@@ -23,6 +23,8 @@ SUPPORTED_TYPES = ("G1", "G3", "G4", "G5", "G6")
 VARIABLE_BOX_TYPES = ("G4", "G6")
 GRATE_TYPES = ("Type 24", "Type 18")
 _H_TOL_IN = 0.5
+H_MIN_IN, H_MAX_IN = 24.0, 144.0          # the G Inlet calculator's own input range (2 to 12 ft)
+FIXED_BOX_MAX_H_IN = 78.0                 # 6'-6": standard maximum for G1 / G3 / G5 (D72B)
 
 # ── schema ───────────────────────────────────────────────────────────────
 
@@ -57,8 +59,30 @@ SCHEMA: Dict[str, Any] = {
 
 # ── quotes ───────────────────────────────────────────────────────────────
 
-_ONE_DIM_RE = re.compile(
-    r"^\s*(?:\d+\s*'\s*(?:-?\s*\d+(?:\.\d+)?(?:\s+\d+/\d+)?\s*\"?)?|\d+(?:\.\d+)?(?:\s+\d+/\d+)?\s*\"|\d+(?:\.\d+)?\s*')\s*$")
+_FT_IN_RE = re.compile(r"^\s*(\d+)\s*'\s*(?:-?\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*\"?)?\s*$")
+_IN_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(?:\s+(\d+)/(\d+))?\s*\"\s*$")
+_DEC_FT_RE = re.compile(r"^\s*(\d+\.\d+)\s*'\s*$")
+
+
+def one_dimension_in(text: Any) -> Optional[float]:
+    """Inches of a text that is exactly ONE printed dimension, else None.
+
+    4'-6" / 4'-6 / 4' 6 1/2" / 4' / 54" / 6 1/2" / 4.5'. Parsed here, not with the shared
+    normalize_dim: that reader takes "4'-6" (no inch mark) as 4'-0", which is 6" short.
+    """
+    s = str(text or "")
+    m = _DEC_FT_RE.match(s)
+    if m:
+        return float(m.group(1)) * 12.0
+    m = _FT_IN_RE.match(s)
+    if m:
+        frac = int(m.group(3)) / int(m.group(4)) if m.group(3) and int(m.group(4)) else 0.0
+        return int(m.group(1)) * 12.0 + float(m.group(2) or 0.0) + frac
+    m = _IN_RE.match(s)
+    if m:
+        frac = int(m.group(2)) / int(m.group(3)) if m.group(2) and int(m.group(3)) else 0.0
+        return float(m.group(1)) + frac
+    return None
 
 
 def _norm(text: Any) -> str:
@@ -67,21 +91,28 @@ def _norm(text: Any) -> str:
     return re.sub(r"\s+", " ", s).strip().upper()
 
 
+def _whole_dimension_in(text: str, verbatim: str) -> bool:
+    """True when ``text`` appears in the quote as a WHOLE dimension, not as part of a longer one:
+    4' is not in "4'-6\"", 4'-6" is not in "14'-6\"", 6" is not in "16\"", 4'-6 is not in
+    "4'-6 1/2\"". Spaces are ignored on both sides."""
+    t, v = _norm(text).replace(" ", ""), _norm(verbatim).replace(" ", "")
+    if not t:
+        return False
+    after = r"(?![\d/.])" + (r"(?!-)" if t.endswith("'") else "")
+    return re.search(r"(?<![\d'\-/.])" + re.escape(t) + after, v) is not None
+
+
 def _dim_in(d: Any, label: str, missing: List[str]) -> Optional[Tuple[float, str]]:
     """(inches, quote) for a quoted dimension: its text is ONE dimension and sits in its quote."""
-    from .param_extract import normalize_dim
     if not isinstance(d, dict) or not str(d.get("value_text") or "").strip():
         return None
     text, verb = str(d["value_text"]), str(d.get("verbatim") or "")
-    if not _ONE_DIM_RE.match(text):
+    val = one_dimension_in(text)
+    if val is None or val <= 0:
         missing.append(f"{label}: \"{text.strip()}\" is not one printed dimension")
         return None
-    if _norm(text).replace(" ", "") not in _norm(verb).replace(" ", ""):
-        missing.append(f"{label}: quote does not contain the value")
-        return None
-    val = normalize_dim(text)
-    if val is None or val <= 0:
-        missing.append(f"{label}: could not read \"{text.strip()}\"")
+    if not _whole_dimension_in(text, verb):
+        missing.append(f"{label}: quote does not contain the value as a whole dimension")
         return None
     return float(val), verb.strip()
 
@@ -164,6 +195,9 @@ def _why_unsolved(c: Dict[str, Any]) -> Optional[str]:
         return f"{who}: printed height and elevations disagree ({h['evidence']})"
     if h["value_in"] is None:
         return f"{who}: height not read ({'; '.join(m for m in c['missing'] if m.startswith('height')) or 'not printed'})"
+    if not (H_MIN_IN <= h["value_in"] <= H_MAX_IN):
+        return (f"{who}: height {h['value_in'] / 12.0:g} ft is outside the calculator's range "
+                f"({H_MIN_IN / 12.0:g} to {H_MAX_IN / 12.0:g} ft)")
     if c["inlet_type"] in VARIABLE_BOX_TYPES:
         lacking = [n for n, v in (("wall thickness", c["wall_thick_in"]), ("box length", c["box_length_in"]),
                                   ("grate type", c["grate_type"])) if v is None]
@@ -177,18 +211,26 @@ def _key(c: Dict[str, Any]) -> tuple:
             c["wall_thick_in"], c["box_length_in"], c["grate_type"])
 
 
+def _mark_id(c: Dict[str, Any]) -> str:
+    """A mark for comparing: DI-1, di - 1 and Di-1 are one inlet."""
+    return re.sub(r"\s+", "", str(c.get("mark") or "")).upper()
+
+
 def _conflicting_marks(classified: List[Dict[str, Any]]) -> set:
+    """Marks read more than once with different results. An unreadable second reading counts:
+    one good reading does not outvote it."""
     seen: Dict[str, set] = {}
     for c in classified:
-        if c["mark"] and _why_unsolved(c) is None:
-            seen.setdefault(c["mark"], set()).add(_key(c))
+        if _mark_id(c):
+            seen.setdefault(_mark_id(c), set()).add(_key(c) if _why_unsolved(c) is None else ("unsolved",))
     return {m for m, keys in seen.items() if len(keys) > 1}
 
 
 def unsolved_notes(classified: List[Dict[str, Any]]) -> List[str]:
     """One plain reason per inlet that gets no structure."""
-    out = [w for w in (_why_unsolved(c) for c in classified) if w]
-    out += [f"{m}: read twice with different values; not solved" for m in sorted(_conflicting_marks(classified))]
+    bad = _conflicting_marks(classified)
+    out = [w for c in classified if _mark_id(c) not in bad for w in [_why_unsolved(c)] if w]
+    out += [f"{m}: read twice with different values; not solved" for m in sorted(bad)]
     return out
 
 
@@ -198,18 +240,23 @@ def inlet_structures(classified: List[Dict[str, Any]], page: int) -> List[Dict[s
     bad = _conflicting_marks(classified)
     groups: Dict[tuple, List[Dict[str, Any]]] = {}
     for c in classified:
-        if _why_unsolved(c) is None and c["mark"] not in bad:
+        if _why_unsolved(c) is None and _mark_id(c) not in bad:
             members = groups.setdefault(_key(c), [])
-            if not c["mark"] or all(m["mark"] != c["mark"] for m in members):   # one mark counts once
+            if not _mark_id(c) or all(_mark_id(m) != _mark_id(c) for m in members):   # one mark counts once
                 members.append(c)
     out = []
     for key, members in groups.items():
         first = members[0]
         marks = [m["mark"] for m in members if m["mark"]]
+        trust, proof = first["height"]["class"], first["height"]["evidence"]
+        if first["inlet_type"] not in VARIABLE_BOX_TYPES and first["height"]["value_in"] > FIXED_BOX_MAX_H_IN + 1e-6:
+            # Deeper than the standard plan allows for this type: a detailer decides, never a release.
+            trust = "REVIEW"
+            proof = f"{proof}; over the 6'-6\" standard maximum for Type {first['inlet_type']}"
         params: Dict[str, Any] = {
             "plan_code": "G_INLET", "inlet_type": first["inlet_type"],
             "H_ft": round(first["height"]["value_in"] / 12.0, 4),
-            "h_trust": first["height"]["class"], "h_evidence": first["height"]["evidence"],
+            "h_trust": trust, "h_evidence": proof,
             "structure_count": len(members), "count_trust": "INFERRED",
             "count_evidence": f"{len(members)} inlet(s) read: {', '.join(marks) or 'unmarked'}"}
         if first["wall_thick_in"] is not None:
@@ -307,4 +354,7 @@ def read_inlets(client: Any, model: str, page_images: Dict[int, Any], page_words
     if not read:
         return {"structures": [], "notes": [], "page": page_no}
     classified = [classify_inlet(i) for i in read["inlets"]]
-    return {"structures": inlet_structures(classified, page_no), "notes": unsolved_notes(classified), "page": page_no}
+    notes = unsolved_notes(classified)
+    if len(pages) > 1:
+        notes.append(f"inlet wording also on page(s) {', '.join(str(p) for p in pages[1:])}: not read (one sheet per job for now)")
+    return {"structures": inlet_structures(classified, page_no), "notes": notes, "page": page_no}

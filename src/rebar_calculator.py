@@ -2275,14 +2275,6 @@ def _unprinted_count_with_drawn_length(callout: Dict[str, Any]) -> bool:
     return bool(_format_explicit_dimension_text(callout.get("dim_b")))
 
 
-def _is_self_dimensioned_engine_row(rebar_callout: Dict[str, Any]) -> bool:
-    """True for a row produced by a vendored deterministic engine (src/vista_engine_adapter.py)
-    that states its own quantity and body dimension, so it needs no structure plan dims."""
-    return (str(rebar_callout.get("source") or "").startswith("vista_engine:")
-            and rebar_callout.get("bar_type") == "fixed_qty"
-            and bool(rebar_callout.get("dim_b")) and bool(rebar_callout.get("quantity")))
-
-
 def _should_skip_callout(
     bar_type: str,
     length_inches: int,
@@ -3187,10 +3179,6 @@ def _generate_bar_list_entry_impl(
         width_inches=width_inches,
         spacing_inches=spacing_inches,
     )
-    if should_skip and skip_reason == "invalid_dimensions_fixed_qty" and _is_self_dimensioned_engine_row(rebar_callout):
-        # A deterministic engine row carries its own counted quantity and body dimension;
-        # a structure read with only a height (a standard-plan inlet) must not void it.
-        should_skip = False
     if should_skip:
         logger.info(
             "Skipping callout for '%s' (%s): length=%s in, width=%s in, spacing=%s in",

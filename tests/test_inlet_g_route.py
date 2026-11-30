@@ -23,9 +23,12 @@ def _solve(**dims):
     return solve_by_code("VISTA_G_INLET", dims)
 
 
-def _struct(code, label="Drainage inlet", **params):
-    return {"structure_label": label, "structure_ref": "DI-1", "element_type": "inlet", "page_number": 1,
-            "dimensions": {}, "rebar_callouts": [], "caltrans_params": {"plan_code": code, **params}}
+def _struct(code, label="Drainage inlet", from_read=True, **params):
+    s = {"structure_label": label, "structure_ref": "DI-1", "element_type": "inlet", "page_number": 1,
+         "dimensions": {}, "rebar_callouts": [], "caltrans_params": {"plan_code": code, **params}}
+    if from_read:                       # the marker only src/inlet_read.inlet_structures sets
+        s["inlet_read"] = {"marks": ["DI-1"], "height": {"class": params.get("h_trust")}}
+    return s
 
 
 def test_g1_with_type_and_height_gives_the_classic_rows():
@@ -241,3 +244,24 @@ def test_a_trust_label_alone_cannot_release_without_the_read_evidence():
     for params in ({"h_trust": "OBSERVED"}, {"h_trust": "observed", "h_evidence": ""}, {"h_trust": "INFERRED", "h_evidence": "x"}):
         recs = _records("G1", H_ft=4.5, **params)
         assert recs and all(not r.get("cut_length_final") for r in recs)
+
+
+@pytest.mark.parametrize("code", ["G1", "G3", "G5", "G6"])
+def test_a_general_extraction_naming_a_g_inlet_is_not_routed(code):
+    """With the inlet read off nothing changes: only structures the inlet read made reach the solver."""
+    s = _struct(code, from_read=False, H_ft=4.5)
+    s["rebar_callouts"] = [{"bar_size": "#4", "quantity": 6, "bar_type": "fixed_qty", "location": "wall", "evidence_text": "6-#4"}]
+    out = apply_parametric_solvers({"structures": [s]}, None)["structures"][0]
+    assert out.get("parametric_plan") != "VISTA_G_INLET" and len(out["rebar_callouts"]) == 1
+
+
+def test_an_empty_inlet_read_marker_is_not_enough():
+    s = _struct("G1", from_read=False, H_ft=4.5, h_trust="OBSERVED", h_evidence="H = 4'-6\"")
+    s["inlet_read"] = {}
+    out = apply_parametric_solvers({"structures": [s]}, None)["structures"][0]
+    assert out.get("parametric_plan") != "VISTA_G_INLET"
+
+
+def test_an_over_standard_height_is_held_with_the_reason():
+    recs = _records("G1", H_ft=8.0, h_trust="REVIEW", h_evidence="printed H; over the 6'-6\" standard maximum for Type G1")
+    assert recs and all(not r.get("cut_length_final") and "6'-6" in r["needs_review_reason"] for r in recs)

@@ -212,7 +212,7 @@ def _stitch_jobs(job_dirs: list, out_dir: Path, job_id: str = "") -> None:
             self.bend_type = g("BendType")
             self.bend_chart_type = g("BendChartType")
             self.dim_a = g("DimA"); self.dim_b = g("DimB")
-            self.dim_c = g("DimC"); self.dim_g = g("DimG")
+            self.dim_c = g("DimC"); self.dim_d = g("DimD"); self.dim_g = g("DimG")
             self.hook_left = g("HookLeft"); self.hook_right = g("HookRight")
             self.spacing = g("Spacing")
             self.location = g("Location"); self.description = g("Description")

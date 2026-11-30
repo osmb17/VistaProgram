@@ -503,6 +503,9 @@ class GInletSolver(VistaTemplateSolver):
             if trust == "DERIVED" and proof:
                 withheld["why"] = ("y_dim_ft: inlet height worked out from elevations, not printed: " + proof +
                                    " — cut length withheld until the dimension is verified; count, size and shape stay for review")
+            elif proof:
+                withheld["why"] = ("y_dim_ft: inlet height needs a detailer's check: " + proof +
+                                   " — cut length withheld until the dimension is verified; count, size and shape stay for review")
         count = None
         if (dimensions or {}).get("structure_count") is not None:
             count = {"value": int(float(dimensions["structure_count"])),

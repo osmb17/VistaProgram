@@ -74,7 +74,7 @@ IDENTITY_FIELDS = (
 DIFFABLE_FIELDS = (
     "BarMark", "BarSize", "Quantity", "Spacing", "Location", "Description",
     "BarShape", "BendType", "BendChartType",
-    "DimA", "DimB", "DimC", "DimG",
+    "DimA", "DimB", "DimC", "DimD", "DimG",
     "Length", "CutLength", "CutLengthFinal",
 )
 
@@ -140,6 +140,7 @@ def bar_record_to_capture_row(bar: Any) -> Dict[str, Any]:
         "DimA": g("dim_a"),
         "DimB": g("dim_b"),
         "DimC": g("dim_c"),
+        "DimD": g("dim_d"),
         "DimG": g("dim_g"),
         "Length": g("length"),
         "CutLength": g("cut_length"),

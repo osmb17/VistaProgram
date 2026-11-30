@@ -77,3 +77,18 @@ def test_prepass_skips_without_a_client_or_budget_and_survives_errors(tmp_path, 
     assert pipeline._inlet_prepass([art], SimpleNamespace(model="m"), None) == empty
     assert pipeline._inlet_prepass([art], _extractor(_tokens_used=10, _token_budget=10), None) == empty
     assert pipeline._inlet_prepass([art], _extractor(), None) == empty
+
+
+def test_a_failure_while_solving_inlets_never_loses_the_job(run_case, monkeypatch):
+    monkeypatch.setenv("VISTA_INLET_READ", "1")
+    monkeypatch.setattr(pipeline, "_inlet_prepass", lambda *a, **k: _read())
+    monkeypatch.setattr(pipeline, "_inlet_bars", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    result = run_case((4, 4, 4), region_count=1)
+    assert len(result.exported) == 4
+
+
+def test_an_inlet_the_calculator_refuses_becomes_a_review_item(monkeypatch):
+    read = _read(1)
+    read["structures"][0]["caltrans_params"]["H_ft"] = 40.0          # past the calculator's range
+    bars, items = pipeline._inlet_bars(read, "J1")
+    assert bars == [] and any("DI-1" in str(i.get("structure_ref")) and i["fabrication_rows"] == 0 for i in items)

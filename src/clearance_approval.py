@@ -835,7 +835,7 @@ def row_patches(items: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
             patch = {c: cut for c in _LENGTH_COLUMNS if c != "DimB"}
             row = (it.get("_calc") or {}).get("row")
             if row is not None:
-                for col, leg in (("DimA", "leg_a_in"), ("DimB", "leg_b_in"), ("DimC", "leg_c_in"), ("DimG", "leg_g_in")):
+                for col, leg in (("DimA", "leg_a_in"), ("DimB", "leg_b_in"), ("DimC", "leg_c_in"), ("DimD", "leg_d_in"), ("DimG", "leg_g_in")):
                     patch[col] = _fmt(getattr(row, leg, None))
                 if getattr(row, "notes", None):
                     patch["Description"] = str(row.notes)
