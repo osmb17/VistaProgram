@@ -72,7 +72,9 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://gmail.googleapis.com/gmail/v1/users/me/"
 DEFAULT_POLL_S = 120
 MIN_POLL_S = 60
-MAX_PER_POLL = 25
+MAX_PER_POLL = 25          # new messages fetched per poll; the rest wait for the next poll
+LIST_PAGE = 100
+MAX_LISTED = 1000          # ids looked at per poll (a long outage can leave a backlog)
 FIRST_WAIT_S = 5.0
 INGEST_ACTOR = Actor("gmail-ingest", frozenset({ROLE_EDITOR}), is_human=False)
 
@@ -253,8 +255,18 @@ class GmailReadOnly:
     def list_ids(self) -> List[str]:
         y, m, d = self.cfg.since.split("-")
         q = f"in:inbox after:{y}/{m}/{d}"
-        res = self._get("messages", {"q": q, "maxResults": MAX_PER_POLL})
-        return [str(m["id"]) for m in res.get("messages", [])]
+        ids: List[str] = []
+        page: Optional[str] = None
+        while len(ids) < MAX_LISTED:
+            params: Dict[str, Any] = {"q": q, "maxResults": LIST_PAGE}
+            if page:
+                params["pageToken"] = page
+            res = self._get("messages", params)
+            ids += [str(m["id"]) for m in res.get("messages", [])]
+            page = res.get("nextPageToken")
+            if not page:
+                break
+        return ids[:MAX_LISTED]                  # newest first, as Gmail lists them
 
     def raw(self, msg_id: str) -> Tuple[bytes, Optional[str]]:
         """(original .eml bytes, Gmail thread id)."""
@@ -327,10 +339,15 @@ def poll_once(store: FrontDeskStore, client: GmailReadOnly, auto_read: bool = Fa
         return rep
     ids = client.list_ids()
     rep["listed"] = len(ids)
+    fetched = 0
     for mid in reversed(ids):                    # oldest first
         if store.inbound_seen(box, mid):
             rep["duplicates"] += 1
             continue
+        if fetched >= MAX_PER_POLL:
+            rep["waiting"] = rep.get("waiting", 0) + 1   # next poll
+            continue
+        fetched += 1
         try:
             raw, thread_id = client.raw(mid)
         except Exception:

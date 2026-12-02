@@ -167,3 +167,41 @@ def test_route_is_staff_only(monkeypatch, tmp_path):
         assert c.get(url, headers=bearer("user_a")).status_code == 403
         r = c.get(url, headers=bearer("admin_d"))
         assert r.status_code == 200 and r.json()["state"] in ("off", "stopped")
+
+
+# ── backlog after an outage ──────────────────────────────────────────────────
+
+class PagedGmail(FakeGmail):
+    """Lists in pages of 2 with nextPageToken, newest first."""
+
+    def __call__(self, method, url, headers, body):
+        if url.startswith(gi.API + "messages?"):
+            import urllib.parse
+            self.calls.append((method, url))
+            q = urllib.parse.parse_qs(url.split("?")[1])
+            ids = list(self.messages)[::-1]
+            start = int(q.get("pageToken", ["0"])[0])
+            out = {"messages": [{"id": i} for i in ids[start:start + 2]]}
+            if start + 2 < len(ids):
+                out["nextPageToken"] = str(start + 2)
+            return 200, json.dumps(out).encode()
+        return super().__call__(method, url, headers, body)
+
+
+def test_a_backlog_past_one_page_is_all_read_oldest_first(store, monkeypatch):
+    monkeypatch.setattr(gi, "MAX_PER_POLL", 3)
+    msgs = {f"m{i}": eml(i) for i in range(1, 8)}               # 7 messages, pages of 2
+    client = gi.GmailReadOnly(cfg(), PagedGmail(msgs))
+    assert client.list_ids() == [f"m{i}" for i in range(7, 0, -1)]
+    r1 = gi.poll_once(store, client)
+    assert (r1["new_drafts"], r1["waiting"]) == (3, 4)
+    r2 = gi.poll_once(store, client)
+    r3 = gi.poll_once(store, client)
+    assert r2["new_drafts"] == 3 and r3["new_drafts"] == 1 and "waiting" not in r3
+    assert len(store.list()) == 7                                  # nothing lost, nothing doubled
+
+
+def test_listing_stops_at_the_cap(monkeypatch):
+    monkeypatch.setattr(gi, "MAX_LISTED", 5)
+    client = gi.GmailReadOnly(cfg(), PagedGmail({f"m{i}": eml(i) for i in range(1, 12)}))
+    assert len(client.list_ids()) == 5
