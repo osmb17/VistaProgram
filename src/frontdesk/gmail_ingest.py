@@ -52,6 +52,7 @@ import logging
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -72,6 +73,7 @@ API = "https://gmail.googleapis.com/gmail/v1/users/me/"
 DEFAULT_POLL_S = 120
 MIN_POLL_S = 60
 MAX_PER_POLL = 25
+FIRST_WAIT_S = 5.0
 INGEST_ACTOR = Actor("gmail-ingest", frozenset({ROLE_EDITOR}), is_human=False)
 
 # (method, url, headers, body) -> (status, body bytes). Injected in tests.
@@ -80,6 +82,86 @@ Http = Callable[[str, str, Dict[str, str], Optional[bytes]], Tuple[int, bytes]]
 
 class GmailRefused(Exception):
     """Configuration or token is not the narrow, read-only, one-inbox setup."""
+
+
+# ── Health: what the Front Desk screen shows ────────────────────────────────
+# In-process only (one machine, one poller thread). Plain words, no content,
+# no ids, no secrets. After a restart it starts again from "starting".
+FAILING_AFTER = 3          # this many bad polls in a row = "failing"
+STALE_POLLS = 3            # no finished poll for this many intervals = "failing"
+
+_REASONS = {
+    "sign_in_refused": "Google refused the Gmail sign-in. Reconnect Gmail.",
+    "wrong_scope": "The Gmail connection has more than read-only access. Reconnect Gmail.",
+    "wrong_mailbox": "Gmail is signed in to a different inbox. Reconnect Gmail.",
+    "not_configured": "Gmail is switched on but its settings are incomplete.",
+    "google_error": "Gmail could not be reached. It will keep trying.",
+    "no_recent_check": "Gmail has not checked for mail recently.",
+}
+
+
+class GmailHealth:
+    def __init__(self, clock: Callable[[], float] = time.time):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._s: Dict[str, Any] = {"state": "off", "since": None, "last_ok_at": None,
+                                       "last_poll_at": None, "reason": None, "failures": 0,
+                                       "poll_s": None}
+
+    def _set(self, state: str, reason: Optional[str]) -> None:
+        if self._s["state"] != state:
+            self._s["since"] = self._clock()
+        self._s["state"], self._s["reason"] = state, reason
+
+    def started(self, poll_s: int) -> None:
+        with self._lock:
+            self._s["poll_s"] = poll_s
+            self._set("starting", None)
+
+    def refused(self, reason: str) -> None:
+        with self._lock:
+            self._s["last_poll_at"] = self._clock()
+            self._set("stopped", reason)
+
+    def polled(self, rep: Dict[str, Any]) -> None:
+        with self._lock:
+            now = self._clock()
+            self._s["last_poll_at"] = now
+            if rep.get("status") == "ok":
+                self._s["last_ok_at"], self._s["failures"] = now, 0
+                self._set("running", None)
+                return
+            self._s["failures"] += 1
+            reason = "wrong_mailbox" if rep.get("status") == "refused_wrong_mailbox" else "google_error"
+            if self._s["failures"] >= FAILING_AFTER or reason == "wrong_mailbox":
+                self._set("failing", reason)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            s = dict(self._s)
+        poll_s = s.pop("poll_s") or DEFAULT_POLL_S
+        if s["state"] in ("running", "starting"):
+            last = s["last_poll_at"] or s["since"]
+            if last is not None and self._clock() - last > STALE_POLLS * poll_s + 60:
+                s["state"], s["reason"] = "failing", "no_recent_check"
+        code = s.pop("reason")
+        s["reason_code"], s["reason"] = code, _REASONS.get(code) if code else None
+        for k in ("since", "last_ok_at", "last_poll_at"):
+            if s[k] is not None:
+                s[k] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s[k]))
+        return s
+
+
+HEALTH = GmailHealth()
+
+
+def status() -> Dict[str, Any]:
+    """The poller's health for the Front Desk screen (no content, no secrets)."""
+    return HEALTH.snapshot()
 
 
 def _urllib_http(method: str, url: str, headers: Dict[str, str],
@@ -138,13 +220,17 @@ class GmailReadOnly:
             "refresh_token": self.cfg.refresh_token, "grant_type": "refresh_token"}).encode()
         status, raw = self._http("POST", TOKEN_URL,
                                  {"Content-Type": "application/x-www-form-urlencoded"}, body)
+        if status in (400, 401):
+            # invalid_grant / revoked / expired consent: only a reconnect fixes it
+            raise GmailRefused(f"token refresh failed ({status})", "sign_in_refused")
         if status != 200:
-            raise GmailRefused(f"token refresh failed ({status})")
+            # Google or network trouble: retried on the next poll
+            raise FrontDeskError(f"Gmail token refresh failed ({status})")
         tok = json.loads(raw)
         scopes = set(str(tok.get("scope", "")).split())
         if scopes != {READONLY_SCOPE}:
             # Wider access than read-only (or none): refuse outright.
-            raise GmailRefused("token scope is not exactly gmail.readonly")
+            raise GmailRefused("token scope is not exactly gmail.readonly", "wrong_scope")
         self._token = str(tok["access_token"])
         return self._token
 
@@ -315,26 +401,33 @@ def _log(rep: Dict[str, Any]) -> None:
 def start(store: FrontDeskStore, *, env=os.environ, http: Http = _urllib_http,
           stop: Optional[threading.Event] = None, auto_read: bool = False) -> Optional[threading.Thread]:
     """Start the poller when configured; None when off or refused."""
+    HEALTH.reset()
     try:
         cfg = GmailConfig.from_env(env)
     except GmailRefused as exc:
         log.error("frontdesk gmail ingestion refused: %s", exc)
+        HEALTH.refused("not_configured")
         return None
     if cfg is None:
         return None
     client = GmailReadOnly(cfg, http)
     stop = stop or threading.Event()
+    HEALTH.started(cfg.poll_s)
 
     def loop() -> None:
-        wait = 5.0
+        wait = FIRST_WAIT_S
         while not stop.wait(wait):
             try:
-                _log(poll_once(store, client, auto_read))
+                rep = poll_once(store, client, auto_read)
+                _log(rep)
+                HEALTH.polled(rep)
             except GmailRefused as exc:
-                log.error("frontdesk gmail ingestion stopped: %s", exc)
-                return                           # wrong scope: stop for good
+                log.error("frontdesk gmail ingestion stopped: %s", exc.args[0] if exc.args else exc)
+                HEALTH.refused(exc.args[1] if len(exc.args) > 1 else "sign_in_refused")
+                return                           # refused sign-in / wrong scope: stop for good
             except Exception as exc:             # never log content
                 _log({"status": "failed", "error": type(exc).__name__})
+                HEALTH.polled({"status": "failed"})
             wait = float(cfg.poll_s)
 
     t = threading.Thread(target=loop, name="frontdesk-gmail", daemon=True)
