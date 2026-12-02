@@ -928,9 +928,47 @@ def fabrication_withheld(row: Any, provenance: Dict[str, Any],
     pv = provenance.get(field) or {}
     if pv.get("class") != COMPANY_STANDARD and not pv.get("assumed"):
         return None                     # the drawing called for it
+    if pv.get("accepted_by"):
+        return None                     # an authorized reviewer accepted the shop practice for this job
     return {"token": SHOP_DEFAULT_TOKEN, "field": field,
             "why": f"{field} is a shop default, not on the drawing — cut length withheld until "
                    f"an estimator accepts the shop practice for this job"}
+
+
+# Two fixed phrases of the vendored Classic engine's review flags (vistadetail is byte-pinned to
+# Classic: its words are restated here, never edited there).
+_ENGINE_BRACE_NOTE = 'rack brace top=OD-1"/legs=12" generalized from 3ft-hole golds — pending review'
+_ENGINE_TURNS_PENDING = "; 1 1/2 vs 2 convention pending confirmation"
+
+
+def turns_settled(provenance: Dict[str, Any]) -> bool:
+    """True when this cage's spiral finishing turns are not an open convention question: the
+    confirmed shop rule built them, or a reviewer decided the value for this job."""
+    pv = (provenance or {}).get("spiral_end_turns") or {}
+    return bool(pv.get("rule_id") or pv.get("accepted_by") or pv.get("shop_rule_not_applied"))
+
+
+def pro_engine_note(flag: Any, rule: Any, leg_in: Any, provenance: Dict[str, Any]) -> str:
+    """The vendored engine's review flag as PRO shows it.
+
+    Two of its fixed phrases go stale in PRO: the brace note always says legs=12" (the ring-cage
+    default) whatever leg the row was cut with, and the spiral note calls the finishing-turns
+    convention pending although VISTA-SPIRAL-TURNS-001 is settled (owner, 2026-11-22). The leg
+    the row was cut with is named instead, and the settled question is dropped. Everything else
+    in the flag is kept word for word.
+    """
+    text = str(flag or "")
+    if str(rule or "") == "rule_cage_rack_braces" and _ENGINE_BRACE_NOTE in text:
+        try:
+            leg: Optional[float] = float(leg_in)
+        except (TypeError, ValueError):
+            leg = None
+        if leg is not None and abs(leg - 12.0) > 1e-9:
+            text = text.replace(_ENGINE_BRACE_NOTE, 'rack brace top=OD-1" generalized from 3ft-hole golds — '
+                                                    f'pending review; legs={leg:g}" as run')
+    if _ENGINE_TURNS_PENDING in text and turns_settled(provenance):
+        text = text.replace(_ENGINE_TURNS_PENDING, "")
+    return text
 
 
 def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, Any]:
@@ -947,7 +985,8 @@ def classic_payload(row: Any, contract: Dict[str, Any], warnings: List[Dict[str,
     affected = [a for a in contract["assumptions"] if row.source_rule in a["affects"]]
     reasons: List[str] = []
     if row.review_flag:
-        reasons.append(f"engine: {row.review_flag}")
+        reasons.append("engine: " + pro_engine_note(row.review_flag, row.source_rule, row.leg_a_in,
+                                                    contract["provenance"]))
     for a in affected:
         reasons.append(f"{a['class'].lower()}: {a['field']} — {a['why']}")
     if row.shape == "SPI" and "spiral_end_turns" in contract["provenance"]:

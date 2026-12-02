@@ -336,6 +336,19 @@ def _turns_value(tok: str) -> Optional[float]:
         return None
 
 
+def _turns_clause(texts: Sequence[str], value: float) -> Optional[str]:
+    """The drawing clause that states ``value`` spiral finishing turns (the first one found),
+    kept as review evidence for the printed count. Clauses split on ``;`` and new lines, as in
+    the callout reader (src/parametric_dispatcher.py)."""
+    for txt in texts:
+        for clause in re.split(r"[;\n]", txt or ""):
+            for m in _TURNS_RE.finditer(clause):
+                v = _turns_value(m.group(1))
+                if v is not None and abs(v - value) < 1e-9:
+                    return clause.strip()
+    return None
+
+
 _MIXED_IN_RE = re.compile(r"^\s*(\d+)[\s-]+(\d+)\s*/\s*(\d+)\s*(?:\"|in\b|inch)", re.I)
 
 
@@ -743,6 +756,9 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         if len(found) == 1:
             out["spiral_end_turns"] = found[0]
             prov["spiral_end_turns"] = "OBSERVED"
+            clause = _turns_clause(texts, found[0])
+            if clause:          # the reviewer sees the drawing's own words beside the printed count
+                out.setdefault("_evidence", {})["spiral_end_turns"] = clause
         elif len(found) > 1:
             out.setdefault("_ambiguities", []).append({
                 "field": "spiral_end_turns", "class": "UNRESOLVED",

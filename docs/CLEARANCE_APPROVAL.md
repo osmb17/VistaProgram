@@ -99,3 +99,21 @@ deleting a job leaves its decisions in place.
 PRO's built-in dashboard (`/`, open local development only) has the full review panel. The
 production review workspace is the CNSTRUCT web app (`osmb17/cnstruct_v1`,
 `desktop/src/components/EngineReviewPanel.tsx`); it needs a client for the endpoints above.
+
+## Held spiral turns and rack braces (2026-11-25)
+
+Same endpoints, table, reviewer allowlist, fingerprint and withdraw. More fields:
+
+| Family | Field | Kind | Value (`value_in`) |
+|---|---|---|---|
+| `rule_cage_hoops_standard` (spiral, shape SPI) | `spiral_end_turns` | `choose` | one of `options[]`: the drawing's printed count or Vista's standard (VISTA-SPIRAL-TURNS-001) |
+| `rule_cage_rack_braces` | `brace_leg_in` | `enter` | inches, `min`-`max` (6-48) |
+| `rule_cage_rack_braces` | `brace_count` | `confirm` | the shown count only; a different count needs a re-run |
+
+- A spiral is listed only while the drawing prints a count different from the standard and nobody approved one.
+- Braces are listed while their leg or count is a shop estimate/default. Both must be approved.
+- Each field state carries `label`, `kind`, `unit`, `options[]` (choose/confirm), `min`/`max` (enter), `value_origin`, `why`, and for turns `printed`. Spiral / brace items have `extent: null`.
+- On release the engine reproduces the stored row, re-runs with the approved values, re-applies the spiral hook rule (VISTA-SPIRAL-HOOK-001, tails separate), and every check above applies. A recorded value outside the options/range never runs.
+- A released row gets the recalculated length, legs (DimA/B/C/G) and description. Its review reason keeps every other note and adds `value_approved: ...` with who, when and the decision id. A spiral also gets `spiral finish recalculated: ...`.
+- Picking the drawing's count records the turns as OBSERVED (value_origin `drawing`) with the shop rule named as not applied; picking the standard keeps the rule id. The other value stays on the record.
+- `brace_type` (U shape) stays a shop-default note; the engine does not hold on it.

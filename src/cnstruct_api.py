@@ -16,13 +16,16 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from dotenv import load_dotenv
+from typing import Annotated
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -32,6 +35,7 @@ from .cnstruct_diff import build_addendum_diff
 from .cnstruct_queue import enqueue_pipeline_job, get_local_queue_depth
 from .cnstruct_store import JobStore
 from . import pro_auth
+from . import job_marked_copies as _job_marked
 from .llm_claude import ClaudeExtractor, live_model, model_request_kwargs
 from .logging_config import configure_logging, compress_old_debug_dirs
 
@@ -56,6 +60,13 @@ _ALLOWED_MODELS = {
 # were created with: extract/reprocess/chat read it from the job row, and a row
 # with no stored model uses this default, never a silent Sonnet fallback.
 from .llm_claude import DEFAULT_PRO_MODEL  # noqa: E402
+
+# Marked-copy numbers in paths and queries are bounded (SQLite cannot bind an
+# int above 2**63-1; an unbounded number would end as a 500, not a 422).
+_STUDIO_MAX = 2**31 - 1
+_StudioNumber = Annotated[int, PathParam(ge=1, le=_STUDIO_MAX)]
+_StudioBaseVersion = Annotated[int, Query(ge=0, le=_STUDIO_MAX)]
+_StudioOptionalVersion = Annotated[Optional[int], Query(ge=1, le=_STUDIO_MAX)]
 assert DEFAULT_PRO_MODEL in _ALLOWED_MODELS
 
 
@@ -328,6 +339,29 @@ def _make_job_id(ts: str, stem: str, suffix: str = "") -> str:
     return base[:96]
 
 
+_JOB_ID_MAX_SUFFIX = 999
+
+
+def _allocate_job_dir(out_root: Path, base_id: str, taken: Callable[[str], bool]) -> Tuple[str, Path]:
+    """Claim a job id and its folder; never reuse either.
+
+    Candidates are base_id, then base_id_2 ... base_id_999. One is used only when
+    taken(candidate) is False (no job row) and its folder is created here with
+    exist_ok=False. mkdir is atomic, so of two racing requests exactly one wins.
+    """
+    candidates = [base_id] + [f"{base_id}_{n}" for n in range(2, _JOB_ID_MAX_SUFFIX + 1)]
+    for candidate in candidates:
+        if taken(candidate):
+            continue
+        job_dir = out_root / candidate
+        try:
+            job_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            continue
+        return candidate, job_dir
+    raise RuntimeError("could not allocate a job id")
+
+
 def _validate_job_id(job_id: str) -> bool:
     """Return True if job_id matches expected CN_ format or legacy UUID format."""
     if not job_id or len(job_id) > 128:
@@ -551,6 +585,9 @@ def create_app(
     from . import ops_backup as _ops_backup
     _ops_backup.clear_maintenance_marker(db_path)
     store = JobStore(db_path)
+    # PDF Studio in Takeoff: marked copies saved on the job. Off = no store, no routes.
+    _studio = (_job_marked.JobMarkedCopyStore(db_path, _job_marked.default_marked_dir(db_path))
+               if _job_marked.studio_enabled() else None)
 
     # ── Engineering clearance approvals (src/clearance_approval.py) ───────────
     # Every reader of the barlist inside this app (rows, XLSX, PDF, CSV download,
@@ -1565,18 +1602,19 @@ def create_app(
         ? `Signed in as ${d.reviewer.id}. Enter the actual clearance for each missing end. Your identity and the time are recorded by the server.`
         : 'You can see what is withheld, but you are not authorized to approve engineering clearances.';
       document.getElementById('clearanceItems').innerHTML = d.items.map((it, i) => {
-        const dims = [Object.assign({}, it.extent, {name: 'Cage extent', extent: true})]
-          .concat(it.clearances.map(c => Object.assign({}, c, {name: c.field === 'top_clear_in' ? 'Top clearance' : 'Bottom clearance'})));
+        const dims = (it.extent ? [Object.assign({}, it.extent, {name: 'Cage extent', extent: true})] : [])
+          .concat(it.clearances.map(c => Object.assign({}, c, {name: c.label || c.field})));
         const dimRows = dims.map(c => `
           <tr>
             <td style="padding:3px 8px 3px 0;">${esc(c.name)}</td>
-            <td style="padding:3px 8px;font-family:var(--mono);">${c.extent ? esc(c.value) + ' ft' : clrInches(c.value)}</td>
+            <td style="padding:3px 8px;font-family:var(--mono);">${c.extent ? esc(c.value) + ' ft' : (c.unit && c.unit !== 'in') ? esc(c.value) + ' ' + esc(c.unit) : clrInches(c.value)}</td>
             <td style="padding:3px 8px;">${clrBadge(c.source)}</td>
             <td style="padding:3px 8px;font-size:10px;" class="muted">${c.needs_approval
               ? (c.state === 'approved' ? `approved ${clrInches(c.approved_value_in)} by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
                 : c.state === 'superseded' ? 'earlier approval no longer applies: the engineering inputs changed'
                 : c.state === 'revoked' ? `approval withdrawn by ${esc(c.decided_by)} at ${esc(c.decided_at)}`
-                : `engine assumed ${clrInches(c.engine_default_in)}; needs approval`)
+                : c.engine_default_in !== undefined ? `engine assumed ${clrInches(c.engine_default_in)}; needs approval`
+                : `${(c.options || []).map(o => o.label).join(' / ') || 'shop estimate'}; needs approval`)
               : esc(c.verbatim || c.source_ref || '')}</td>
           </tr>`).join('');
         const out = it.outcome;
@@ -1586,7 +1624,7 @@ def create_app(
         const blockers = out.blockers.length ? `<ul style="margin:4px 0 6px 16px;font-size:10px;">${out.blockers.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
         const forms = !d.can_approve ? '' : it.clearances.filter(c => c.needs_approval).map(c => {
           const key = `${i}_${c.field}`;
-          const name = c.field === 'top_clear_in' ? 'top clearance' : 'bottom clearance';
+          const name = (c.label || c.field).toLowerCase();
           if (c.state === 'approved') {
             return `<div style="margin-top:6px;font-size:11px;">
               ${esc(name)}: approved ${clrInches(c.approved_value_in)}.
@@ -2033,28 +2071,36 @@ def create_app(
                 detail="Could not read PDF. The file may be corrupt, password-protected, or an unsupported variant.",
             )
 
+        # Everything that can refuse the request runs before a folder exists.
+        page_list = _parse_pages_arg(pages)
+
         ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
         stem = Path(safe_name).stem
-        job_id = _make_job_id(ts, stem)
-        job_dir = out_root / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
+        job_id, job_dir = _allocate_job_dir(
+            out_root, _make_job_id(ts, stem), lambda j: store.get_job(j) is not None)
+        try:
+            input_pdf = job_dir / safe_name
+            with open(input_pdf, "xb") as fh:
+                fh.write(content)
 
-        input_pdf = job_dir / safe_name
-        with open(input_pdf, "wb") as fh:
-            fh.write(content)
-
-        page_list = _parse_pages_arg(pages)
-        job = store.create_job(
-            job_id=job_id,
-            filename=safe_name,
-            pdf_path=str(input_pdf),
-            out_dir=str(job_dir),
-            model=model,
-            ocr=ocr,
-            pages=page_list,
-            owner_id=_principal.user_id if _principal.kind == "user" else None,
-            owner_source=owner_source,
-        )
+            job = store.create_job(
+                job_id=job_id,
+                filename=safe_name,
+                pdf_path=str(input_pdf),
+                out_dir=str(job_dir),
+                model=model,
+                ocr=ocr,
+                pages=page_list,
+                owner_id=_principal.user_id if _principal.kind == "user" else None,
+                owner_source=owner_source,
+            )
+        except FileExistsError:
+            # The input already exists: that folder is not ours to remove.
+            raise
+        except BaseException:
+            # Only the folder this request created; a refused upload leaves nothing.
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
 
         try:
             rq_id = enqueue_pipeline_job(
@@ -2143,6 +2189,12 @@ def create_app(
             else:
                 store.update_job_status(job_id, "queued",
                                         message=f"Queued on {queue_name} ({rq_id})")
+            if _studio is not None:
+                # A record only: the pipeline reads the original, never a marked copy.
+                try:
+                    _studio.record_sent(job_id)
+                except Exception:
+                    _api_logger.exception("could not record the marked version sent for %s", job_id)
             fresh = store.get_job(job_id)
             return _job_to_out(fresh or row)
 
@@ -2288,6 +2340,73 @@ def create_app(
         if not p.exists():
             raise HTTPException(status_code=404, detail="Page render not found")
         return FileResponse(str(p), media_type="image/png")
+
+    # ── PDF Studio in Takeoff (switch CNSTRUCT_TAKEOFF_PDF_STUDIO) ──────────
+    # Off = none of these routes exist (404). The job's owner (and admins) are
+    # authorized by pro_auth like every other /jobs/{job_id} route. No signed
+    # links: these paths are not in READ_TEMPLATES.
+    if _studio is not None:
+        _STUDIO_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+
+        def _studio_call(fn, *a, **kw):
+            try:
+                return fn(*a, **kw)
+            except _job_marked.MarkedCopyError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+        def _studio_job(job_id: str) -> Dict[str, Any]:
+            row = store.get_job(job_id)
+            if not row:
+                raise HTTPException(status_code=404, detail="Job not found")
+            return row
+
+        @app.get("/api/v1/jobs/{job_id}/source")
+        def get_job_source_pdf(job_id: str) -> FileResponse:
+            """The job's original PDF, for PDF Studio. Always a download with a
+            neutral name; the page checks %PDF- itself."""
+            row = _studio_job(job_id)
+            p = Path(row["pdf_path"])
+            if not p.is_file():
+                raise HTTPException(status_code=404, detail="Original PDF is no longer available")
+            return FileResponse(str(p), media_type="application/octet-stream",
+                                filename="original.pdf", headers=_STUDIO_HEADERS)
+
+        @app.get("/api/v1/jobs/{job_id}/marked-copies")
+        def get_job_marked_copies(job_id: str) -> Dict[str, Any]:
+            """Each marked copy with its versions, the newest save, and the
+            version that was current when the job last went to AI takeoff."""
+            _studio_job(job_id)
+            return {"enabled": True, **_studio.summary(job_id)}
+
+        @app.get("/api/v1/jobs/{job_id}/marked-copies/{copy}/file")
+        def get_job_marked_copy_file(job_id: str, copy: _StudioNumber,
+                                     version: _StudioOptionalVersion = None) -> Response:
+            """One marked copy as a download. No ``version`` = its latest."""
+            _studio_job(job_id)
+            data = _studio_call(_studio.read, job_id, copy, version)
+            name = f"marked-copy-{copy}" + (f"-v{version}" if version is not None else "") + ".pdf"
+            return Response(content=data, media_type="application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                     **_STUDIO_HEADERS})
+
+        @app.post("/api/v1/jobs/{job_id}/marked-copies/{copy}/versions")
+        async def save_job_marked_version(job_id: str, copy: _StudioNumber,
+                                          base_version: _StudioBaseVersion,
+                                          request: Request) -> Dict[str, Any]:
+            """The marked-up PDF is the raw request body. A save based on an
+            older version becomes a new conflict copy; nothing is overwritten.
+            Signed-in people only: no service key, no signed link."""
+            row = _studio_job(job_id)
+            who = pro_auth.current_principal(request)
+            if who.kind != "user" or not who.user_id:   # refused before the body is read
+                if not (who.kind == "dev" and not pro_auth.is_server()):
+                    raise HTTPException(status_code=403,
+                                        detail="A marked copy must be saved by a signed-in person.")
+            data = await request.body()
+            # PDF check, hashing, fsync and the SQLite write stay off the event loop.
+            return await run_in_threadpool(
+                _studio_call, _studio.save, job_id, str(row.get("filename") or ""), copy,
+                base_version, data, user_id=who.user_id or "local-dev", email=who.email)
 
     @app.get("/api/v1/jobs/{job_id}/render-integrity")
     def get_render_integrity(job_id: str) -> Dict[str, Any]:
@@ -2574,18 +2693,6 @@ def create_app(
         if original.get("status") in ("queued", "processing"):
             raise HTTPException(status_code=409, detail="Job is still running")
 
-        # Build new job id using original stem + reprocess timestamp
-        ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        stem = Path(original["filename"]).stem
-        new_job_id = _make_job_id(ts, stem, "reprocess")
-        new_job_dir = out_root / new_job_id
-        new_job_dir.mkdir(parents=True, exist_ok=True)
-
-        # Copy original PDF into new job dir
-        orig_pdf = Path(original["pdf_path"])
-        new_pdf = new_job_dir / orig_pdf.name
-        shutil.copy2(str(orig_pdf), str(new_pdf))
-
         # Reprocess makes a NEW job. Under the model policy it is an Opus 5.5 job
         # whatever the original ran on; the original and its model record stay.
         from . import pro_model_policy
@@ -2597,17 +2704,34 @@ def create_app(
             model = payload.model or original.get("model") or DEFAULT_PRO_MODEL
         ocr = payload.ocr if payload.ocr is not None else bool(original.get("ocr", False))
         page_list = _parse_pages_arg(payload.pages or "") or original.get("pages")
+        orig_pdf = Path(original["pdf_path"])
+        if not orig_pdf.is_file():
+            raise HTTPException(status_code=404, detail="Original PDF is no longer available")
 
-        new_job = store.create_job(
-            job_id=new_job_id,
-            filename=original["filename"],
-            pdf_path=str(new_pdf),
-            out_dir=str(new_job_dir),
-            model=model,
-            ocr=ocr,
-            pages=page_list,            owner_id=original.get("owner_id"),
-            owner_source="reprocess",
-        )
+        # Build new job id using original stem + reprocess timestamp
+        ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        stem = Path(original["filename"]).stem
+        new_job_id, new_job_dir = _allocate_job_dir(
+            out_root, _make_job_id(ts, stem, "reprocess"), lambda j: store.get_job(j) is not None)
+        try:
+            # Copy original PDF into new job dir
+            new_pdf = new_job_dir / orig_pdf.name
+            shutil.copy2(str(orig_pdf), str(new_pdf))
+
+            new_job = store.create_job(
+                job_id=new_job_id,
+                filename=original["filename"],
+                pdf_path=str(new_pdf),
+                out_dir=str(new_job_dir),
+                model=model,
+                ocr=ocr,
+                pages=page_list,
+                owner_id=original.get("owner_id"),
+                owner_source="reprocess",
+            )
+        except BaseException:
+            shutil.rmtree(new_job_dir, ignore_errors=True)
+            raise
         try:
             rq_id = enqueue_pipeline_job(
                 job_id=new_job_id,
@@ -2745,11 +2869,11 @@ def create_app(
         item = next((it for it in _clearance_items(job)
                      if it["structure_key"] == structure_key and it["family"] == family), None)
         if item is None:
-            raise HTTPException(status_code=404, detail="No bar family on this job is waiting on a clearance "
-                                                        "for that cage.")
+            raise HTTPException(status_code=404, detail="No bar family on this job is waiting on a reviewer "
+                                                        "value for that cage.")
         if field not in [c["field"] for c in item["clearances"] if c["needs_approval"]]:
-            raise HTTPException(status_code=409, detail="That clearance is stated on the drawing for this cage; "
-                                                        "there is nothing to approve.")
+            raise HTTPException(status_code=409, detail="That value is stated on the drawing for this cage (or "
+                                                        "not held); there is nothing to approve.")
         return item
 
     def _clearance_reviewer_or_403(request: Request) -> Dict[str, Any]:
@@ -2803,10 +2927,11 @@ def create_app(
             if payload.calc_fingerprint != item["calc_fingerprint"]:
                 raise _clearance.DecisionError(409, "This cage's engineering inputs changed since you loaded it. "
                                                     "Reload and review it again.")
-            value = _clearance.validate_value(payload.value_in)
+            field_state = next(c for c in item["clearances"] if c["field"] == payload.field)
+            value = _clearance.validate_field_value(field_state, payload.value_in)
             if isinstance(payload.confirm_value_in, bool) or not isinstance(payload.confirm_value_in, (int, float)) \
                     or float(payload.confirm_value_in) != value:
-                raise _clearance.DecisionError(422, "Confirm the clearance by entering the same value twice.")
+                raise _clearance.DecisionError(422, "Confirm the value by entering the same value twice.")
             if payload.confirm_structure_ref.strip() != str(item["structure_ref"] or item["structure_label"] or "").strip() \
                     or not payload.confirm_structure_ref.strip():
                 raise _clearance.DecisionError(422, "Confirm the cage this clearance applies to.")
@@ -2819,7 +2944,8 @@ def create_app(
             "reviewer_id": reviewer["id"], "reviewer_kind": reviewer["kind"], "reviewer_email": reviewer["email"],
             "decided_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "calc_fingerprint": item["calc_fingerprint"], "drawing_revision": item["drawing_revision"],
-            "request_id": request_id}, payload.expected_head_id)
+            "request_id": request_id, "original_evidence": _clearance.evidence_snapshot(item, payload.field)},
+            payload.expected_head_id)
         return {**out, **_clearance_payload(job, request)}
 
     @app.post("/api/v1/jobs/{job_id}/clearance-approvals/revoke")
