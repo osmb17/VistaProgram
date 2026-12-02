@@ -648,6 +648,8 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
         elif _HOOK_RE.search(verb):
             out["transverse_type"] = "T13 Rings"
             prov["transverse_type"] = "OBSERVED"
+    if out.get("transverse_type") == "Spiral":
+        _flag_spiral_pitch_zones(params.get("rings") or [], out, prov)
     if "transverse_type" not in out and any(_SPIRAL_RE.search(n) and not _NEGATED_SPIRAL_RE.search(n)
                                             for n in (str(x) for x in (params.get("notes") or []) if x)):
         # A note that merely mentions spirals to deny them ("No hoops or spirals
@@ -1778,6 +1780,31 @@ _EXTRA_BUILDERS = {
 }
 # Builders that also read the Vision structure's own titles (pad-type cues).
 _CONTEXT_BUILDERS = {_slab_extras}
+
+
+def _flag_spiral_pitch_zones(rings: List[Any], out: Dict[str, Any], prov: Dict[str, Any]) -> None:
+    """A spiral printed with more than one pitch (e.g. 4\" for the upper 10', 5\" below) has no single
+    pitch. The engine builds one pitch over the whole cage, so the first note's pitch would stand in for
+    all of them (real pile sheet, 2026-11-28: spiral released ~14 ft long). The pitch runs UNRESOLVED,
+    which withholds the spiral cut; the verticals are not affected."""
+    pitches = []
+    for e in rings:
+        text = " ".join(str(e.get(k) or "") for k in ("verbatim", "distribution")) if isinstance(e, dict) else ""
+        # Only the spiral's own notes ("#4 SPIRAL @ 4\"", "THEN #4 AT 5\" PITCH"); a separate tie / hoop
+        # note beside the spiral is another bar, not a second pitch.
+        if isinstance(e, dict) and (_SPIRAL_RE.search(text) or re.search(r"\bpitch\b", text, re.I)):
+            v = normalize_dim(e.get("spacing"))
+            if v is not None and v > 0 and all(abs(v - p) >= 0.01 for p in pitches):
+                pitches.append(v)
+    if len(pitches) < 2:
+        return
+    shown = ", ".join(f'{p:g}"' for p in pitches)
+    prov["ring_spacing_in"] = "UNRESOLVED"
+    out.setdefault("_evidence", {})["ring_spacing_in"] = f"spiral pitch zones: {shown}"
+    out.setdefault("_ambiguities", []).append({
+        "field": "ring_spacing_in", "class": "UNRESOLVED", "affects": ["rings"],
+        "why": f"spiral is printed with {len(pitches)} pitches ({shown}); pitch zones are not modelled, so no "
+               f"single pitch gives the spiral length — cut withheld until the zones are detailed"})
 
 
 def params_to_solver_dims(plan_code: str, params: Dict[str, Any],
