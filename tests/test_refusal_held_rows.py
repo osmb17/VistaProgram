@@ -123,3 +123,11 @@ def test_a_family_another_pass_already_lists_on_the_page_is_not_repeated():
 def test_the_same_size_on_another_page_or_as_another_kind_is_kept():
     bars = add_refusal_held_rows([], [_refused("A"), _refused("B", page=2), _refused("C", shape="ring")], "t")
     assert len(bars) == 3
+
+
+def test_two_directions_of_one_refused_slab_are_both_kept():
+    item = {"job_id": "t", "page_number": 1, "status": "INPUT_BLOCKED", "structure_ref": "S1", "structure_label": "Slab",
+            "reason": "end treatment not drawn", "fabrication_rows": 0,
+            "withheld_callouts": [{"bar_size": "#4", "quantity": 16, "spacing": "18in", "evidence_text": "#4 @ 18 EW"},
+                                  {"bar_size": "#4", "quantity": 18, "spacing": "18in", "evidence_text": "#4 @ 18 EW"}]}
+    assert sorted(b.model_dump()["quantity"] for b in add_refusal_held_rows([], [item], "t")) == ["16", "18"]

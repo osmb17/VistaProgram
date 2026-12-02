@@ -368,13 +368,10 @@ def add_refusal_held_rows(bars: List[Any], items: List[Dict[str, Any]], job_id: 
         held = _bars_from_callouts(it, reason) or _bars_from_cage_params(it, reason)
         # One held row per bar family per page: another pass (or another refused read of the
         # same bars, e.g. a pile table and a plan read as "cages") may already list it.
-        fresh = []
-        for b in held:
-            k = _family_key(page, b["bar_size"], b["bar_shape"])
-            if k not in seen:
-                seen.add(k)
-                fresh.append(b)
-        held = fresh
+        # Families within ONE read are all kept (a slab's two #4 directions); only a family
+        # already listed by another pass or another refused read is dropped.
+        held = [b for b in held if _family_key(page, b["bar_size"], b["bar_shape"]) not in seen]
+        seen.update(_family_key(page, b["bar_size"], b["bar_shape"]) for b in held)
         if not held:
             continue
         entry = {"structure_ref": it.get("structure_ref"), "structure_label": it.get("structure_label"), "bars": held}
