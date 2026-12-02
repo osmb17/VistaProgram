@@ -399,6 +399,19 @@ def _cage_input_problems(params: Dict[str, Any], solver_dims: Dict[str, Any]) ->
 _EDITED_TEXT_RE = re.compile(r"\bddedit\b|\bedited\b|\boverwritten\b|\bover-?typed\b|\boverride\b", re.I)
 
 
+RECOVERED_READ_REASON = ("the cage parameter reply did not follow the answer format (its values were nested inside "
+                         "a copy of the schema); the values were recovered and are listed for review, but the cage "
+                         "is not solved from them until they are confirmed on the drawing or the page is re-read")
+
+
+def _recovered_from_schema_envelope(params: Any) -> bool:
+    """True for a parameter read recovered from inside an echoed schema
+    (param_extract._unwrap_schema_envelope). Such a read is kept as evidence and
+    blocks the engine: no rows, no estimates, no cut lengths are built on it."""
+    from .param_extract import ANSWER_SHAPE_KEY, SCHEMA_ENVELOPE
+    return isinstance(params, dict) and params.get(ANSWER_SHAPE_KEY) == SCHEMA_ENVELOPE
+
+
 def _cage_unverified_dimensions(params: Dict[str, Any], plan_code: str) -> List[Tuple[str, str]]:
     """
     (solver_key, why) for each cage dimension the drawing does not state as a
@@ -700,6 +713,8 @@ def _cage_params_to_dims(cage_params: Dict[str, Any]) -> Tuple[Dict[str, Any], O
             renamed = {"section_width_in": "hole_diameter_ft", "cage_length_ft": "cage_depth_ft"}
             info["plan_hint"], info["shop_shape_rule"] = plan, dims["_shop_shape_rule"]
     info["blocking"] = _cage_input_problems(params, dims)
+    if _recovered_from_schema_envelope(params):
+        info["blocking"].append(RECOVERED_READ_REASON)
     info["problems"] += info["blocking"]
     info["unverified"] = [(renamed.get(k, k), w) for k, w in
                           _cage_unverified_dimensions(params, _CAGE_ARCHETYPE_PLANS[archetype]) + ref_unverified]
@@ -999,6 +1014,8 @@ def apply_parametric_solvers(
                                 _spiral_hook_from_callouts(solver_dims, struct)
                                 _spiral_turns_from_callouts(solver_dims, struct)
                             cage_blocking = _cage_input_problems(px["params"], solver_dims)
+                            if _recovered_from_schema_envelope(px["params"]):
+                                cage_blocking.append(RECOVERED_READ_REASON)
                             if cage_blocking:
                                 struct["param_extraction"]["problems"] += cage_blocking
                                 struct["param_extraction"]["needs_review"] = True

@@ -267,6 +267,10 @@ Rules (all mandatory):
 """
 
 
+ANSWER_SHAPE_KEY = "_answer_shape"
+SCHEMA_ENVELOPE = "schema_envelope"
+
+
 def _drop_echoed_schema_header(archetype: str, params: Any) -> Any:
     """Drop the schema's own `name` / `description` when the model copies them
     into its answer verbatim (seen on equipment_pad). They are not drawing
@@ -283,6 +287,48 @@ def _drop_echoed_schema_header(archetype: str, params: Any) -> Any:
     if "description" not in props and out.get("description") == schema.get("description"):
         out.pop("description")
     return out
+
+
+def _unwrap_schema_envelope(archetype: str, params: Any) -> Any:
+    """Return the values when the model answered INSIDE a copy of the schema.
+
+    The prompt prints the schema as a JSON document. Some models (recorded on
+    Sonnet 4.6 and GPT 5.1, never on Opus 5.5) fill that document in instead of
+    answering it: `{"name": ..., "type": "object", "properties": {<values>},
+    "required": [...]}`. Read at the top level, every required field is then
+    "missing" although each was read from the drawing.
+
+    Unwrapped only when the wrapper is unmistakably the schema's own:
+      * `properties` holds an object and is not itself a field of the schema;
+      * every other top-level key is one of the schema document's keys and
+        carries the schema's exact value (so no answer lives at the top level);
+      * no value under `properties` is that field's schema definition (the
+        model echoed the form without filling it in).
+    Anything else is returned untouched for the validator to report. Nothing is
+    added, renamed or defaulted: blank stays blank, unknown fields stay unknown.
+
+    The recovered instance carries `_answer_shape = "schema_envelope"` (metadata;
+    the validator ignores `_` keys). A reply that did not follow the answer
+    format is evidence to review, not authority to solve from: the cage
+    dispatcher lists the recovered values and blocks the engine
+    (parametric_dispatcher.RECOVERED_READ_REASON), so no row, estimate or cut
+    length is built on them.
+    """
+    if not isinstance(params, dict):
+        return params
+    schema = ARCHETYPE_PARAM_SCHEMAS[archetype]
+    fields = schema.get("properties") or {}
+    inner = params.get("properties")
+    if "properties" in fields or not isinstance(inner, dict) or not inner:
+        return params
+    for key, value in params.items():
+        if key != "properties" and (key in fields or key not in schema or value != schema[key]):
+            return params
+    if "name" not in params and "type" not in params:
+        return params
+    if any(name in fields and value == fields[name] for name, value in inner.items()):
+        return params
+    return {**inner, ANSWER_SHAPE_KEY: SCHEMA_ENVELOPE}
 
 
 def extract_parameters(
@@ -313,6 +359,11 @@ def extract_parameters(
     prompt = build_extraction_prompt(archetype, schema_version=schema_version)
     params = extractor._call(prompt, image, max_tokens=max_tokens,
                              context=f"params:{archetype}")
+    if archetype in _REFERENT_ARCHETYPES:
+        # Cages only: their dispatcher keeps a recovered read as review evidence and
+        # blocks the engine. Other archetypes have no such path, so a wrapped answer
+        # stays a shape problem there, as before.
+        params = _unwrap_schema_envelope(archetype, params)
     params = _drop_echoed_schema_header(archetype, params)
     if archetype == "rect_vault" and schema_version == 2:
         from .vault_handoff import resolve_vault
