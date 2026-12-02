@@ -975,6 +975,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # (region crop vs whole-page recovery vs detail second pass).
     from .engine_review import reconcile_withheld_cages
     all_bars, engine_review = reconcile_withheld_cages(all_bars, engine_review)
+    # A refused structure lists what was read as held rows (never a cut), not zero rows.
+    from .engine_review import add_refusal_held_rows
+    all_bars = add_refusal_held_rows(all_bars, engine_review, job_id)
     # Reviewer comments on the PDF (sticky notes) flag the rows they name; never applied.
     from .pdf_comments import flag_rows_named_by_comments
     flag_rows_named_by_comments(all_bars, _pdf_comments)
