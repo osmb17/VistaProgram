@@ -123,6 +123,7 @@ def _direct_preds(spec) -> Dict[str, Any]:
     from src.topology.tap import EngineRowTap
     from . import score as S
     solver = _solver(spec["plan_code"])
+    engine_contract = None
     from .common import INPUT_MISSING, contract_inputs, has_input_contract
     if hasattr(solver, "_template_cls") and has_input_contract(solver):
         # Contract-checked solver (Classic Slab on Grade): the manifest inputs go in
@@ -165,7 +166,7 @@ def _direct_preds(spec) -> Dict[str, Any]:
         from src.parametric_dispatcher import apply_parametric_solvers
         from src.rebar_calculator import generate_full_barlist
         from src.bar_takeoff import convert_barlist_to_records
-        from .common import cage_contract, refusal_missing
+        from .common import CAGE_CONTRACT_METADATA, cage_contract, refusal_missing
         fn = {"CALTRANS_D89A": "src.caltrans_headwall.solve_d89a_headwall", "CAGE_DRILLED_PIER": "src.caltrans_cage.solve_cage",
               "CAGE_RECTANGULAR": "src.rect_cage_engine.solve_rectangular_cage"}.get(spec["plan_code"])
         import importlib
@@ -176,8 +177,10 @@ def _direct_preds(spec) -> Dict[str, Any]:
             # Cage engines take one dims dict, so their signature names nothing: the
             # contract is the engine's own field list. Unknown names are refused, never
             # dropped (a misspelt optional fact would otherwise run on a shop default).
+            # The contract's own provenance metadata (_authority, _governing, ...) is
+            # accepted; reviewer decisions (_accepted, _verified_approvals) are not.
             names = list(contract[0])
-            unknown = sorted(k for k in inputs if k not in names)
+            unknown = sorted(k for k in inputs if k not in names and k not in CAGE_CONTRACT_METADATA)
             if unknown:
                 return {"kind": "cage engine contract", "template": fn, "template_inputs": names,
                         "inputs_used": inputs, "inputs_defaulted": [], "preds": [], "n_callouts": 0,
@@ -205,6 +208,7 @@ def _direct_preds(spec) -> Dict[str, Any]:
         recs = [r.model_dump() for r in convert_barlist_to_records(copy.deepcopy(barlist), "gauntlet_vtc", 1)]
         preds = [S._pred(r) for r in recs]
         callouts = dispatched
+        engine_contract = _contract_summary(dispatched) if contract else None
         kind, tname = "Caltrans solver (rows get geometry in the calculator)", fn
         if spec.get("dane_golden"):
             raw = getattr(importlib.import_module(mod), f)(**inputs)
@@ -217,9 +221,38 @@ def _direct_preds(spec) -> Dict[str, Any]:
                 "longitudinal": ("long", "horiz", "cont"), "verticals": ("vert",)}.get(fact, (fact,))
         if not any(any(k in n.lower() for k in keys) for n in names):
             not_expr.append({"fact": fact, "drawing_value": val, "template_value": "no input: fixed or derived inside the solver"})
-    return {"kind": kind, "template": tname, "template_inputs": names, "inputs_used": inputs,
-            "inputs_defaulted": defaults_used, "preds": preds, "n_callouts": len(callouts),
-            "not_expressible": not_expr, "matches_dane_golden": spec.get("_dane")}
+    res = {"kind": kind, "template": tname, "template_inputs": names, "inputs_used": inputs,
+           "inputs_defaulted": defaults_used, "preds": preds, "n_callouts": len(callouts),
+           "not_expressible": not_expr, "matches_dane_golden": spec.get("_dane")}
+    if engine_contract:
+        res["engine_contract"] = engine_contract
+    return res
+
+
+def _contract_summary(callouts) -> Optional[Dict[str, Any]]:
+    """What the cage engine's own contract says about these rows' standing, read from
+    the dispatched rows (never recomputed): approval gate, provisional dimensions,
+    details the drawing defers to but nobody has, UNRESOLVED assumptions, and rows
+    held back from fabrication. Reported next to the score, never folded into it."""
+    from src.cage_engine import CLASSIC_ROW_KEY
+    payloads = [c.get(CLASSIC_ROW_KEY) for c in callouts if isinstance(c.get(CLASSIC_ROW_KEY), dict)]
+    if not payloads:
+        return None
+    auth = payloads[0].get("dimension_authority") or {}
+    fields = auth.get("fields") or {}
+    unresolved = sorted({str(a.get("field")) for p in payloads for a in p.get("assumptions") or []
+                         if str(a.get("class")).upper() == "UNRESOLVED"})
+    return {"approval_ready": bool(auth.get("approval_ready")),
+            "blocking": list(auth.get("blocking") or []),
+            "unknown_authority": list(auth.get("unknown_authority") or []),
+            "provisional": {f: {k: r.get(k) for k in ("value", "authority", "resolution", "source_ref")}
+                            for f, r in fields.items() if r.get("provisional")},
+            "missing_governing_details": [{k: d.get(k) for k in ("field", "governing_ref", "value", "value_origin")}
+                                          for d in auth.get("missing_governing_details") or []],
+            "unresolved_fields": unresolved,
+            "rows": [{"mark": ((p.get("row") or {}).get("mark")), "needs_review": bool(p.get("needs_review")),
+                      "fabrication_withheld": (p.get("fabrication_withheld") or {}).get("token")}
+                     for p in payloads]}
 
 
 def _direct(case, spec) -> Dict[str, Any]:
@@ -249,7 +282,8 @@ def _direct(case, spec) -> Dict[str, Any]:
             "inputs_used": first["inputs_used"] if len(parts) == 1 else [p["inputs_used"] for p in parts],
             "inputs_defaulted": first["inputs_defaulted"], "instances": parts,
             "engine_rows": [r for p in parts for r in p["rows"]], "not_expressible": uniq,
-            "matches_dane_golden": first.get("matches_dane_golden"), **sc}
+            "matches_dane_golden": first.get("matches_dane_golden"),
+            **({"engine_contract": first["engine_contract"]} if first.get("engine_contract") else {}), **sc}
 
 
 def S_fmt(v):

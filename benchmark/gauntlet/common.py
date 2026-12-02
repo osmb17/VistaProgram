@@ -176,6 +176,19 @@ def cage_contract(plan_code):
     return tuple(mod.TEMPLATE_FIELDS) + entry[1], tuple(mod.REQUIRED_FIELDS)
 
 
+# Provenance metadata both cage contracts read from their dims (src.cage_engine /
+# src.rect_cage_engine build_*contract and src.dimension_authority.apply_authority).
+# A curated fixture may pass these so the engine records a fact's authority
+# (e.g. a MARKUP length) or a missing governing detail instead of running it as
+# an unattributed legacy input. They never change a value the engine computes.
+CAGE_CONTRACT_METADATA = ("_authority", "_candidates", "_provenance", "_evidence", "_governing", "_ambiguities")
+# Reviewer decisions grant governance (accept a markup, verify an approval). The
+# dispatcher strips them from solver dims and takes them only from an authorized
+# reviewer, so a fixture carrying them would look approved while production
+# ignores them: refused as unknown inputs, never passed through.
+CAGE_REVIEWER_KEYS = ("_accepted", "_verified_approvals")
+
+
 def refusal_missing(reason: str):
     """Field names out of an engine contract refusal ('... required facts missing: [...]')."""
     import ast
