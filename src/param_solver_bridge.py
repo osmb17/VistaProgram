@@ -352,6 +352,29 @@ def _turns_clause(texts: Sequence[str], value: float) -> Optional[str]:
 _MIXED_IN_RE = re.compile(r"^\s*(\d+)[\s-]+(\d+)\s*/\s*(\d+)\s*(?:\"|in\b|inch)", re.I)
 
 
+_NOT_PRINTED_RE = re.compile(r"\bno\s+(?:explicit\s+)?\w*\s*(?:clear|clr|cover)\w*\s+(?:is\s+)?(?:printed|shown|stated|given)"
+                             r"|\bnot\s+(?:explicitly\s+)?(?:printed|shown|stated|dimensioned|given)\b", re.I)
+_CLEAR_WORD_RE = re.compile(r"\b(?:CLR|CLEAR|CLEARANCE|COVER|COV|CL)\b\.?", re.I)
+_BARE_DIM_RE = re.compile(r"^\s*[\d\s/'\"\-.]+(?:\s*\(?\s*(?:TYP|MIN|MAX)\.?\s*\)?)?\s*$", re.I)
+
+
+def _described_not_quoted(raw: Any) -> Optional[str]:
+    """Why a clearance reading is not a printed clearance, or None when it is one.
+
+    A printed clearance reads as one ("2\" CLR", "3\" CLEAR", "2\" COVER", or a bare
+    dimension such as "2\"" / "3\" TYP"). A sentence that describes where the cage sits,
+    or a reading whose own text says no clearance is printed, is the reader's inference."""
+    if isinstance(raw, dict):
+        text, ref = str(raw.get("verbatim") or ""), str(raw.get("source_ref") or "")
+    else:
+        text, ref = str(raw or ""), ""
+    if _NOT_PRINTED_RE.search(f"{text} {ref}"):
+        return f"the reader says no clearance is printed (\"{text.strip()}\"; {ref.strip()})"
+    if _CLEAR_WORD_RE.search(text) or _BARE_DIM_RE.match(text):
+        return None
+    return f"described, not a printed clearance: \"{text.strip()}\""
+
+
 def _dim_in(raw: Any) -> Optional[float]:
     """Inches, reading a mixed fraction ("2 1/2\" CLR", "2-1/2\"") that
     normalize_dim would truncate to the whole number. Accepts the optional
@@ -764,6 +787,14 @@ def _cage_extras(params: Dict[str, Any]) -> Dict[str, Any]:
             # Stated on the drawing but not usable: UNRESOLVED, never "not stated".
             prov[key] = "UNRESOLVED"
             out.setdefault("_evidence", {})[key] = f"drawing states {field}={raw!r}; outside engine range {lo:g}-{hi:g} in"
+            continue
+        described = _described_not_quoted(raw)
+        if described:
+            # The reader described where the cage sits instead of quoting a printed
+            # clearance (2026-11-30: a sentence about the cage top was read as a 12" top
+            # clear and the cut released). Never OBSERVED: no value, UNRESOLVED.
+            prov[key] = "UNRESOLVED"
+            out.setdefault("_evidence", {})[key] = described
             continue
         out[key] = round(val, 2)
         prov[key] = "OBSERVED"
