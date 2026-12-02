@@ -53,7 +53,7 @@ WITHHOLD_TOKENS = {"ring_lap_unconfirmed", "unverified_dimension", "shop_default
                    "family_not_modelled",
                    # generic-calculator restrictions (PR #32 fabrication gate): a cut length beside
                    # one is a release the cage path would have withheld
-                   "pdf_comment_pending", "markup_not_drawing_evidence", "transverse_shape_not_drawn",
+                   "pdf_comment_pending", "pdf_comment_candidate", "markup_not_drawing_evidence", "transverse_shape_not_drawn",
                    "bend_leg_not_dimensioned", "bend_legs_not_dimensioned", "printed_hook_not_dimensioned",
                    "tie_end_hooks_not_detailed", "tie_end_treatment_in_note",
                    "tie_length_inconsistent_with_section", "symbolic_length_unresolved",
