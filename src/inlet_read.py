@@ -25,6 +25,7 @@ GRATE_TYPES = ("Type 24", "Type 18")
 _H_TOL_IN = 0.5
 H_MIN_IN, H_MAX_IN = 24.0, 144.0          # the G Inlet calculator's own input range (2 to 12 ft)
 FIXED_BOX_MAX_H_IN = 78.0                 # 6'-6": standard maximum for G1 / G3 / G5 (D72B)
+MAX_INLET_PAGES = 4                       # inlet pages read per job, best first (one call each)
 
 # ── schema ───────────────────────────────────────────────────────────────
 
@@ -232,17 +233,32 @@ def _conflicting_marks(classified: List[Dict[str, Any]]) -> set:
     return {m for m, keys in seen.items() if len(keys) > 1}
 
 
-def unsolved_notes(classified: List[Dict[str, Any]]) -> List[str]:
-    """One plain reason per inlet that gets no structure."""
+def _pages_of(members: List[Dict[str, Any]], default: Optional[int] = None) -> List[int]:
+    """The pages these readings came from, in page order."""
+    return sorted({int(p) for p in (m.get("page", default) for m in members) if p is not None})
+
+
+def unsolved_notes_paged(classified: List[Dict[str, Any]]) -> List[Tuple[str, Optional[int]]]:
+    """(reason, page) per inlet that gets no structure. A mark read differently on several
+    pages names those pages and sits on the first of them."""
     bad = _conflicting_marks(classified)
-    out = [w for c in classified if _mark_id(c) not in bad for w in [_why_unsolved(c)] if w]
-    out += [f"{m}: read twice with different values; not solved" for m in sorted(bad)]
+    out = [(w, c.get("page")) for c in classified if _mark_id(c) not in bad for w in [_why_unsolved(c)] if w]
+    for m in sorted(bad):
+        pages = _pages_of([c for c in classified if _mark_id(c) == m])
+        where = f" (pages {', '.join(str(p) for p in pages)})" if len(pages) > 1 else ""
+        out.append((f"{m}: read twice with different values{where}; not solved", pages[0] if pages else None))
     return out
 
 
-def inlet_structures(classified: List[Dict[str, Any]], page: int) -> List[Dict[str, Any]]:
+def unsolved_notes(classified: List[Dict[str, Any]]) -> List[str]:
+    """One plain reason per inlet that gets no structure."""
+    return [note for note, _ in unsolved_notes_paged(classified)]
+
+
+def inlet_structures(classified: List[Dict[str, Any]], page: Optional[int] = None) -> List[Dict[str, Any]]:
     """One structure per group of identical solvable inlets, ready for the parametric dispatcher
-    (plan code G_INLET). Rows are one inlet's bars; the group size rides as a count."""
+    (plan code G_INLET). Rows are one inlet's bars; the group size rides as a count.
+    Each reading's own "page" wins over ``page``; a group read on several pages sits on the first."""
     bad = _conflicting_marks(classified)
     groups: Dict[tuple, List[Dict[str, Any]]] = {}
     for c in classified:
@@ -254,6 +270,8 @@ def inlet_structures(classified: List[Dict[str, Any]], page: int) -> List[Dict[s
     for key, members in groups.items():
         first = members[0]
         marks = [m["mark"] for m in members if m["mark"]]
+        pages = _pages_of(members, page)
+        on_pages = f" on page(s) {', '.join(str(p) for p in pages)}" if len(pages) > 1 else ""
         trust, proof = first["height"]["class"], first["height"]["evidence"]
         if first["inlet_type"] not in VARIABLE_BOX_TYPES and first["height"]["value_in"] > FIXED_BOX_MAX_H_IN + 1e-6:
             # Deeper than the standard plan allows for this type: a detailer decides, never a release.
@@ -264,7 +282,7 @@ def inlet_structures(classified: List[Dict[str, Any]], page: int) -> List[Dict[s
             "H_ft": round(first["height"]["value_in"] / 12.0, 4),
             "h_trust": trust, "h_evidence": proof,
             "structure_count": len(members), "count_trust": "INFERRED",
-            "count_evidence": f"{len(members)} inlet(s) read: {', '.join(marks) or 'unmarked'}"}
+            "count_evidence": f"{len(members)} inlet(s) read: {', '.join(marks) or 'unmarked'}{on_pages}"}
         if first["wall_thick_in"] is not None:
             params["T_in"] = first["wall_thick_in"]
         if first["inlet_type"] in VARIABLE_BOX_TYPES:
@@ -272,8 +290,8 @@ def inlet_structures(classified: List[Dict[str, Any]], page: int) -> List[Dict[s
             params["grate_type"] = first["grate_type"]
         out.append({"structure_label": f"Type {first['inlet_type']} inlet",
                     "structure_ref": ", ".join(marks)[:120] or f"Type {first['inlet_type']} inlets",
-                    "element_type": "inlet", "page_number": page, "dimensions": {}, "rebar_callouts": [],
-                    "caltrans_params": params, "inlet_read": {"marks": marks, "height": first["height"]}})
+                    "element_type": "inlet", "page_number": pages[0] if pages else page, "dimensions": {}, "rebar_callouts": [],
+                    "caltrans_params": params, "inlet_read": {"marks": marks, "height": first["height"], "pages": pages}})
     return out
 
 
@@ -310,14 +328,15 @@ PROMPT = (
     "One entry per inlet. Answer only by calling the inlet_data tool.")
 
 
-def call_inlet_model(client: Any, model: str, full: Any, debug_dir: Any, on_usage: Any = None) -> Optional[Dict[str, Any]]:
+def call_inlet_model(client: Any, model: str, full: Any, debug_dir: Any, on_usage: Any = None,
+                     page: Optional[int] = None) -> Optional[Dict[str, Any]]:
     """One tool call over the sheet. Returns the tool input, or None for no tool call, a bad
     shape, a reply cut off by the token limit, or any API error."""
     from datetime import datetime
     from pathlib import Path
     call_dir = None
     if debug_dir is not None:
-        call_dir = Path(debug_dir) / "calls" / f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_inlet_read"
+        call_dir = Path(debug_dir) / "calls" / f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_inlet_read{f'_p{page}' if page is not None else ''}"
         _write_json(call_dir / "request.json", {"model": model, "max_tokens": MAX_TOKENS, "tool_choice": {"type": "auto"},
                                                 "images": [list(full.size)], "prompt": PROMPT})
     try:
@@ -347,20 +366,35 @@ def call_inlet_model(client: Any, model: str, full: Any, debug_dir: Any, on_usag
 
 def read_inlets(client: Any, model: str, page_images: Dict[int, Any], page_words: Dict[int, List[Dict[str, Any]]],
                 debug_dir: Any, on_usage: Any = None) -> Dict[str, Any]:
-    """Find the inlet page, make one call, classify, group.
-    Returns {"structures": [...], "notes": [...], "page": int | None}."""
+    """Read every inlet page (best first, at most MAX_INLET_PAGES, one call each), classify,
+    group across pages. A page whose read fails reads nothing and is named; the others count.
+    Returns {"structures", "notes", "note_pages" (page per note), "pages" (pages read),
+    "page" (first page read, or the first inlet page when none was read; None without one)}."""
     from PIL import Image
     pages = [p for p in find_inlet_pages(page_words) if p in page_images]
     if not pages:
-        return {"structures": [], "notes": [], "page": None}
-    page_no = pages[0]
-    with Image.open(page_images[page_no]) as im:
-        full = im.convert("RGB")
-    read = call_inlet_model(client, model, full, debug_dir, on_usage=on_usage)
-    if not read:
-        return {"structures": [], "notes": [], "page": page_no}
-    classified = [classify_inlet(i) for i in read["inlets"]]
-    notes = unsolved_notes(classified)
-    if len(pages) > 1:
-        notes.append(f"inlet wording also on page(s) {', '.join(str(p) for p in pages[1:])}: not read (one sheet per job for now)")
-    return {"structures": inlet_structures(classified, page_no), "notes": notes, "page": page_no}
+        return {"structures": [], "notes": [], "note_pages": [], "pages": [], "page": None}
+    classified: List[Dict[str, Any]] = []
+    read_pages: List[int] = []
+    failed: List[Tuple[str, Optional[int]]] = []
+    for page_no in pages[:MAX_INLET_PAGES]:
+        try:
+            with Image.open(page_images[page_no]) as im:
+                full = im.convert("RGB")
+        except Exception:  # noqa: BLE001 — one bad page image must not lose the other pages
+            full = None
+        read = call_inlet_model(client, model, full, debug_dir, on_usage=on_usage, page=page_no) if full else None
+        if not read:
+            failed.append((f"page {page_no}: inlet page could not be read; its inlets are not listed", page_no))
+            continue
+        read_pages.append(page_no)
+        for i in read["inlets"]:
+            classified.append({**classify_inlet(i), "page": page_no})
+    paged = unsolved_notes_paged(classified) + failed
+    rest = pages[MAX_INLET_PAGES:]
+    if rest:
+        paged.append((f"inlet wording also on page(s) {', '.join(str(p) for p in rest)}: not read "
+                       f"(at most {MAX_INLET_PAGES} inlet pages per job)", rest[0]))
+    return {"structures": inlet_structures(classified), "notes": [n for n, _ in paged],
+            "note_pages": [p for _, p in paged], "pages": read_pages,
+            "page": read_pages[0] if read_pages else pages[0]}

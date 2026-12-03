@@ -71,7 +71,7 @@ def test_prepass_calls_the_read_once_and_counts_tokens(tmp_path, monkeypatch):
 
 
 def test_prepass_skips_without_a_client_or_budget_and_survives_errors(tmp_path, monkeypatch):
-    empty = {"structures": [], "notes": [], "page": None}
+    empty = {"structures": [], "notes": [], "note_pages": [], "pages": [], "page": None}
     art = _artifact(tmp_path, _words("TYPE", "G1", "INLET") * 20)
     monkeypatch.setattr(ir, "read_inlets", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
     assert pipeline._inlet_prepass([art], SimpleNamespace(model="m"), None) == empty
