@@ -181,15 +181,19 @@ def release_patches(s: Dict[str, Any], rows: List[Dict[str, Any]], head: Dict[st
             if other:
                 blockers.append(f"{', '.join(other)}: row {_cell(rows[i], 'BarMark')} is also restricted for "
                                 "another reason")
+    found: List[int] = [i for i in idxs if i is not None]
     if blockers:
         return {}, blockers
-    stored_h = float(_height_pv(s).get("value") or (s.get("inputs") or {}).get(HOLD_FIELD))
+    h = _height_pv(s).get("value", (s.get("inputs") or {}).get(HOLD_FIELD))
+    if not isinstance(h, (int, float)) or isinstance(h, bool):
+        return {}, ["the stored inlet height is missing; re-run the job before approving"]
+    stored_h = float(h)
     try:
         base = _by_key(engine_rows(s, stored_h))
     except Exception as exc:                       # noqa: BLE001 — never release on an engine problem
         return {}, [f"the engine no longer accepts the stored inputs ({exc})"]
     stored = {(_cell(rows[i], "BarMark"), _cell(rows[i], "BarSize"), _cell(rows[i], "BarShape")): rows[i]
-              for i in idxs}
+              for i in found}
     # A held straight bar has DimB blank: there DimB restates the cut (src/fabrication_gate).
     if set(base) != set(stored) or any(_norm(base[k].get(c)) != _norm(stored[k].get(c))
                                        for k in base for c in _REPRODUCE
@@ -207,8 +211,7 @@ def release_patches(s: Dict[str, Any], rows: List[Dict[str, Any]], head: Dict[st
                     "re-run the job with it"]
     line = _approved_line(head, s)
     patches: Dict[int, Dict[str, Any]] = {}
-    for i in idxs:
-        assert i is not None
+    for i in found:
         new = after[(_cell(rows[i], "BarMark"), _cell(rows[i], "BarSize"), _cell(rows[i], "BarShape"))]
         left = restriction(new.get("NeedsReviewReason"))
         if left or not _norm(new.get("CutLengthFinal")):
@@ -229,7 +232,7 @@ def release_patches(s: Dict[str, Any], rows: List[Dict[str, Any]], head: Dict[st
 
 def _head_fields(head: Optional[Dict[str, Any]], st: str) -> Dict[str, Any]:
     return {"needs_approval": True, "state": st, "head_id": int(head["id"]) if head else None,
-            "approved_value_in": head["value_in"] if st == "approved" else None,
+            "approved_value_in": head["value_in"] if st == "approved" and head else None,
             "decided_by": head["reviewer_id"] if head else None, "decided_at": head["decided_at"] if head else None}
 
 
@@ -260,7 +263,7 @@ def inlet_items(job: Dict[str, Any], s: Dict[str, Any], key: str, rows: List[Dic
         head = heads.get((key, INLET_FAMILY, HEIGHT))
         st = field_state(head, fp)
         dim = {**height_state(s), **_head_fields(head, st)}
-        effective = {HEIGHT: head} if st == "approved" and head else {}
+        effective: Dict[str, Dict[str, Any]] = {HEIGHT: head} if st == "approved" and head else {}
         blockers: List[str] = []
         patches: Dict[int, Dict[str, Any]] = {}
         if revision is None:
@@ -284,7 +287,7 @@ def inlet_items(job: Dict[str, Any], s: Dict[str, Any], key: str, rows: List[Dic
         head = heads.get((key, STRUCTURE_FAMILY, COUNT))
         st = field_state(head, fp)
         dim = {**count_state(s), **_head_fields(head, st)}
-        effective = {COUNT: head} if st == "approved" and head else {}
+        effective = {COUNT: head} if st == "approved" and head else {}  # type: Dict[str, Dict[str, Any]]
         blockers = []
         if revision is None:
             blockers.append("the job's drawing file is not available, so a decision cannot be tied to a revision")
