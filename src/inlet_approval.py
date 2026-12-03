@@ -201,7 +201,10 @@ def release_patches(s: Dict[str, Any], rows: List[Dict[str, Any]], head: Dict[st
         return {}, ["the stored calculation could not be reproduced from the stored inputs; re-run the job "
                     "before approving"]
     try:
-        after = _by_key(engine_rows(s, round(float(head["value_in"]) / 12.0, 4)))
+        v_in = float(head["value_in"])
+        # Confirming the shown value (rounded to 0.01") re-runs the exact stored height.
+        new_h = stored_h if abs(v_in - round(stored_h * 12.0, 2)) < 0.005 else v_in / 12.0
+        after = _by_key(engine_rows(s, new_h))
     except Exception as exc:                       # noqa: BLE001
         return {}, [f"the engine refuses the approved height ({exc})"]
     changed = bar_set_change([{"mark": k[0], "size": k[1], "shape": k[2]} for k in base],
@@ -298,3 +301,18 @@ def inlet_items(job: Dict[str, Any], s: Dict[str, Any], key: str, rows: List[Dic
                          {"released": count is not None, "cut_length": None, "cut_length_in": None,
                           "inlet_count": count, "blockers": blockers}, None))
     return out
+
+
+def unchecked_item(job: Dict[str, Any], s: Dict[str, Any], key: str, revision: Optional[str],
+                   exc: Exception) -> Dict[str, Any]:
+    """The inlet as one held item when its values could not be checked: nothing releases,
+    the reason is shown, and the job's other approvals are unaffected."""
+    dim = {"field": HEIGHT, "label": "Inlet height", **HEIGHT_SPEC, "max": MAX_IN, "options": [],
+           "value": None, "class": None, "source": "unresolved", "why": None, "source_ref": None,
+           "needs_approval": False, "state": "unavailable", "head_id": None, "approved_value_in": None,
+           "decided_by": None, "decided_at": None}
+    return _item(str(job.get("job_id")), s, key, INLET_FAMILY, "Inlet height (all bars of this inlet)", dim, "",
+                 revision, {}, {"released": False, "cut_length": None, "cut_length_in": None,
+                                "rows": len(s.get("bars") or []),
+                                "blockers": [f"the inlet's held values could not be checked ({exc}); its cuts "
+                                             "stay withheld"]}, {})

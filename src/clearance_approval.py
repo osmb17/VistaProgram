@@ -761,7 +761,10 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
             items.append(_count_item(job, s, key, heads, revision))
         from . import inlet_approval as _inlet
         if _inlet.is_inlet(s):
-            items += _inlet.inlet_items(job, s, key, rows, heads, revision, revised)
+            try:
+                items += _inlet.inlet_items(job, s, key, rows, heads, revision, revised)
+            except Exception as exc:     # noqa: BLE001 — an inlet problem never breaks the job's approvals
+                items.append(_inlet.unchecked_item(job, s, key, revision, exc))
     return items
 
 

@@ -179,3 +179,26 @@ def test_an_inferred_count_is_entered_and_changes_no_row(api):
 def test_a_printed_count_needs_no_decision(api):
     seed(api, "J1", _inlet(trust="OBSERVED", evidence='printed H "H = 4\'-6\\""', count=1, count_trust="OBSERVED"))
     assert _items(api, "J1", COUNT_FAMILY) == []
+
+
+# ── review follow-ups ────────────────────────────────────────────────────────
+
+def test_confirming_the_shown_height_re_runs_at_the_exact_stored_height(api, monkeypatch):
+    from src import inlet_approval as ia
+    seed(api, "J1", _inlet(h_ft=4.123456))
+    seen = []
+    real = ia.engine_rows
+    monkeypatch.setattr(ia, "engine_rows", lambda s, h: seen.append(h) or real(s, h))
+    shown = next(x for x in _items(api, "J1")[0]["clearances"] if x["field"] == HEIGHT)["value"]
+    assert _decide(api, "J1", shown).status_code == 200
+    assert seen and set(seen) == {4.123456}
+
+
+def test_an_inlet_problem_never_breaks_the_job_approvals(api, monkeypatch):
+    from src import inlet_approval as ia
+    seed(api, "J1", _inlet())
+    monkeypatch.setattr(ia, "inlet_items", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    its = _items(api, "J1")
+    assert len(its) == 1 and its[0]["outcome"]["released"] is False
+    assert any("could not be checked" in b for b in its[0]["outcome"]["blockers"])
+    assert all(_held(r) for r in _rows(api, "J1"))
