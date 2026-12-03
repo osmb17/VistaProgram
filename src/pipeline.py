@@ -7,6 +7,7 @@ import logging
 import csv
 import json
 import os
+import re
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_space
 from .coordinate_frames import (page_frame, bind_image, crop_image, save_frame,
@@ -145,6 +146,39 @@ def _inlet_bars(read: dict, job_id: str):
                       "reason": str(note), "problems": [], "cage_params": None, "param_extraction": None,
                       "withheld_callouts": [], "fabrication_rows": 0, "approval_ready": False})
     return bars, items
+
+
+_INLET_WORD_RE = re.compile(r"\b(?:INLETS?|CATCH\s+BASINS?|G[1-6]|GT[1-4]|GDO|GOL|GO|OS|OL)\b", re.I)
+_NOT_AN_INLET_RE = re.compile(r"\bPROTECTION\b", re.I)
+
+
+def _hold_inlet_repeats(bars: list, read: dict) -> list:
+    """Hold the page read's rows that may describe an inlet the G Inlet engine already lists.
+
+    A row is a possible repeat when its ref, label or evidence names one of the read inlet
+    marks (any page), or names an inlet on the inlet page. Repeats are kept and flagged
+    ``possible_inlet_duplicate`` (never cut-ready), never deleted: a wrongly dropped bar is
+    worse than a flagged one. Nothing changes when the engine solved no inlet."""
+    structs = [s for s in (read.get("structures") or []) if isinstance(s, dict)]
+    if not structs:
+        return bars
+    marks = sorted({str(m).strip() for s in structs for m in ((s.get("inlet_read") or {}).get("marks") or [])
+                    if str(m).strip()}, key=len, reverse=True)
+    mark_re = re.compile(r"(?<![A-Za-z0-9-])(" + "|".join(re.escape(m) for m in marks) + r")(?![A-Za-z0-9-])",
+                         re.I) if marks else None
+    page = read.get("page")
+    for b in bars:
+        text = " ".join(str(getattr(b, f, "") or "") for f in ("structure_ref", "structure_label", "evidence_text"))
+        hit = mark_re.search(text) if mark_re else None
+        why = f"names inlet {hit.group(1)}" if hit else None
+        if why is None and page is not None and getattr(b, "page_number", None) == page \
+                and _INLET_WORD_RE.search(text) and not _NOT_AN_INLET_RE.search(text):
+            why = "names an inlet on the inlet page"
+        if why and "possible_inlet_duplicate" not in (b.needs_review_reason or ""):
+            note = f"possible_inlet_duplicate: {why}; the G Inlet engine already lists it"
+            b.needs_review_reason = f"{b.needs_review_reason} | {note}" if b.needs_review_reason else note
+            b.needs_review = True
+    return bars
 
 
 def _foundation_prepass(page_artifacts, extractor, debug_dir) -> list:
@@ -992,10 +1026,13 @@ def run(pdf: Path, out_dir: Path, job_id: str,
     # Standard-plan inlets (src/inlet_read.py): off unless VISTA_INLET_READ=1.
     if _inlet_read_enabled():
         try:
-            _inlet_rows, _inlet_items = _inlet_bars(_inlet_prepass(page_artifacts, extractor, out_dir / "debug"), job_id)
+            _inlet_read = _inlet_prepass(page_artifacts, extractor, out_dir / "debug")
+            _inlet_rows, _inlet_items = _inlet_bars(_inlet_read, job_id)
         except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
             logger.warning("inlet rows not added (non-fatal): %s", exc)
-            _inlet_rows, _inlet_items = [], []
+            _inlet_read, _inlet_rows, _inlet_items = {}, [], []
+        if _inlet_rows:
+            all_bars = _hold_inlet_repeats(all_bars, _inlet_read)
         all_bars.extend(_inlet_rows)
         engine_review.extend(_inlet_items)
 
