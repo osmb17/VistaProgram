@@ -149,6 +149,13 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
                         headers={"Content-Disposition": f'attachment; filename="{name}"',
                                  "X-Content-Type-Options": "nosniff"})
 
+    @r.get("/gmail-status")
+    def gmail_status(request: Request):
+        """Is the Gmail inbox still being read? Plain words for the screen."""
+        actor_for(request)
+        from . import gmail_ingest
+        return gmail_ingest.status()
+
     @r.get("/orders")
     def list_orders(request: Request, status: Optional[str] = None):
         actor_for(request)
