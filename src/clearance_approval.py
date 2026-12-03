@@ -82,6 +82,8 @@ FIELD_SPECS: Dict[str, Dict[str, Any]] = {
     DEPTH: {"kind": "confirm", "unit": "in"},
     COUNT: {"kind": "enter", "unit": "cages", "min": 1.0, "max": 500.0, "integer": True},
 }
+# Inlet height / count (src/inlet_approval.py, 2026-12-03): same decisions table and release path.
+FIELD_NAMES.update({"inlet_height_in": "inlet height", "inlet_count": "inlet count"})
 APPROVED_VALUE_TOKEN = "value_approved"        # marks a released held row; NOT a restriction token
 ENGINE_DEFAULT_IN = 3.0
 # The range the cage engine accepts for an end clearance (param_solver_bridge).
@@ -178,6 +180,8 @@ def fingerprint(job_id: str, s: Dict[str, Any], family: str, row_reason: str, re
     }
     if s.get("cage_count") is not None:          # only when read, so older fingerprints are unchanged
         body["cage_count"] = s.get("cage_count")
+    if s.get("structure_count") is not None:     # inlets only (src/inlet_read.py)
+        body["structure_count"] = s.get("structure_count")
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
@@ -755,6 +759,9 @@ def pending_items(job: Dict[str, Any], rows: List[Dict[str, Any]], decisions: Li
             })
         if open_cage_count(s):
             items.append(_count_item(job, s, key, heads, revision))
+        from . import inlet_approval as _inlet
+        if _inlet.is_inlet(s):
+            items += _inlet.inlet_items(job, s, key, rows, heads, revision, revised)
     return items
 
 
@@ -825,6 +832,10 @@ def row_patches(items: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
     is not in the result and stays exactly as the pipeline wrote it: withheld."""
     out: Dict[int, Dict[str, str]] = {}
     for it in items:
+        if it.get("_patches") is not None:                 # a whole inlet (src/inlet_approval.py)
+            if it["outcome"]["released"]:
+                out.update(it["_patches"])
+            continue
         if not it["outcome"]["released"] or it["row_idx"] is None:
             continue
         cut = it["outcome"]["cut_length"]

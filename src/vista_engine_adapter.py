@@ -389,7 +389,8 @@ _PAYLOAD_LEGS = ("a", "b", "c", "d", "g", "j", "k", "o")
 
 
 def classic_row_callout(row: Any, plan_code: str, template: Any, inputs: Dict[str, Any],
-                        withheld: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                        withheld: Optional[Dict[str, Any]] = None,
+                        provenance: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """One Classic engine row as a callout the calculator maps verbatim
     (rebar_calculator._classic_engine_bar): no length, bend-type or leg is recomputed.
     Same lossless payload shape the cage engines emit (src/cage_engine.py)."""
@@ -419,7 +420,7 @@ def classic_row_callout(row: Any, plan_code: str, template: Any, inputs: Dict[st
                    "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
                    "upstream": "RebarGenerator", "upstream_commit": upstream_commit},
         "contract_version": None, "dimension_authority": None,
-        "inputs": dict(inputs), "provenance": {}, "assumptions": [], "engine_warnings": [],
+        "inputs": dict(inputs), "provenance": dict(provenance or {}), "assumptions": [], "engine_warnings": [],
         "needs_review": bool(reasons), "review_reasons": reasons, "fabrication_withheld": withheld or None,
     }
     out: Dict[str, Any] = {
@@ -511,7 +512,12 @@ class GInletSolver(VistaTemplateSolver):
             count = {"value": int(float(dimensions["structure_count"])),
                      "class": str(dimensions.get("count_trust") or "INFERRED"),
                      "evidence": str(dimensions.get("count_evidence") or "")}
-        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=withheld) for r in rows]
+        # Where H came from, kept with the inlet so the release panel can show it and a reviewer's
+        # confirmed or corrected height can be recorded against it (src/inlet_approval.py).
+        provenance = {"y_dim_ft": {"value": raw["y_dim_ft"], "class": trust or "UNRESOLVED",
+                                   "evidence": proof, "source": "inlet_read"}}
+        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=withheld, provenance=provenance)
+                    for r in rows]
         if count:
             for c in callouts:
                 c["classic_engine_row"]["structure_count"] = count
