@@ -280,7 +280,7 @@ BAR_COLUMNS = [
     "BarMark", "BarSize", "Quantity", "Spacing", "Location", "Description",
     # ── Bend chart (Step 6) ───────────────────────────────────────────────────
     "BarShape", "BendType", "BendChartType",
-    "DimA", "DimB", "DimC", "DimG",
+    "DimA", "DimB", "DimC", "DimD", "DimG",
     "HookLeft", "HookRight",
     # ── Cut lengths (Step 7) ──────────────────────────────────────────────────
     # EstimatedCutLength = geometric sum of legs before JIP deduction
@@ -303,6 +303,65 @@ BAR_COLUMNS = [
     "EngineGeometryJson",
 ]
 
+def bar_row(bar: BarRecord) -> dict:
+    """One BarRecord as its barlist.csv row (column name -> value)."""
+    return {
+        # ── Identity / traceability ───────────────────────────────────────
+        "JobID": bar.job_id,
+        "PageNumber": bar.page_number,
+        "StructureKey": bar.structure_key,
+        "StructureRef": bar.structure_ref,
+        "StructureLabel": bar.structure_label,
+        "StructureDimensions": bar.structure_dimensions,
+        # Step 3/9 traceability: plan view → detail → section
+        "PlanViewRef": bar.plan_view_ref,
+        "GoverningDetailRef": bar.governing_detail_ref,
+        "SectionRef": bar.section_ref,
+        "SourceDetails": bar.source_details,
+        # ── Bar identity ──────────────────────────────────────────────────
+        "BarMark": bar.bar_mark,
+        "BarSize": bar.bar_size,
+        "Quantity": bar.quantity,
+        "Spacing": bar.spacing,
+        "Location": bar.location,
+        "Description": bar.description,
+        # ── Bend chart (Step 6) ───────────────────────────────────────────
+        "BarShape": bar.bar_shape,
+        "BendType": bar.bend_type,
+        "BendChartType": bar.bend_chart_type,
+        "DimA": bar.dim_a,
+        "DimB": bar.dim_b,
+        "DimC": bar.dim_c,
+        "DimD": bar.dim_d,
+        "DimG": bar.dim_g,
+        "HookLeft": bar.hook_left,
+        "HookRight": bar.hook_right,
+        # ── Cut lengths (Step 7) ──────────────────────────────────────────
+        "Length": bar.length,
+        "EstimatedCutLength": bar.estimated_cut_length,   # before JIP
+        "FabricatorCutLength": bar.fabricator_cut_length, # after JIP
+        "JipDeduction": bar.jip_deduction,
+        # Backward-compat aliases
+        "CutLength": bar.cut_length,
+        "CutLengthRaw": bar.cut_length_raw,
+        "CutLengthFinal": bar.cut_length_final,
+        # ── QC ────────────────────────────────────────────────────────────
+        "EvidenceText": bar.evidence_text,
+        "BBox": None if bar.bbox_xywh is None else ",".join(map(str, bar.bbox_xywh)),
+        "Confidence": bar.confidence,
+        "NeedsReview": bar.needs_review,
+        "NeedsReviewReason": bar.needs_review_reason,
+        "ResolvedFromSource": bar.resolved_from_source,
+        "SourceEvidenceCount": bar.source_evidence_count,
+        "SourceEvidenceJson": bar.source_evidence_json,
+        "FieldProvenanceJson": getattr(bar, "field_provenance_json", None),
+        "EngineGeometryJson": (json.dumps(bar.engine_geometry, sort_keys=True)
+                               if getattr(bar, "engine_geometry", None) else None),
+        "ConflictCount": bar.conflict_count,
+        "ConflictSummary": bar.conflict_summary,
+    }
+
+
 def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
     """Export Milestone 3 bar takeoff to barlist.csv"""
     # Sort for stable output
@@ -312,62 +371,7 @@ def export_bar_takeoff(bars: List[BarRecord], out_dir: Path):
         b.bar_mark
     ))
 
-    rows = []
-    for bar in bars:
-        rows.append({
-            # ── Identity / traceability ───────────────────────────────────────
-            "JobID": bar.job_id,
-            "PageNumber": bar.page_number,
-            "StructureKey": bar.structure_key,
-            "StructureRef": bar.structure_ref,
-            "StructureLabel": bar.structure_label,
-            "StructureDimensions": bar.structure_dimensions,
-            # Step 3/9 traceability: plan view → detail → section
-            "PlanViewRef": bar.plan_view_ref,
-            "GoverningDetailRef": bar.governing_detail_ref,
-            "SectionRef": bar.section_ref,
-            "SourceDetails": bar.source_details,
-            # ── Bar identity ──────────────────────────────────────────────────
-            "BarMark": bar.bar_mark,
-            "BarSize": bar.bar_size,
-            "Quantity": bar.quantity,
-            "Spacing": bar.spacing,
-            "Location": bar.location,
-            "Description": bar.description,
-            # ── Bend chart (Step 6) ───────────────────────────────────────────
-            "BarShape": bar.bar_shape,
-            "BendType": bar.bend_type,
-            "BendChartType": bar.bend_chart_type,
-            "DimA": bar.dim_a,
-            "DimB": bar.dim_b,
-            "DimC": bar.dim_c,
-            "DimG": bar.dim_g,
-            "HookLeft": bar.hook_left,
-            "HookRight": bar.hook_right,
-            # ── Cut lengths (Step 7) ──────────────────────────────────────────
-            "Length": bar.length,
-            "EstimatedCutLength": bar.estimated_cut_length,   # before JIP
-            "FabricatorCutLength": bar.fabricator_cut_length, # after JIP
-            "JipDeduction": bar.jip_deduction,
-            # Backward-compat aliases
-            "CutLength": bar.cut_length,
-            "CutLengthRaw": bar.cut_length_raw,
-            "CutLengthFinal": bar.cut_length_final,
-            # ── QC ────────────────────────────────────────────────────────────
-            "EvidenceText": bar.evidence_text,
-            "BBox": None if bar.bbox_xywh is None else ",".join(map(str, bar.bbox_xywh)),
-            "Confidence": bar.confidence,
-            "NeedsReview": bar.needs_review,
-            "NeedsReviewReason": bar.needs_review_reason,
-            "ResolvedFromSource": bar.resolved_from_source,
-            "SourceEvidenceCount": bar.source_evidence_count,
-            "SourceEvidenceJson": bar.source_evidence_json,
-            "FieldProvenanceJson": getattr(bar, "field_provenance_json", None),
-            "EngineGeometryJson": (json.dumps(bar.engine_geometry, sort_keys=True)
-                                   if getattr(bar, "engine_geometry", None) else None),
-            "ConflictCount": bar.conflict_count,
-            "ConflictSummary": bar.conflict_summary,
-        })
+    rows = [bar_row(bar) for bar in bars]
 
     df = pd.DataFrame(rows, columns=BAR_COLUMNS)
     df.to_csv(out_dir/"barlist.csv", index=False)
@@ -438,6 +442,10 @@ def export_classic_barlist(bars: List[BarRecord], out_dir: Path) -> Optional[Pat
             "columns": CLASSIC_COLUMNS, "rows": [], "bars": [], "total_weight_lb": 0.0,
             "fabrication_ready_weight_lb": 0.0, "withheld_weight_lb": 0.0,
         })
+        if p.get("structure_count") and "structure_count" not in s:
+            # Identical standard-plan structures this one entry covers (src/inlet_read.py).
+            # Additive; rows and Quantity stay one structure's bars.
+            s["structure_count"] = p["structure_count"]
         if p.get("cage_count") and "cage_count" not in s:
             # Cages this one detail covers (src/foundation_read.py). Additive; rows and
             # Quantity stay one cage's bars.
@@ -1112,6 +1120,7 @@ def export_interactive_report(
                 "dim_a": b.dim_a or "",
                 "dim_b": b.dim_b or "",
                 "dim_c": b.dim_c or "",
+                "dim_d": b.dim_d or "",
                 "dim_g": b.dim_g or "",
                 "location": b.location or "",
                 "description": b.description or "",

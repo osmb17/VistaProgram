@@ -2154,6 +2154,7 @@ def convert_barlist_to_records(
                 dim_a=bar.get('dim_a'),
                 dim_b=bar.get('dim_b'),
                 dim_c=bar.get('dim_c'),
+                dim_d=bar.get('dim_d'),
                 dim_g=bar.get('dim_g'),
                 hook_left=bar.get('hook_left', 'none'),
                 hook_right=bar.get('hook_right', 'none'),
@@ -2219,7 +2220,7 @@ def _flag_same_callout_in_other_views(records: List[BarRecord]) -> List[BarRecor
             continue
         # The same callout read differently in the two views is an AI
         # disagreement: name the fields so the estimator sees it.
-        differ = [f for f in ("quantity", "bar_shape", "dim_a", "dim_b", "dim_g")
+        differ = [f for f in ("quantity", "bar_shape", "dim_a", "dim_b", "dim_d", "dim_g")
                   if len({str(getattr(r, f, None) or "") for r in rows}) > 1]
         for r in rows:
             others = sorted(v for v in views if v != str(r.structure_ref or r.structure_label or ""))

@@ -7,6 +7,7 @@ import logging
 import csv
 import json
 import os
+import re
 
 from .ingest import render_pdf_to_pages, ocr_words_for_page, words_to_pixel_space
 from .coordinate_frames import (page_frame, bind_image, crop_image, save_frame,
@@ -50,32 +51,31 @@ def _foundation_read_enabled() -> bool:
     return str(os.getenv("VISTA_FOUNDATION_READ", "")).strip().lower() in {"1", "true", "yes"}
 
 
-def _foundation_prepass(page_artifacts, extractor, debug_dir) -> list:
-    """One pile data read per job (src/foundation_read.py), before the page loop.
+def _job_read_inputs(page_artifacts, extractor, name: str):
+    """(client, page_images, page_words, on_usage) for a once-per-job read, or None to skip.
 
-    Page words: the page's own when it has at least AUTO_OCR_MIN_WORDS, else a
-    separate OCR copy (``p.words`` is never touched). Skipped without a Claude
-    client or when the job's token budget is spent. The call's tokens count toward
-    that budget and its usage log. Any failure reads nothing (cages run as today)."""
-    from . import foundation_read as fr
+    Page words: the page's own (scaled to image pixels) when it has at least
+    AUTO_OCR_MIN_WORDS, else a separate OCR copy (``p.words`` is never touched). Skipped
+    without a Claude client or when the job's token budget is spent. ``on_usage`` adds the
+    call's tokens to that budget and its usage log."""
     client = getattr(extractor, "client", None)
     if client is None or not hasattr(client, "messages"):
-        return []
+        return None
     budget = getattr(extractor, "_token_budget", None)
     if budget and int(getattr(extractor, "_tokens_used", 0) or 0) >= budget:
-        logger.info("foundation read skipped: token budget spent")
-        return []
+        logger.info("%s skipped: token budget spent", name)
+        return None
     page_words, page_images = {}, {}
     for p in page_artifacts:
         words = p.words if len(p.words or []) >= AUTO_OCR_MIN_WORDS else None
-        if words is not None:   # PDF words are in points; table_crop measures the image in pixels
+        if words is not None:   # PDF words are in points; crops measure the image in pixels
             words = words_to_pixel_space(words, float(getattr(p, "page_width_pt", 0) or 0),
                                          float(getattr(p, "page_height_pt", 0) or 0), p.width, p.height)
         if words is None:
             try:
                 words = ocr_words_for_page(p.image_path)
             except Exception as exc:  # noqa: BLE001
-                logger.info("foundation read: OCR failed on page %s (%s)", p.page_number, exc)
+                logger.info("%s: OCR failed on page %s (%s)", name, p.page_number, exc)
                 words = list(p.words or [])
         page_words[p.page_number] = words
         page_images[p.page_number] = p.image_path
@@ -88,6 +88,107 @@ def _foundation_prepass(page_artifacts, extractor, debug_dir) -> list:
             log.append({**u, "total": int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0),
                         "running_total": extractor._tokens_used})
 
+    return client, page_images, page_words, on_usage
+
+
+def _inlet_read_enabled() -> bool:
+    return str(os.getenv("VISTA_INLET_READ", "")).strip().lower() in {"1", "true", "yes"}
+
+
+def _inlet_prepass(page_artifacts, extractor, debug_dir) -> dict:
+    """One inlet read per job (src/inlet_read.py). Any failure reads nothing."""
+    from . import inlet_read as ir
+    empty = {"structures": [], "notes": [], "page": None}
+    inputs = _job_read_inputs(page_artifacts, extractor, "inlet read")
+    if inputs is None:
+        return empty
+    client, page_images, page_words, on_usage = inputs
+    try:
+        out = ir.read_inlets(client, getattr(extractor, "model", None), page_images, page_words, debug_dir,
+                             on_usage=on_usage)
+    except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
+        logger.warning("inlet read failed (non-fatal): %s", exc)
+        return empty
+    logger.info("inlet read: %d structure(s), %d unsolved", len(out.get("structures") or []), len(out.get("notes") or []))
+    return out
+
+
+def _inlet_bars(read: dict, job_id: str):
+    """(bar records, review items) for the inlet read's structures: solved by the Classic
+    G Inlet engine through the normal dispatcher; an inlet that could not be solved becomes
+    one review item with its reason, never a silent gap."""
+    from .bar_takeoff import convert_barlist_to_records
+    from .parametric_dispatcher import apply_parametric_solvers
+    from .rebar_calculator import generate_full_barlist
+    page = int(read.get("page") or 1)
+    bars, items = [], []
+    structs = [s for s in (read.get("structures") or []) if isinstance(s, dict)]
+    if structs:
+        ex = apply_parametric_solvers({"job_id": job_id, "structures": structs}, None, param_extractor=None)
+        for s in ex.get("structures") or []:
+            if isinstance(s.get("engine_refusal"), dict):
+                items.append({"job_id": job_id, "page_number": page, **s["engine_refusal"]})
+        for s in ex.get("structures") or []:
+            if not isinstance(s.get("engine_refusal"), dict) and not s.get("rebar_callouts"):
+                # The calculator refused the inputs (e.g. a height past its range): say so.
+                items.append({"job_id": job_id, "page_number": page, "status": "INLET_NOT_SOLVED",
+                              "plan_code": "VISTA_G_INLET", "structure_ref": s.get("structure_ref"),
+                              "structure_label": s.get("structure_label"), "problems": [],
+                              "reason": "the G Inlet calculator did not accept the read inputs "
+                                        f"({ {k: v for k, v in (s.get('caltrans_params') or {}).items() if k in ('inlet_type', 'H_ft', 'T_in', 'L1_ft', 'grate_type')} })",
+                              "cage_params": None, "param_extraction": None, "withheld_callouts": [],
+                              "fabrication_rows": 0, "approval_ready": False})
+        solved = [s for s in ex.get("structures") or [] if not isinstance(s.get("engine_refusal"), dict)]
+        bars = list(convert_barlist_to_records(generate_full_barlist({**ex, "structures": solved}), job_id, page))
+    for note in read.get("notes") or []:
+        items.append({"job_id": job_id, "page_number": page, "status": "INLET_NOT_SOLVED", "plan_code": "VISTA_G_INLET",
+                      "structure_ref": str(note).split(":", 1)[0], "structure_label": "Drainage inlet",
+                      "reason": str(note), "problems": [], "cage_params": None, "param_extraction": None,
+                      "withheld_callouts": [], "fabrication_rows": 0, "approval_ready": False})
+    return bars, items
+
+
+_INLET_WORD_RE = re.compile(r"\b(?:INLETS?|CATCH\s+BASINS?|G[1-6]|GT[1-4]|GDO|GOL|GO|OS|OL)\b", re.I)
+_NOT_AN_INLET_RE = re.compile(r"\bPROTECTION\b", re.I)
+
+
+def _hold_inlet_repeats(bars: list, read: dict) -> list:
+    """Hold the page read's rows that may describe an inlet the G Inlet engine already lists.
+
+    A row is a possible repeat when its ref, label or evidence names one of the read inlet
+    marks (any page), or names an inlet on the inlet page. Repeats are kept and flagged
+    ``possible_inlet_duplicate`` (never cut-ready), never deleted: a wrongly dropped bar is
+    worse than a flagged one. Nothing changes when the engine solved no inlet."""
+    structs = [s for s in (read.get("structures") or []) if isinstance(s, dict)]
+    if not structs:
+        return bars
+    marks = sorted({str(m).strip() for s in structs for m in ((s.get("inlet_read") or {}).get("marks") or [])
+                    if str(m).strip()}, key=len, reverse=True)
+    mark_re = re.compile(r"(?<![A-Za-z0-9-])(" + "|".join(re.escape(m) for m in marks) + r")(?![A-Za-z0-9-])",
+                         re.I) if marks else None
+    page = read.get("page")
+    for b in bars:
+        text = " ".join(str(getattr(b, f, "") or "") for f in ("structure_ref", "structure_label", "evidence_text"))
+        hit = mark_re.search(text) if mark_re else None
+        why = f"names inlet {hit.group(1)}" if hit else None
+        if why is None and page is not None and getattr(b, "page_number", None) == page \
+                and _INLET_WORD_RE.search(text) and not _NOT_AN_INLET_RE.search(text):
+            why = "names an inlet on the inlet page"
+        if why and "possible_inlet_duplicate" not in (b.needs_review_reason or ""):
+            note = f"possible_inlet_duplicate: {why}; the G Inlet engine already lists it"
+            b.needs_review_reason = f"{b.needs_review_reason} | {note}" if b.needs_review_reason else note
+            b.needs_review = True
+    return bars
+
+
+def _foundation_prepass(page_artifacts, extractor, debug_dir) -> list:
+    """One pile data read per job (src/foundation_read.py), before the page loop.
+    Any failure reads nothing (cages run as today). See _job_read_inputs."""
+    from . import foundation_read as fr
+    inputs = _job_read_inputs(page_artifacts, extractor, "foundation read")
+    if inputs is None:
+        return []
+    client, page_images, page_words, on_usage = inputs
     try:
         supports = fr.read_foundation(client, getattr(extractor, "model", None), page_images, page_words,
                                       debug_dir, on_usage=on_usage)
@@ -921,6 +1022,19 @@ def run(pdf: Path, out_dir: Path, job_id: str,
             all_bars.extend(page_bars)
             processed_pages.add(p.page_number)
             logger.info(f"Page {p.page_number}: Found {len(page_bars)} bars")
+
+    # Standard-plan inlets (src/inlet_read.py): off unless VISTA_INLET_READ=1.
+    if _inlet_read_enabled():
+        try:
+            _inlet_read = _inlet_prepass(page_artifacts, extractor, out_dir / "debug")
+            _inlet_rows, _inlet_items = _inlet_bars(_inlet_read, job_id)
+        except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
+            logger.warning("inlet rows not added (non-fatal): %s", exc)
+            _inlet_read, _inlet_rows, _inlet_items = {}, [], []
+        if _inlet_rows:
+            all_bars = _hold_inlet_repeats(all_bars, _inlet_read)
+        all_bars.extend(_inlet_rows)
+        engine_review.extend(_inlet_items)
 
     # Count JSON errors from log file.
     # NOTE: bad_json.txt is written to out_dir/debug/ by the LLM extractor.

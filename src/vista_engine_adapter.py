@@ -385,6 +385,148 @@ class VistaTemplateSolver(StandardPlanSolver):
         return callouts
 
 
+_PAYLOAD_LEGS = ("a", "b", "c", "d", "g", "j", "k", "o")
+
+
+def classic_row_callout(row: Any, plan_code: str, template: Any, inputs: Dict[str, Any],
+                        withheld: Optional[Dict[str, Any]] = None,
+                        provenance: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """One Classic engine row as a callout the calculator maps verbatim
+    (rebar_calculator._classic_engine_bar): no length, bend-type or leg is recomputed.
+    Same lossless payload shape the cage engines emit (src/cage_engine.py)."""
+    import dataclasses
+    import json as _json
+    from pathlib import Path as _Path
+    from vistadetail.engine.hooks import BAR_WEIGHT_LB_FT
+    from vistadetail.engine.schema import fmt_inches
+    raw = dataclasses.asdict(row)
+    legs = {L: {"in": raw.get(f"leg_{L}_in"),
+                "fmt": fmt_inches(raw[f"leg_{L}_in"]) if raw.get(f"leg_{L}_in") is not None else ""}
+            for L in _PAYLOAD_LEGS}
+    review = str(raw.get("review_flag") or "").strip()
+    reasons = [f"engine: {review}"] if review else []
+    if withheld:
+        reasons.insert(0, f"{withheld['token']}: {withheld['why']}")
+    try:
+        pin = _json.loads((_Path(__file__).resolve().parents[1] / "vistadetail" / "UPSTREAM_INLET.json").read_text())
+        upstream_commit = str(pin.get("upstream_commit") or "")
+    except (OSError, ValueError):
+        upstream_commit = ""
+    payload = {
+        "row": raw,
+        "fmt": {"length": fmt_inches(row.length_in), "legs": legs},
+        "weight_lb": round(row.qty * (row.length_in / 12.0) * BAR_WEIGHT_LB_FT.get(row.size, 0.0), 2),
+        "engine": {"template": template.name, "template_version": getattr(template, "version", ""),
+                   "pipeline": "vistadetail.engine.classic_parity.generate_barlist_classic",
+                   "upstream": "RebarGenerator", "upstream_commit": upstream_commit},
+        "contract_version": None, "dimension_authority": None,
+        "inputs": dict(inputs), "provenance": dict(provenance or {}), "assumptions": [], "engine_warnings": [],
+        "needs_review": bool(reasons), "review_reasons": reasons, "fabrication_withheld": withheld or None,
+    }
+    out: Dict[str, Any] = {
+        "quantity": int(row.qty), "bar_size": str(row.size), "bar_type": "fixed_qty",
+        "bar_marks": [row.mark] if row.mark else [],
+        "location": raw.get("ref") or "", "description": raw.get("notes") or "",
+        "shape_type": _SHAPE_MAP.get(str(row.shape or "Str"), "straight"),
+        "source": f"vista_engine:{plan_code}", "confidence": 1.0,
+        "classic_engine_row": payload,
+    }
+    if reasons:
+        out["needs_review"], out["needs_review_reason"] = True, " | ".join(reasons)
+    return out
+
+
+class GInletSolver(VistaTemplateSolver):
+    """Caltrans G1 / G3 / G4 / G5 / G6 inlets on the Classic "G Inlet" calculator
+    (pinned in vistadetail/UPSTREAM_INLET.json).
+
+    Input card:
+      * inlet_type and H (y_dim_ft) are always required;
+      * G1 / G3 / G5: wall thickness falls back to the 6" standard; box length and grate
+        type do not apply (fixed 3'-0" x 2'-0" interior);
+      * G4 / G6: wall thickness, box length and grate type are all required. Their standard
+        wall is 9", not the template's 6" default, and the box length varies, so nothing
+        is assumed.
+    Rows leave as Classic's own rows (``classic_engine_row``, the cage engines' lane): the
+    calculator maps them onto the barlist without recomputing length, bend type or legs.
+    The solver never fires from a label alone: the type must arrive as an input. Rows are
+    ONE inlet's bars; a count in the inputs is ignored here (it is carried as a count,
+    not multiplied into the rows).
+    """
+
+    # Until the quoted inlet read supplies where H came from (printed vs worked out from
+    # elevations), no inlet cut is released: bars, legs and the engine length stay visible.
+    _HEIGHT_HOLD = {"token": "unverified_dimension", "field": "y_dim_ft", "fields": ["y_dim_ft"],
+                    "why": "y_dim_ft: inlet height is not yet verified against a quoted drawing value — "
+                           "cut length withheld until the dimension is verified; count, size and shape stay for review"}
+    _FIXED_BOX = {"G1", "G3", "G5"}
+    _VARIABLE_BOX = {"G4", "G6"}
+
+    def _resolve_inputs(self, dimensions: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        dims = {self._dim_aliases.get(k, k): v for k, v in (dimensions or {}).items() if v is not None}
+        inlet_type = str(dims.get("inlet_type") or "").strip().upper()
+        if inlet_type not in self._FIXED_BOX | self._VARIABLE_BOX or "y_dim_ft" not in dims:
+            return None
+        if inlet_type in self._VARIABLE_BOX and any(k not in dims for k in ("wall_thick_in", "x_dim_ft", "grate_type")):
+            return None
+        template = self._template_cls()
+        raw = {f.name: f.default for f in template.inputs}
+        keep = {"inlet_type", "y_dim_ft", "wall_thick_in"} | ({"x_dim_ft", "grate_type"} if inlet_type in self._VARIABLE_BOX else set())
+        raw.update({k: dims[k] for k in keep if k in dims})
+        raw["inlet_type"] = inlet_type
+        raw["num_structures"] = 1
+        return raw
+
+    def matches(self, structure_label: str, dimensions: Dict[str, Any]) -> float:
+        if self._resolve_inputs(dimensions) is not None:
+            return 0.8
+        return 0.0
+
+    def solve(self, dimensions: Dict[str, Any]) -> List[Dict[str, Any]]:
+        from vistadetail.engine.classic_parity import generate_barlist_classic
+        raw = self._resolve_inputs(dimensions)
+        if raw is None:
+            raise ValueError(f"{self.plan_code}: missing or unsupported inputs (got {sorted((dimensions or {}).keys())})")
+        template = self._template_cls()
+        rows = generate_barlist_classic(template, raw, cast(Any, _SilentReasoningLog()))
+        row_refs: Optional[tuple] = None
+        if _ENGINE_ROW_OBSERVERS:            # same capture contract as VistaTemplateSolver.solve
+            event: Dict[str, Any] = {"plan_code": self.plan_code, "template": self._template_cls.__name__,
+                                     "inputs": dict(raw), "rows": tuple(rows), "row_refs": None}
+            _notify_engine_rows(event)
+            row_refs = _valid_row_refs(event.get("row_refs"), len(rows))
+        # Only the inlet read's OBSERVED height, with its quoted evidence, releases a cut
+        # (src/inlet_read.py). Derived, unlabelled or unquoted: held, with what is known.
+        trust, proof = str((dimensions or {}).get("h_trust") or ""), str((dimensions or {}).get("h_evidence") or "").strip()
+        withheld: Optional[Dict[str, Any]] = None
+        if not (trust == "OBSERVED" and proof):
+            withheld = dict(self._HEIGHT_HOLD)
+            if trust == "DERIVED" and proof:
+                withheld["why"] = ("y_dim_ft: inlet height worked out from elevations, not printed: " + proof +
+                                   " — cut length withheld until the dimension is verified; count, size and shape stay for review")
+            elif proof:
+                withheld["why"] = ("y_dim_ft: inlet height needs a detailer's check: " + proof +
+                                   " — cut length withheld until the dimension is verified; count, size and shape stay for review")
+        count = None
+        if (dimensions or {}).get("structure_count") is not None:
+            count = {"value": int(float(dimensions["structure_count"])),
+                     "class": str(dimensions.get("count_trust") or "INFERRED"),
+                     "evidence": str(dimensions.get("count_evidence") or "")}
+        # Where H came from, kept with the inlet so the release panel can show it and a reviewer's
+        # confirmed or corrected height can be recorded against it (src/inlet_approval.py).
+        provenance = {"y_dim_ft": {"value": raw["y_dim_ft"], "class": trust or "UNRESOLVED",
+                                   "evidence": proof, "source": "inlet_read"}}
+        callouts = [classic_row_callout(r, self.plan_code, template, raw, withheld=withheld, provenance=provenance)
+                    for r in rows]
+        if count:
+            for c in callouts:
+                c["classic_engine_row"]["structure_count"] = count
+        if row_refs is not None:
+            for callout, ref in zip(callouts, row_refs):
+                callout["_topology_refs"] = (ref,)
+        return callouts
+
+
 # ---------------------------------------------------------------------------
 # Registrations — first wave, chosen to cover clean_examples gold cases.
 # Aliases let Claude emit generic dimension names in caltrans_params.
@@ -422,6 +564,17 @@ def _register_all() -> None:
     except ImportError as exc:
         logger.warning("vista_engine_adapter: vendored engine unavailable: %s", exc)
         return
+
+    try:
+        from vistadetail.engine.templates.g_inlet import GInletTemplate
+        register_solver(GInletSolver(
+            "VISTA_G_INLET", GInletTemplate, keywords=[],
+            dim_aliases={"H_ft": "y_dim_ft", "height_ft": "y_dim_ft", "T_in": "wall_thick_in",
+                         "wall_thickness_in": "wall_thick_in", "L1_ft": "x_dim_ft", "box_length_ft": "x_dim_ft"},
+            plan_description="Caltrans D72B/D72C G1/G3/G4/G5/G6 inlet (CNStruct Classic G Inlet engine, pinned)",
+        ))
+    except ImportError as exc:
+        logger.warning("vista_engine_adapter: G Inlet engine unavailable: %s", exc)
 
     register_solver(VistaTemplateSolver(
         "VISTA_COLLAR", CollarTemplate,

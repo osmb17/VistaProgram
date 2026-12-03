@@ -49,7 +49,14 @@ _PLAN_CODE_ALIASES: Dict[str, str] = {
     "G2": "G2_INLET",
     "G2_INLET": "G2_INLET",
     "G2_INLET_STD": "G2_INLET",
-    "G4": "G2_INLET",          # G4 shares solver
+    "G4": "G2_INLET",          # G4 shares solver (unchanged until the G2 comparison is reviewed)
+    # Classic G Inlet calculator (src/vista_engine_adapter.GInletSolver); the code is the type.
+    "G1": "VISTA_G_INLET",
+    "G3": "VISTA_G_INLET",
+    "G5": "VISTA_G_INLET",
+    "G6": "VISTA_G_INLET",
+    "G_INLET": "VISTA_G_INLET",
+    "VISTA_G_INLET": "VISTA_G_INLET",
     "CAGE": "CALTRANS_CAGE",
     "CALTRANS_CAGE": "CALTRANS_CAGE",
     # RebarGenerator-backed solvers (src/vista_engine_adapter.py)
@@ -870,6 +877,20 @@ def apply_parametric_solvers(
                     solver_dims[k] = float(v)
                 except (TypeError, ValueError):
                     solver_dims[k] = v
+            _raw_code = str(caltrans_params["plan_code"]).upper().strip()
+            _from_inlet_read = isinstance(struct.get("inlet_read"), dict) and bool(struct["inlet_read"].get("marks") is not None
+                                                                                   and struct["inlet_read"].get("height"))
+            if direct_plan_code == "VISTA_G_INLET" and not _from_inlet_read:
+                # Only structures the inlet read made (src/inlet_read.inlet_structures) reach the
+                # G Inlet engine. A general extraction naming "G1" is handled as it always was.
+                direct_plan_code = _raw_code
+            if not _from_inlet_read:
+                # Trust labels come only from the inlet read; a general extraction cannot assert
+                # that a height was verified.
+                for _k in ("h_trust", "h_evidence", "structure_count", "count_trust", "count_evidence"):
+                    solver_dims.pop(_k, None)
+            if direct_plan_code == "VISTA_G_INLET" and "inlet_type" not in solver_dims and _raw_code in ("G1", "G3", "G5", "G6"):
+                solver_dims["inlet_type"] = _raw_code      # the plan code IS the inlet type
             if direct_plan_code in _CAGE_ARCHETYPE_PLANS.values():
                 cage_plan = direct_plan_code
             logger.info(

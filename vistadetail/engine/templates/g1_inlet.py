@@ -1,8 +1,8 @@
 """
-Caltrans D72 CIP Drainage Inlet Type G1.
+Caltrans D72B / D72C CIP Drainage Inlet Type G1.
 
-Simple box inlet -- no curb extension, #4 all around.
-Standard width W = 2'-11¾" (fixed). Variable L1 and H.
+Single-grate box, no curb.  Fixed 3'-0" x 2'-0" interior (per Dane); the only
+variables are wall thickness T and height H (<= 6'-6").
 """
 
 # Rules: vistadetail/engine/rules/g_type_inlet_rules.py
@@ -16,35 +16,27 @@ class G1InletTemplate(BaseTemplate):
     def __init__(self):
         super().__init__()
         self.name = "G1 Inlet"
-        self.version = "1.0"
+        self.version = "2.0"
         self.description = (
-            "Caltrans D72B -- CIP Drainage Inlet Type G1. "
-            "Simple box inlet, #4 all around. Standard W=2'-11¾\"."
+            "Caltrans D72B -- CIP Drainage Inlet Type G1. Single-grate box, no "
+            "curb. Fixed 3'-0\"x2'-0\" interior; variable wall thickness and height."
         )
         self.inputs = [
-            InputField("x_dim_ft", float, label="L1 -- Inlet Box Length (ft)",
-                       min=2.0, max=30.0, default=4.0,
-                       hint="Length of inlet box along roadway."),
-            InputField("y_dim_ft", float, label="H -- Inlet Depth (ft)",
-                       min=2.0, max=12.0, default=4.0,
-                       hint="Depth from grate to flowline."),
-            InputField("wall_thick_in", float, label="Wall Thickness (in)",
-                       min=6.0, max=18.0, default=6.0,
-                       hint="Standard 6\" per D72 chart; adjustable as needed."),
-            InputField("grate_type", str, label="Grate Type",
-                       choices=["Type 24", "Type 18"], default="Type 24",
-                       hint="Standard grate opening type."),
+            InputField("y_dim_ft", float, label="H -- Inlet Height (ft)",
+                       min=2.0, max=6.5, default=6.5,
+                       hint="Grate to flowline. Max 6'-6\" for a standard G1."),
+            InputField("wall_thick_in", float, label="T -- Wall Thickness (in)",
+                       min=6.0, max=10.0, default=6.0,
+                       hint="6\" standard; up to 10\" if the inspector approves."),
             InputField("num_structures", int, label="Number of Inlets",
                        min=1, max=20, default=1,
-                       hint="Multiply barlist by this count."),
+                       hint="Multiply the bar list by this count"),
         ]
         self.rules = [
             "rule_g1_validate",
             "rule_g1_geometry",
-            "rule_g1_wall_bars",
-            "rule_g1_top_slab",
             "rule_g1_bottom_mat",
-            "rule_g1_hoops",
+            "rule_g1_wall_bars",
         ]
 
 

@@ -72,6 +72,7 @@ One row per bar group. This is the primary file consumed by estimators and the w
 | `DimA` | string | Bend chart Dim A |
 | `DimB` | string | Bend chart Dim B |
 | `DimC` | string | Bend chart Dim C |
+| `DimD` | string | Bend chart Dim D (added 2026-11-30, additive). Set only on Classic bend type `17` U-bars (B / C / D = tail / body / tail); blank on every other row |
 | `DimG` | string | Bend chart Dim G |
 | `JipDeduction` | string | JIP bend deduction applied |
 | `HookLeft` | string | Left hook detail |
@@ -214,9 +215,15 @@ not determinable; default used). Any bar depending on a COMPANY_STANDARD or UNRE
 value has `needs_review` true and a reason naming the field. The same payload rides on
 `BarRecord.classic_engine_row` for in-process consumers.
 
-In `barlist.csv`, Classic legs A/B/C/G map to DimA/DimB/DimC/DimG (same letters, same
-meaning); BendChartType is the Classic bend number (`2`, `SPI`, `T3`, `T13`; blank for
-straight); BarShape is `straight`/`u_bar`/`spiral`/`ring`. Legs D/E/F/J/K/O/R appear only here.
+In `barlist.csv`, Classic legs A/B/C/D/G map to DimA/DimB/DimC/DimD/DimG (same letters, same
+meaning; DimD added 2026-11-30); BendChartType is the Classic bend number (`2`, `17`, `SPI`,
+`T3`, `T13`; blank for straight); BarShape is `straight`/`u_bar`/`spiral`/`ring`. Legs
+E/F/J/K/O/R appear only here.
+
+Since 2026-11-30 this file also carries standard-plan inlets solved by the Classic G Inlet
+engine (plan `VISTA_G_INLET`, pinned in `vistadetail/UPSTREAM_INLET.json`): same structure
+shape, `contract_version` null, `provenance` empty. Their rows are withheld
+(`unverified_dimension`, field `y_dim_ft`) until the inlet height is verified.
 
 ---
 
