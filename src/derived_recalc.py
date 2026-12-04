@@ -314,6 +314,65 @@ def withheld_override_fields(row: Dict[str, Any], overrides: Optional[Dict[str, 
     return frozenset(fields)
 
 
+# Inputs the cut length is calculated from that the row editor can change and
+# nothing recalculates (BarSize is recalculated: recalculate_after_correction).
+GEOMETRY_EDIT_FIELDS = ("DimA", "DimB", "DimC", "DimG", "BendChartType")
+GEOMETRY_EDITED_TOKEN = "geometry_edited_not_recalculated"
+
+
+_STRAIGHT_CHART = {"", "0", "0.0", "str", "straight"}
+
+
+def _same_value(field: str, a: Any, b: Any) -> bool:
+    """Same geometry, however it is written: a leg compares by length ("10ft 0in" =
+    "10-0"), the bend type by number, with every straight spelling equal."""
+    sa, sb = _cell({"v": a}, "v").lower(), _cell({"v": b}, "v").lower()
+    if sa == sb:
+        return True
+    if field == "BendChartType":
+        if sa in _STRAIGHT_CHART and sb in _STRAIGHT_CHART:
+            return True
+    elif field.startswith("Dim"):
+        ia, ib = _length_text_to_inches(sa), _length_text_to_inches(sb)
+        if ia is not None and ib is not None:
+            return abs(ia - ib) < 1e-6
+    try:
+        return float(sa) == float(sb)          # "2" vs "2.0" from a CSV round trip
+    except ValueError:
+        return False
+
+
+def _approved(row: Dict[str, Any]) -> bool:
+    return any(tok in _cell(row, "NeedsReviewReason") for tok in ("clearance_approved", "value_approved"))
+
+
+def geometry_edited(row: Dict[str, Any], overrides: Optional[Dict[str, Any]]) -> bool:
+    """True when a stored override changes a leg or the bend type of the pipeline's
+    row (``row``), or the size of an approved row (whose lengths are the engine's
+    recalculation for the approved size; a derived override is never served there).
+    The row's cut was calculated for the old geometry, so it must not be served as a
+    fabrication cut: the caller adds GEOMETRY_EDITED_TOKEN to the served reason and
+    the gate withholds the cut (the estimate stays)."""
+    ovs = overrides or {}
+    fields = GEOMETRY_EDIT_FIELDS + (("BarSize",) if _approved(row) else ())
+    for f in fields:
+        if f not in ovs or _same_value(f, ovs[f], row.get(f, "")):
+            continue
+        if f == "DimB" and _is_straight({**row, **ovs}):
+            # On a straight bar DimB restates the length. Blank, or equal to the cut
+            # served with it (a revision writes the pair), it describes the same bar.
+            cut = ovs.get("CutLengthFinal", row.get("CutLengthFinal", ""))
+            if not _cell(ovs, "DimB") or _same_value("DimB", ovs["DimB"], cut):
+                continue
+        return True
+    return False
+
+
+def with_geometry_edit_token(reason: Any) -> str:
+    text = _cell({"v": reason}, "v")
+    return text if GEOMETRY_EDITED_TOKEN in text else f"{text} {GEOMETRY_EDITED_TOKEN}".strip()
+
+
 def derived_after_revision(
     row: Dict[str, Any], revised_fields: Dict[str, Any],
 ) -> Dict[str, str]:

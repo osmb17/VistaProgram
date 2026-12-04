@@ -164,3 +164,88 @@ def test_reviewer_approvals_offer_no_release_for_assumed_geometry(client, tmp_ou
     items = r.json().get("items") or []
     assert not any(it.get("row_idx") in (0, 1, 3) for it in items)     # nothing a reviewer could approve them by
     _check_all_paths(client, "CN_TEST_approvals")
+
+
+# ── edits to the bar's geometry on a READY row ───────────────────────────────
+# The edit form saves legs, bend type and size as overrides; the cut length is
+# derived from them. A leg or bend-type change has no recalculation, so the row's
+# cut no longer describes the bar: it is held (estimate kept) until re-detailed.
+# A size change gets the same bend-deduction recalculation Review > Correct uses.
+
+def _xlsx_cuts(client, jid):
+    openpyxl = pytest.importorskip("openpyxl")
+    ws = openpyxl.load_workbook(io.BytesIO(client.get(f"/api/v1/jobs/{jid}/export/xlsx").content))["Barlist"]
+    hdr = [c.value for c in ws[1]]
+    return [(row[hdr.index("CutLengthFinal")].value or "") for row in ws.iter_rows(min_row=2)]
+
+
+@pytest.mark.parametrize("idx,field,value", [
+    (2, "DimB", "2-0"), (2, "DimA", "0-6"), (2, "BendChartType", "2"),
+    (4, "DimB", "8-0"), (4, "DimC", "0-6"), (4, "DimG", "0-4"),
+])
+def test_a_geometry_edit_on_a_ready_row_holds_its_cut(client, tmp_out, tmp_db, idx, field, value):
+    _seed(tmp_out, tmp_db, "CN_TEST_geo_edit")
+    assert client.patch(f"/api/v1/jobs/CN_TEST_geo_edit/rows/{idx}",
+                        json={"field": field, "new_value": value}).status_code == 200
+    r = _served(client, "CN_TEST_geo_edit")[idx]
+    assert _held(r) and r["EstimatedCutLength"]                     # held, the number kept as an estimate
+    assert "geometry_edited_not_recalculated" in r["NeedsReviewReason"]
+    assert _xlsx_cuts(client, "CN_TEST_geo_edit")[idx] == ""
+    others = [i for i in (2, 4) if i != idx]
+    assert all(_served(client, "CN_TEST_geo_edit")[i]["_fabrication"]["status"] == "unrestricted" for i in others)
+
+
+@pytest.mark.parametrize("field,value", [("DimB", "3-0"), ("Quantity", "9"), ("Location", "edge"), ("BarMark", "E1")])
+def test_an_edit_that_does_not_change_the_bar_s_geometry_keeps_it_ready(client, tmp_out, tmp_db, field, value):
+    _seed(tmp_out, tmp_db, "CN_TEST_geo_same")
+    assert client.patch(f"/api/v1/jobs/CN_TEST_geo_same/rows/2",
+                        json={"field": field, "new_value": value}).status_code == 200
+    r = _served(client, "CN_TEST_geo_same")[2]
+    assert r["CutLengthFinal"] == "3-0" and r["_fabrication"]["status"] == "unrestricted"
+
+
+BENT = _row(NeedsReviewReason="", NeedsReview="False", BarSize="#5", BarShape="bent", BendChartType="2",
+            DimA="1-0", DimB="9-0", Length="10-0", EstimatedCutLength="10-0", CutLengthRaw="10-0",
+            CutLength="9-10", FabricatorCutLength="9-10", CutLengthFinal="9-10", JipDeduction="0-2")
+
+
+def test_a_size_edit_recalculates_the_bend_deduction_like_review_correct(client, tmp_out, tmp_db):
+    from src.derived_recalc import recompute_derived
+    _seed(tmp_out, tmp_db, "CN_TEST_size_edit", rows=[BENT])
+    assert client.patch("/api/v1/jobs/CN_TEST_size_edit/rows/0",
+                        json={"field": "BarSize", "new_value": "#11"}).status_code == 200
+    expect = recompute_derived({**BENT, "BarSize": "#11"})["CutLengthFinal"]
+    r = _served(client, "CN_TEST_size_edit")[0]
+    assert expect and expect != "9-10"
+    assert r["CutLengthFinal"] == expect and r["_fabrication"]["status"] == "unrestricted"
+    assert _xlsx_cuts(client, "CN_TEST_size_edit")[0] == expect
+
+
+@pytest.mark.parametrize("field,pipeline,edited", [
+    ("DimB", "10ft 0in", "10-0"), ("DimA", "0-6", "0-6.0"), ("BendChartType", "", "0"),
+    ("BendChartType", "0", "0.0"),
+])
+def test_the_same_geometry_written_another_way_is_not_an_edit(field, pipeline, edited):
+    from src.derived_recalc import geometry_edited
+    assert not geometry_edited({field: pipeline}, {field: edited})
+    assert geometry_edited({field: pipeline}, {field: "2"})
+
+
+def test_a_size_edit_on_an_approved_row_holds_it(client, tmp_out, tmp_db):
+    # An approved row's lengths are the engine's recalculation for the approved size;
+    # the size edit's recalculated cut is never served there, so the row is held.
+    approved = {**BENT, "NeedsReviewReason": "clearance_approved"}
+    _seed(tmp_out, tmp_db, "CN_TEST_size_appr", rows=[approved])
+    assert client.patch("/api/v1/jobs/CN_TEST_size_appr/rows/0",
+                        json={"field": "BarSize", "new_value": "#11"}).status_code == 200
+    r = _served(client, "CN_TEST_size_appr")[0]
+    assert _held(r) and "geometry_edited_not_recalculated" in r["NeedsReviewReason"]
+    assert _xlsx_cuts(client, "CN_TEST_size_appr")[0] == ""
+
+
+def test_a_straight_bar_s_restated_length_that_matches_its_cut_is_not_an_edit():
+    from src.derived_recalc import geometry_edited
+    straight = {"BarShape": "straight", "BendChartType": "0", "DimB": "3-0", "CutLengthFinal": "3-0"}
+    assert not geometry_edited(straight, {"DimB": "4-0", "CutLengthFinal": "4-0"})   # a revision's pair
+    assert not geometry_edited(straight, {"DimB": ""})
+    assert geometry_edited(straight, {"DimB": "2-0"})                                # disagrees with the cut

@@ -2777,8 +2777,8 @@ def create_app(
         for ov in overrides:
             ov_map.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
         from .row_evidence import evidence_summary, row_evidence
-        from .derived_recalc import (ESTIMATE_LABEL, fabrication_restricted,
-                                     withheld_override_fields)
+        from .derived_recalc import (ESTIMATE_LABEL, fabrication_restricted, geometry_edited,
+                                     with_geometry_edit_token, withheld_override_fields)
         orig_map: Dict[int, Dict[str, Any]] = {}
         for ov in overrides:
             orig_map.setdefault(ov["row_idx"], {})[ov["field"]] = {
@@ -2792,7 +2792,10 @@ def create_app(
             r["_original"] = orig_map.get(i, {})
             if i in ov_map:
                 masked = withheld_override_fields(r, ov_map[i])
+                edited = geometry_edited(r, ov_map[i])
                 r.update({f: v for f, v in ov_map[i].items() if f not in masked})
+                if edited:
+                    r["NeedsReviewReason"] = with_geometry_edit_token(r.get("NeedsReviewReason"))
                 r["_overridden"] = True
             else:
                 r["_overridden"] = False
@@ -3010,6 +3013,19 @@ def create_app(
             feed_to_gold=payload.feed_to_gold,
             note=payload.note,
         )
+        if payload.field == "BarSize":
+            # Same recalculation as Review > Correct: a size change moves the bend
+            # deduction, so the cut is refreshed with the engine's own table.
+            from .derived_recalc import recalculate_after_correction, withheld_override_fields
+            base = {k: ("" if v is None else v) for k, v in df.iloc[row_idx].fillna("").to_dict().items()}
+            row_ovs = {ov["field"]: ov["new_value"] for ov in store.get_overrides(job_id)
+                       if int(ov["row_idx"]) == row_idx}
+            masked = withheld_override_fields(base, row_ovs)     # values that are never served
+            base.update({f: v for f, v in row_ovs.items() if f not in masked})
+            for field, value in recalculate_after_correction(base, {"BarSize": payload.new_value}).items():
+                store.upsert_override(job_id=job_id, row_idx=row_idx, field=field,
+                                      old_value=str(df.iloc[row_idx].get(field, "")), new_value=value,
+                                      feed_to_gold=False, note="recalculated from corrected bar size")
         return {
             "ok": True,
             "job_id": job_id,
@@ -3428,15 +3444,22 @@ def create_app(
         # Apply overrides, except stale derived values of a withheld row (judged
         # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
-        from .derived_recalc import withheld_override_fields
+        from .derived_recalc import geometry_edited, with_geometry_edit_token, withheld_override_fields
         row_ovs: Dict[Any, Dict[str, Any]] = {}
         for ov in overrides:
             row_ovs.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
         masked = {i: withheld_override_fields(r, row_ovs.get(i)) for i, r in df.fillna("").iterrows()}
+        edited = [i for i, r in df.fillna("").iterrows() if geometry_edited(r.to_dict(), row_ovs.get(i))]
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
             if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
+        if edited:
+            if "NeedsReviewReason" not in df.columns:
+                df["NeedsReviewReason"] = ""
+            df["NeedsReviewReason"] = df["NeedsReviewReason"].astype(object)
+            for i in edited:
+                df.at[i, "NeedsReviewReason"] = with_geometry_edit_token(df.at[i, "NeedsReviewReason"])
         from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
         restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
         _blank_restricted_cut_lengths(df, restricted)
@@ -3560,15 +3583,22 @@ def create_app(
         # Apply overrides, except stale derived values of a withheld row (judged
         # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
-        from .derived_recalc import withheld_override_fields
+        from .derived_recalc import geometry_edited, with_geometry_edit_token, withheld_override_fields
         row_ovs: Dict[Any, Dict[str, Any]] = {}
         for ov in overrides:
             row_ovs.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
         masked = {i: withheld_override_fields(r, row_ovs.get(i)) for i, r in df.fillna("").iterrows()}
+        edited = [i for i, r in df.fillna("").iterrows() if geometry_edited(r.to_dict(), row_ovs.get(i))]
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
             if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
                 df.at[ridx, field] = new_val
+        if edited:
+            if "NeedsReviewReason" not in df.columns:
+                df["NeedsReviewReason"] = ""
+            df["NeedsReviewReason"] = df["NeedsReviewReason"].astype(object)
+            for i in edited:
+                df.at[i, "NeedsReviewReason"] = with_geometry_edit_token(df.at[i, "NeedsReviewReason"])
         from .derived_recalc import ESTIMATE_LABEL, fabrication_restricted
         restricted = [fabrication_restricted(r) for _, r in df.fillna("").iterrows()]
         _blank_restricted_cut_lengths(df, restricted)

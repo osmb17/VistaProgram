@@ -79,6 +79,8 @@ GEOMETRY_TOKENS: Dict[str, str] = {
     "quantity_not_on_view": "no quantity is printed for the row on this view; a cut list needs a count",
     "spacing_not_printed": "the count comes from a spacing that is not printed for this bar "
                            "(a default, or a bare inch value in a note)",
+    "geometry_edited_not_recalculated": "a reviewer changed a leg or the bend type; the cut length was "
+                                        "calculated for the old geometry and is not recalculated from the edit",
     "length_referent_unsupported": "the calculated length comes from a dimension that does not measure this bar "
                                    "(e.g. a plan width for a vertical, an embedment requirement as a length)",
 }
