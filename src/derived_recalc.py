@@ -238,7 +238,7 @@ ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
 # Since 2026-11-11 the one list lives in src/fabrication_gate.py (cage AND generic
 # withholding tokens); this name is kept for callers. Every constant above is in it
 # (tests/test_fabrication_gate.py checks).
-from .fabrication_gate import RESTRICTION_TOKENS as _GATE_TOKENS, restriction as _gate_restriction  # noqa: E402
+from .fabrication_gate import RESTRICTION_TOKENS as _GATE_TOKENS, restriction as _gate_restriction, tokens_of  # noqa: E402
 WITHHELD_CUT_LENGTH_TOKENS = tuple(sorted(_GATE_TOKENS))
 
 
@@ -271,7 +271,7 @@ def fabrication_restricted(row: Dict[str, Any]) -> bool:
     return _cut_length_withheld(row)
 
 
-def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
+def withheld_override_fields(row: Dict[str, Any], overrides: Optional[Dict[str, Any]] = None) -> frozenset:
     """Derived fields whose STORED overrides must not be served for this row.
 
     `row` is the pipeline's own row (barlist.csv). Before PR #9 a Revise of a
@@ -280,21 +280,35 @@ def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
     drops these fields so a stale value is never fabricated from. Nothing in
     the database is changed.
 
-    Safe because every field here is in the API's DERIVED_FIELDS: a person can
-    never set one, so no human resolution is hidden by this.
+    NeedsReviewReason when the row's stored reason override (``overrides``: that
+    row's {field: new value}) drops a restriction token the pipeline wrote. The
+    gate reads the reason. Before the row editor refused the field (PATCH /rows),
+    an override could set it to "" and a held row's stored cut was served as
+    cut-ready; those override rows outlive the code change. A reason edit that
+    keeps every restriction (a customer revision appends its pending token) is
+    served as before.
+
+    The cut-length fields are in the API's DERIVED_FIELDS, which the row editor
+    refuses too, so no human resolution is hidden by this.
 
     DimB only on a straight row, where it is the bar length restated. On a bent
     row DimB is a drawn leg and is served as usual.
     """
+    always = set()
+    if overrides and "NeedsReviewReason" in overrides:
+        kept = set(tokens_of(overrides.get("NeedsReviewReason")))
+        pipeline_restrictions = set(tokens_of(_cell(row, "NeedsReviewReason"))) & _GATE_TOKENS
+        if not pipeline_restrictions <= kept:
+            always.add("NeedsReviewReason")
     if not _cut_length_withheld(row):
         if any(tok in _cell(row, "NeedsReviewReason") for tok in ("clearance_approved", "value_approved")):
             # Released by a reviewer approval (src/clearance_approval.py: an end clearance,
             # spiral finishing turns or rack-brace legs):
             # every length on the row is the engine's recalculation. A derived override
             # stored while the row was withheld must not replace it.
-            return frozenset(set(CUT_LENGTH_FIELDS) | {"DimB"})
-        return frozenset()
-    fields = set(FABRICATION_FIELDS)            # the estimate is still served
+            return frozenset(set(CUT_LENGTH_FIELDS) | {"DimB"} | always)
+        return frozenset(always)
+    fields = set(FABRICATION_FIELDS) | always   # the estimate is still served
     if _is_straight(row):
         fields.add("DimB")
     return frozenset(fields)

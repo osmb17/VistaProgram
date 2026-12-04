@@ -231,9 +231,10 @@ _LENGTH_WORDS_AFTER = re.compile(r"\s*(?:long|lg\b|length|bars?\b|dia\b|diameter
 _ZONE_WORDS_BEFORE = re.compile(r"\b(?:within|top|bottom|first|last)\s*$", re.IGNORECASE)
 
 
-def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optional[str]:
+def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any], marked_only: bool = False) -> Optional[str]:
     """
     Recover spacing text when `spacing` is missing in structured fields.
+    With ``marked_only``, only a value written as a spacing ("@ 6", '6" O.C.') counts.
 
     Why this exists:
     - Some LLM outputs place spacing only in notes/description/evidence text.
@@ -289,6 +290,8 @@ def _recover_spacing_text_from_callout(rebar_callout: Dict[str, Any]) -> Optiona
         # says otherwise: '66" LONG' is a bar length and 'WITHIN TOP 5"' is a
         # zone depth (UCSB pole base). Leave spacing blank rather than guess.
         explicit_spacing = "@" in m.group(0) or re.search(r"o\.?c", m.group(0))
+        if marked_only and not explicit_spacing:
+            continue
         if not explicit_spacing and (
             _LENGTH_WORDS_AFTER.match(context_after)
             or _ZONE_WORDS_BEFORE.search(context_before)
@@ -1667,9 +1670,56 @@ def generate_bar_list_entry(
     entry = _open_unsupported_lengths(entry, callout, dimensions, symbolic)
     entry = _check_length_referent(entry, callout, dimensions)
     entry = _check_tie_zone_count(entry, callout)
+    entry = _check_count_spacing_printed(entry, callout)
     entry = _check_bend_and_tie_geometry(entry, callout, dimensions,
                                          f"{structure_label or ''} {structure_ref or ''}")
     return _withhold_markup_evidence(entry, callout)
+
+
+# A count calculated from a spacing is only as good as the spacing. When Vision
+# read no spacing for a grid callout, the calculator falls back to the callout
+# text, then to a 12" default (legacy). A spacing written as one ("@ 6", '6" O.C.')
+# is evidence; a bare inch value in the reader's note ('a minimum of 6" above the
+# joint', standard-plan upload 2026-12-03) or the default is not. The count stays
+# visible as an estimate, but the row is not cut-ready.
+SPACING_NOT_PRINTED_TOKEN = "spacing_not_printed"
+
+
+def _count_spacing_basis(callout: Dict[str, Any]) -> Optional[str]:
+    """Where a grid count's spacing comes from: "read", "marked_text", "unmarked_text",
+    "default", or None when the count does not come from a spacing."""
+    if callout.get("parametric_plan"):
+        return None
+    if str(callout.get("bar_type") or "grid").strip().lower() != "grid":
+        return None
+    try:
+        if int(callout.get("quantity") or 0) > 0:
+            return None
+    except (TypeError, ValueError):
+        pass
+    direct = callout.get("spacing")
+    if direct is not None and str(direct).strip().lower() not in {"", "none", "null"}:
+        return "read"
+    used = _recover_spacing_text_from_callout(callout)    # what the calculator counts with
+    if used and used == _recover_spacing_text_from_callout(callout, marked_only=True):
+        return "marked_text"
+    if used:
+        return "unmarked_text"
+    return "default"
+
+
+def _check_count_spacing_printed(entry: Dict[str, Any], callout: Dict[str, Any]) -> Dict[str, Any]:
+    basis = _count_spacing_basis(callout)
+    if basis not in ("unmarked_text", "default"):
+        return entry
+    for bar in entry.get("bars") or []:
+        if bar.get("classic_engine_row") or bar.get("quantity") in (None, "", 0):
+            continue
+        _flag(bar, SPACING_NOT_PRINTED_TOKEN)
+        prov = bar.setdefault("field_provenance", {}).setdefault("quantity", {})
+        prov["spacing_basis"] = basis
+        prov["spacing_used"] = bar.get("spacing")
+    return entry
 
 
 # Handwriting on the sheet (an estimator's takeoff, shop or field notes) is

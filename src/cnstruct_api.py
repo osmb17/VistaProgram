@@ -157,6 +157,13 @@ DERIVED_FIELDS = (
 # Everything the calculator derives from that length is settled by
 # derived_recalc.derived_after_revision, never typed in by hand.
 REVISABLE_FIELDS = REVIEWABLE_FIELDS + ("Length",)
+# The in-place row editor (PATCH /rows/{idx}) saves what the screen's edit form
+# offers (the source fields plus the bend type and legs) and NeedsReview, the
+# per-row acknowledge (the gate never reads it). Anything else (the review
+# reason, a cut length, the shape) is refused: an override of NeedsReviewReason
+# used to clear a fabrication hold, and a stored cut length was served as if the
+# engine had computed it.
+ROW_EDIT_FIELDS = REVIEWABLE_FIELDS + ("BendChartType", "DimA", "DimB", "DimC", "DimG", "NeedsReview")
 
 # fpdf's core fonts are latin-1 only: one em dash in any cell (the title, or an
 # engine row's "Circular cage — rings") failed the whole PDF export with a 500.
@@ -2784,7 +2791,7 @@ def create_app(
             r["_evidence"] = row_evidence(dict(r))
             r["_original"] = orig_map.get(i, {})
             if i in ov_map:
-                masked = withheld_override_fields(r)
+                masked = withheld_override_fields(r, ov_map[i])
                 r.update({f: v for f, v in ov_map[i].items() if f not in masked})
                 r["_overridden"] = True
             else:
@@ -2982,6 +2989,10 @@ def create_app(
         row = store.get_job(job_id)
         if not row:
             raise HTTPException(status_code=404, detail="Job not found")
+        if payload.field not in ROW_EDIT_FIELDS:
+            raise HTTPException(status_code=400, detail=(
+                f"{payload.field!r} cannot be edited here. Editable: {', '.join(ROW_EDIT_FIELDS)}. "
+                "A length change is a revision (Review > Revise); a fabrication hold is resolved at its source."))
         # Read current value
         try:
             df = _load_barlist(row)
@@ -3418,7 +3429,10 @@ def create_app(
         # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
         from .derived_recalc import withheld_override_fields
-        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
+        row_ovs: Dict[Any, Dict[str, Any]] = {}
+        for ov in overrides:
+            row_ovs.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
+        masked = {i: withheld_override_fields(r, row_ovs.get(i)) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
             if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
@@ -3547,7 +3561,10 @@ def create_app(
         # on the pipeline's own row, before any override is merged).
         overrides = store.get_overrides(job_id)
         from .derived_recalc import withheld_override_fields
-        masked = {i: withheld_override_fields(r) for i, r in df.fillna("").iterrows()}
+        row_ovs: Dict[Any, Dict[str, Any]] = {}
+        for ov in overrides:
+            row_ovs.setdefault(ov["row_idx"], {})[ov["field"]] = ov["new_value"]
+        masked = {i: withheld_override_fields(r, row_ovs.get(i)) for i, r in df.fillna("").iterrows()}
         for ov in overrides:
             ridx, field, new_val = ov["row_idx"], ov["field"], ov["new_value"]
             if field in df.columns and ridx < len(df) and field not in masked.get(ridx, ()):
