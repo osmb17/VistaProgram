@@ -60,6 +60,13 @@ SHAPE_TOKENS: Dict[str, str] = {
     "tie_end_treatment_in_note": "the tie's ends are governed by a note that was not applied",
     "transverse_unresolved": "the cage's tie note is unreadable or contradictory",
     "family_not_modelled": "a second bar family the engine does not split",
+    # The read could not tell the shape (shape_type "unknown") and no leg is drawn: the
+    # straight cut is the calculator's assumption (structure dimension - clearance), not a
+    # bar on the drawing (owner ruling 2026-12-03, standard-plan curb bars released at 2'-5").
+    "shape_and_length_not_drawn": "the read could not tell the bar's shape and no bar dimension is drawn; "
+                                  "the straight length is an assumption",
+    "shape_not_drawn_straight_assumed": "the read could not tell the bar's shape and no leg is drawn; "
+                                        "straight is an assumption",
 }
 # 3. Missing or unsupported geometry
 GEOMETRY_TOKENS: Dict[str, str] = {
@@ -70,6 +77,10 @@ GEOMETRY_TOKENS: Dict[str, str] = {
     "symbolic_length_unresolved": "the length is a symbol that was not resolved",
     "run_length_not_on_view": "the dimension the bar runs along is not on this view",
     "quantity_not_on_view": "no quantity is printed for the row on this view; a cut list needs a count",
+    "spacing_not_printed": "the count comes from a spacing that is not printed for this bar "
+                           "(a default, or a bare inch value in a note)",
+    "geometry_edited_not_recalculated": "a reviewer changed a leg or the bend type; the cut length was "
+                                        "calculated for the old geometry and is not recalculated from the edit",
     "length_referent_unsupported": "the calculated length comes from a dimension that does not measure this bar "
                                    "(e.g. a plan width for a vertical, an embedment requirement as a length)",
 }

@@ -238,7 +238,7 @@ ENGINEERING_CONFLICT_TOKEN = "engineering_conflict"
 # Since 2026-11-11 the one list lives in src/fabrication_gate.py (cage AND generic
 # withholding tokens); this name is kept for callers. Every constant above is in it
 # (tests/test_fabrication_gate.py checks).
-from .fabrication_gate import RESTRICTION_TOKENS as _GATE_TOKENS, restriction as _gate_restriction  # noqa: E402
+from .fabrication_gate import RESTRICTION_TOKENS as _GATE_TOKENS, restriction as _gate_restriction, tokens_of  # noqa: E402
 WITHHELD_CUT_LENGTH_TOKENS = tuple(sorted(_GATE_TOKENS))
 
 
@@ -271,7 +271,7 @@ def fabrication_restricted(row: Dict[str, Any]) -> bool:
     return _cut_length_withheld(row)
 
 
-def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
+def withheld_override_fields(row: Dict[str, Any], overrides: Optional[Dict[str, Any]] = None) -> frozenset:
     """Derived fields whose STORED overrides must not be served for this row.
 
     `row` is the pipeline's own row (barlist.csv). Before PR #9 a Revise of a
@@ -280,24 +280,97 @@ def withheld_override_fields(row: Dict[str, Any]) -> frozenset:
     drops these fields so a stale value is never fabricated from. Nothing in
     the database is changed.
 
-    Safe because every field here is in the API's DERIVED_FIELDS: a person can
-    never set one, so no human resolution is hidden by this.
+    NeedsReviewReason when the row's stored reason override (``overrides``: that
+    row's {field: new value}) drops a restriction token the pipeline wrote. The
+    gate reads the reason. Before the row editor refused the field (PATCH /rows),
+    an override could set it to "" and a held row's stored cut was served as
+    cut-ready; those override rows outlive the code change. A reason edit that
+    keeps every restriction (a customer revision appends its pending token) is
+    served as before.
+
+    The cut-length fields are in the API's DERIVED_FIELDS, which the row editor
+    refuses too, so no human resolution is hidden by this.
 
     DimB only on a straight row, where it is the bar length restated. On a bent
     row DimB is a drawn leg and is served as usual.
     """
+    always = set()
+    if overrides and "NeedsReviewReason" in overrides:
+        kept = set(tokens_of(overrides.get("NeedsReviewReason")))
+        pipeline_restrictions = set(tokens_of(_cell(row, "NeedsReviewReason"))) & _GATE_TOKENS
+        if not pipeline_restrictions <= kept:
+            always.add("NeedsReviewReason")
     if not _cut_length_withheld(row):
         if any(tok in _cell(row, "NeedsReviewReason") for tok in ("clearance_approved", "value_approved")):
             # Released by a reviewer approval (src/clearance_approval.py: an end clearance,
             # spiral finishing turns or rack-brace legs):
             # every length on the row is the engine's recalculation. A derived override
             # stored while the row was withheld must not replace it.
-            return frozenset(set(CUT_LENGTH_FIELDS) | {"DimB"})
-        return frozenset()
-    fields = set(FABRICATION_FIELDS)            # the estimate is still served
+            return frozenset(set(CUT_LENGTH_FIELDS) | {"DimB"} | always)
+        return frozenset(always)
+    fields = set(FABRICATION_FIELDS) | always   # the estimate is still served
     if _is_straight(row):
         fields.add("DimB")
     return frozenset(fields)
+
+
+# Inputs the cut length is calculated from that the row editor can change and
+# nothing recalculates (BarSize is recalculated: recalculate_after_correction).
+GEOMETRY_EDIT_FIELDS = ("DimA", "DimB", "DimC", "DimG", "BendChartType")
+GEOMETRY_EDITED_TOKEN = "geometry_edited_not_recalculated"
+
+
+_STRAIGHT_CHART = {"", "0", "0.0", "str", "straight"}
+
+
+def _same_value(field: str, a: Any, b: Any) -> bool:
+    """Same geometry, however it is written: a leg compares by length ("10ft 0in" =
+    "10-0"), the bend type by number, with every straight spelling equal."""
+    sa, sb = _cell({"v": a}, "v").lower(), _cell({"v": b}, "v").lower()
+    if sa == sb:
+        return True
+    if field == "BendChartType":
+        if sa in _STRAIGHT_CHART and sb in _STRAIGHT_CHART:
+            return True
+    elif field.startswith("Dim"):
+        ia, ib = _length_text_to_inches(sa), _length_text_to_inches(sb)
+        if ia is not None and ib is not None:
+            return abs(ia - ib) < 1e-6
+    try:
+        return float(sa) == float(sb)          # "2" vs "2.0" from a CSV round trip
+    except ValueError:
+        return False
+
+
+def _approved(row: Dict[str, Any]) -> bool:
+    return any(tok in _cell(row, "NeedsReviewReason") for tok in ("clearance_approved", "value_approved"))
+
+
+def geometry_edited(row: Dict[str, Any], overrides: Optional[Dict[str, Any]]) -> bool:
+    """True when a stored override changes a leg or the bend type of the pipeline's
+    row (``row``), or the size of an approved row (whose lengths are the engine's
+    recalculation for the approved size; a derived override is never served there).
+    The row's cut was calculated for the old geometry, so it must not be served as a
+    fabrication cut: the caller adds GEOMETRY_EDITED_TOKEN to the served reason and
+    the gate withholds the cut (the estimate stays)."""
+    ovs = overrides or {}
+    fields = GEOMETRY_EDIT_FIELDS + (("BarSize",) if _approved(row) else ())
+    for f in fields:
+        if f not in ovs or _same_value(f, ovs[f], row.get(f, "")):
+            continue
+        if f == "DimB" and _is_straight({**row, **ovs}):
+            # On a straight bar DimB restates the length. Blank, or equal to the cut
+            # served with it (a revision writes the pair), it describes the same bar.
+            cut = ovs.get("CutLengthFinal", row.get("CutLengthFinal", ""))
+            if not _cell(ovs, "DimB") or _same_value("DimB", ovs["DimB"], cut):
+                continue
+        return True
+    return False
+
+
+def with_geometry_edit_token(reason: Any) -> str:
+    text = _cell({"v": reason}, "v")
+    return text if GEOMETRY_EDITED_TOKEN in text else f"{text} {GEOMETRY_EDITED_TOKEN}".strip()
 
 
 def derived_after_revision(
