@@ -2278,6 +2278,20 @@ def _check_length_referent(entry: Dict[str, Any], callout: Dict[str, Any],
                          f"{bar.get('length')} is the plan {used[0]} {dims.get(used[0])} less clearance, a "
                          f"cross-section size, and the callout does not state the bar's length or end condition",
                          calculated_from=used[0], runs_along=height_key, runs_along_value=dims.get(height_key))
+            continue
+        # The same cut when the read filed the member's height under the OTHER plan key and its
+        # second plan side under thickness (GPT-5.1 r3, G07: length 5-3, width 2-6, thickness
+        # 2-6): "height" less clearance then equals the run, yet the structure measures a
+        # different length the vertical may run along. Which one it runs along is not established.
+        other = next(((k, v) for k, v in plan if used and k != used[0] and v > 0
+                      and abs(v - STANDARD_CLEARANCE - run) >= 0.51), None)
+        if used and other:
+            _open_length(bar, LENGTH_REFERENT_TOKEN,
+                         f"a vertical bar runs along the member; the calculated {bar.get('length')} is the plan "
+                         f"{used[0]} {dims.get(used[0])} less clearance, a cross-section size, while the "
+                         f"structure also measures {dims.get(other[0])} ({other[0]}); which dimension the bar "
+                         f"runs along and how it ends are not stated",
+                         calculated_from=used[0], runs_along=other[0], runs_along_value=dims.get(other[0]))
     return entry
 
 

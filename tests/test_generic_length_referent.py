@@ -260,3 +260,23 @@ def test_token_is_registered_in_the_fabrication_gate_once_it_exists():
     "missing_or_unsupported_geometry"; until then this test is skipped."""
     gate = pytest.importorskip("src.fabrication_gate")
     assert LENGTH_REFERENT_TOKEN in gate.RESTRICTION_TOKENS
+
+
+# ── the same release with the pier's dims filed differently (2026-11-14) ─────
+# GPT-5.1 r3 read G07 as length 5-3 (the height), width 2-6, thickness 2-6 (the second plan
+# side). The rule took "thickness" for the height: 2-6 less clearance = the 2-0 run, so the
+# 12 #6 verticals were released at 2'-0" whenever this read reached the generic calculator
+# (e.g. its cage schema read failed). Recorded replay of that read, branch before this fix.
+
+def test_a_vertical_cut_from_a_plan_side_is_open_when_the_height_is_filed_as_length():
+    gpt_r3 = {"length": "5-3", "width": "2-6", "thickness": "2-6", "footing_extension": None}
+    (bar,) = _bars(_callout(), gpt_r3)
+    assert bar["length"] == "" and LENGTH_REFERENT_TOKEN in bar["evidence_review_tokens"]   # before: "2-0"
+    prov = bar["field_provenance"]["length"]
+    assert prov["unused_calculation"] == "2-0" and prov["calculated_from"] == "width"
+    assert prov["runs_along"] == "length" and prov["runs_along_value"] == "5-3"
+
+
+def test_a_vertical_in_a_block_as_tall_as_it_is_wide_keeps_its_length():
+    (bar,) = _bars(_callout(), {"length": "2-6", "width": "2-6", "thickness": "2-6"})
+    assert bar["length"] == "2-0" and not bar.get("evidence_review_tokens")

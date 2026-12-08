@@ -974,6 +974,11 @@ def apply_parametric_solvers(
                 # (0.4) that solvers deliberately score below MID_CONF — see
                 # best_label_match's docstring.
                 hint = best_label_match(structure_label, min_confidence=0.35)
+                # The label says "a cage"; the drawn section says which one (src/cage_section_shape.py).
+                from .cage_section_shape import cage_schema_route, route_changed_by_drawing
+                cage_route = cage_schema_route(struct, hint[0] if hint else None)
+                if cage_route:
+                    hint = (cage_route["plan"], hint[1] if hint else 0.0)
                 archetype = archetype_for_plan(hint[0]) if hint else None
                 if hint and archetype:
                     px = param_extractor(struct, archetype)
@@ -987,6 +992,8 @@ def apply_parametric_solvers(
                             "conflicts": px.get("conflicts") or [],
                             "needs_review": bool(px.get("needs_review")),
                         }
+                        if route_changed_by_drawing(cage_route):
+                            struct["param_extraction"]["route"] = cage_route
                         # Slab bridge (Classic Slab on Grade): record where each input
                         # came from (drawing / company default / unresolved) and carry
                         # its review items onto the struct and any engine rows.
@@ -1463,14 +1470,13 @@ def prefetch_cage_params(extracted_data: Optional[Dict[str, Any]], page_map: Opt
         return out
     try:
         from .parametric_plans import best_label_match
-        from .param_solver_bridge import archetype_for_plan
+        from .cage_section_shape import cage_schema_route, route_changed_by_drawing
     except ImportError:
         return out
     hints: List[str] = []
     if page_map:
         hints.append(str(page_map.get("page_type") or ""))
         hints.extend(str(x) for x in (page_map.get("cross_refs") or []))
-    cage_plans = set(_CAGE_ARCHETYPE_PLANS.values())
     structures = []
     for s in out["structures"]:
         if not isinstance(s, dict) or isinstance(s.get("cage_params"), dict) or s.get("view_of"):
@@ -1485,18 +1491,22 @@ def prefetch_cage_params(extracted_data: Optional[Dict[str, Any]], page_map: Opt
             structures.append(s)
             continue
         hint = best_label_match(label, min_confidence=0.35)
-        archetype = archetype_for_plan(hint[0]) if hint else None
-        if not hint or hint[0] not in cage_plans or not archetype:
+        # The label says "a cage"; the drawn section says which one (src/cage_section_shape.py).
+        route = cage_schema_route(s, hint[0] if hint else None)
+        if not route:
             structures.append(s)
             continue
+        archetype = route["archetype"]
         px = param_extractor(s, archetype)
         if not (px and isinstance(px.get("params"), dict)):
             structures.append(s)
             continue
         s = dict(s)
         s["cage_params"] = {**px["params"], "archetype": archetype}
-        s["cage_params_source"] = {"from": "schema_param_extraction", "plan_hint": hint[0],
+        s["cage_params_source"] = {"from": "schema_param_extraction", "plan_hint": route["plan"],
                                    "problems": px.get("problems") or [], "conflicts": px.get("conflicts") or []}
+        if route_changed_by_drawing(route):
+            s["cage_params_source"]["route"] = route
         structures.append(s)
     out["structures"] = structures
     return out
