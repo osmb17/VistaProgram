@@ -1304,6 +1304,60 @@ def solve_circular_cage(dims: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Template card: a refused circular cage handed to the Classic form
+# ---------------------------------------------------------------------------
+
+TEMPLATE_NAME = "Circular Cage"
+CARD_MIN_REQUIRED = 3   # of the 5 REQUIRED_FIELDS; fewer = too little read to be worth a form
+
+
+def template_card(dims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Pre-fill for the Classic Circular Cage form when the engine refused a cage.
+
+    Carries only values the read supplied, each with its provenance class; a
+    missing required field is left blank and listed, never defaulted, and a
+    dimension in authority CONFLICT is left blank with its candidates named.
+    The card is a review aid: it produces no rows and is never approval-ready.
+    Returns None when fewer than CARD_MIN_REQUIRED required facts were read.
+    """
+    from src.dimension_authority import CONFLICT, apply_authority
+    dims = dict(dims or {})
+    prov_in = dict(dims.pop("_provenance", None) or {})
+    evidence = dict(dims.pop("_evidence", None) or {})
+    try:
+        dims, authority = apply_authority(dims, DIMENSION_FIELDS, ())
+    except ValueError:
+        return None
+    conflicts = {f: r for f, r in authority.items() if r.get("resolution") == CONFLICT}
+
+    def _present(f: str) -> bool:
+        if f == "vert_count":   # the form derives the count from a spacing
+            return any(dims.get(k) not in (None, "") for k in ("vert_count", "vert_spacing_in"))
+        return dims.get(f) not in (None, "")
+
+    missing = [f for f in REQUIRED_FIELDS if not _present(f)]
+    if len(REQUIRED_FIELDS) - len(missing) < CARD_MIN_REQUIRED:
+        return None
+    fields: Dict[str, Dict[str, Any]] = {}
+    for f in (*TEMPLATE_FIELDS, "vert_spacing_in"):
+        if f in conflicts:
+            fields[f] = {"value": None, "class": UNRESOLVED, "evidence": evidence.get(f),
+                         "conflict": [c.get("value") for c in conflicts[f].get("candidates") or []]}
+        elif dims.get(f) not in (None, ""):
+            cls = str(prov_in.get(f) or OBSERVED).upper()
+            fields[f] = {"value": dims[f], "class": cls if cls in PROVENANCE_CLASSES else OBSERVED,
+                         "evidence": evidence.get(f)}
+    return {
+        "template": TEMPLATE_NAME,
+        "fields": fields,
+        "missing_required": missing,
+        "conflicts": sorted(conflicts),
+        "fabrication_rows": 0,
+        "approval_ready": False,
+    }
+
+
+# ---------------------------------------------------------------------------
 # StandardPlanSolver
 # ---------------------------------------------------------------------------
 

@@ -463,6 +463,7 @@ def _engine_review_summary(job: Dict[str, Any]) -> List[Dict[str, Any]]:
         "extracted_values": extracted_values(it),
         "withheld_rows": len(it.get("withheld_callouts") or []) + len(it.get("cross_pass_rows") or []),
         "cross_pass_conflict": bool(it.get("cross_pass_conflict")),
+        "template_card": it.get("template_card"),
         "fabrication_rows": 0, "approval_ready": False,
     } for it in unique_items(_load_engine_review(job))]
 
