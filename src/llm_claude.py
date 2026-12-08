@@ -307,6 +307,22 @@ def model_request_kwargs(model: Optional[str], max_tokens: int) -> Dict[str, Any
     return {"max_tokens": int(max_tokens), **sampling_kwargs(model)}
 
 
+def thinking_kwargs(model: Optional[str]) -> Dict[str, Any]:
+    """Ask Opus/Sonnet 5.x extraction calls to return a summary of their thinking.
+
+    These models always think; by default the API returns the thinking text empty.
+    display "summarized" changes only what comes back (billing and the answer are the
+    same), so the summary can be saved as calls/<slug>/thinking.txt for review.
+    VISTA_THINKING_SUMMARY=0 turns it off. Not part of the exact-cache key.
+    """
+    m = str(model or "").strip().lower()
+    if os.getenv("VISTA_THINKING_SUMMARY", "1").strip() == "0":
+        return {}
+    if m.startswith(("claude-opus-5", "claude-sonnet-5")):
+        return {"thinking": {"type": "adaptive", "display": "summarized"}}
+    return {}
+
+
 def _try_repair_with_instructor(client: anthropic.Anthropic, bad_text: str, model: str, context: str) -> Optional[Dict[str, Any]]:
     """
     Last-resort JSON repair using instructor + Anthropic.
@@ -767,6 +783,7 @@ class ClaudeExtractor:
                     # What was actually sent (Opus 5.x adds thinking headroom + effort).
                     "sent_max_tokens": model_request_kwargs(self.model, max_tokens)["max_tokens"],
                     "effort": (model_request_kwargs(self.model, max_tokens).get("output_config") or {}).get("effort"),
+                    "thinking_display": (thinking_kwargs(self.model).get("thinking") or {}).get("display"),
                     # Size of the PIL image passed in by the caller.
                     "source_image_size": {"w": image.size[0], "h": image.size[1]},
                     "coordinate_frame": encoded_frame.to_dict(),
@@ -932,6 +949,9 @@ class ClaudeExtractor:
         txt = _clean_json_text(str(invoked.get("text") or ""))
         logger.debug(f"{context}: model returned {len(txt)} chars")
         self._write_debug_file(f"calls/{slug}/response_raw.txt", txt)
+        if invoked.get("thinking"):
+            # Summary of the model's reasoning (never the raw chain of thought); review only.
+            self._write_debug_file(f"calls/{slug}/thinking.txt", str(invoked["thinking"]))
 
         # Pre-process: escape unescaped inch symbols before first parse attempt.
         # The LLM sometimes writes  1'-1" / 17  inside a JSON string, which
@@ -1117,6 +1137,7 @@ class ClaudeExtractor:
                     model=self.model,
                     messages=message_payload,
                     **model_request_kwargs(self.model, max_tokens),
+                    **thinking_kwargs(self.model),
                 )
                 break
             except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError) as e:
@@ -1236,14 +1257,19 @@ class ClaudeExtractor:
             logger.error("%s: Claude response missing after retries: %s", context, last_err)
             return None
 
-        text_parts = []
+        text_parts, thinking_parts = [], []
         for block in resp.content:
             text = getattr(block, "text", None)
             if isinstance(text, str) and text:
                 text_parts.append(text)
+            if getattr(block, "type", None) == "thinking":
+                summary = getattr(block, "thinking", None)
+                if isinstance(summary, str) and summary.strip():
+                    thinking_parts.append(summary.strip())
         usage = getattr(resp, "usage", None)
         return {
             "text": "".join(text_parts),
+            "thinking": "\n\n".join(thinking_parts),
             "input_tokens": int(getattr(usage, "input_tokens", 0) or 0) if usage else 0,
             "output_tokens": int(getattr(usage, "output_tokens", 0) or 0) if usage else 0,
             "stop_reason": getattr(resp, "stop_reason", None),
