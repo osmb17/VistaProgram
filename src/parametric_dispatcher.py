@@ -459,7 +459,8 @@ def _cage_refusal_reason(plan_code: str, solver_dims: Dict[str, Any]) -> Optiona
 
 
 def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: str,
-                   problems: Optional[List[str]] = None) -> None:
+                   problems: Optional[List[str]] = None,
+                   solver_dims: Optional[Dict[str, Any]] = None) -> None:
     """
     Keep a cage whose inputs may not drive fabrication OUT of the barlist.
     (Also used since 2026-10-23 for slab/pad structures the slab bridge cannot
@@ -493,6 +494,11 @@ def _withhold_cage(struct: Dict[str, Any], plan_code: str, status: str, reason: 
         "fabrication_rows": 0,
         "approval_ready": False,
     }
+    if plan_code == "CAGE_DRILLED_PIER" and solver_dims:
+        from .cage_engine import template_card
+        card = template_card(solver_dims)
+        if card is not None:
+            struct["engine_refusal"]["template_card"] = card
     if isinstance(struct.get("cage_params_extraction"), dict):
         struct["cage_params_extraction"]["solver_refused"] = reason
         struct["cage_params_extraction"]["status"] = status
@@ -1048,7 +1054,8 @@ def apply_parametric_solvers(
 
         if cage_plan and cage_blocking:
             _withhold_cage(struct, cage_plan, INPUT_BLOCKED,
-                           "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking + cage_unverified)
+                           "cage input checks failed: " + "; ".join(cage_blocking), cage_blocking + cage_unverified,
+                           solver_dims)
             out_structures.append(struct)
             continue
 
@@ -1128,7 +1135,7 @@ def apply_parametric_solvers(
                     # A reading set aside as "not a cage extent" explains a missing extent.
                     not_extents = [r["why"] for r in (struct.get("cage_params_extraction") or {}).get(
                         "dimension_referents") or [] if r.get("status") == "withdrawn"]
-                    _withhold_cage(struct, cage_plan, ENGINE_REFUSED, reason, not_extents)
+                    _withhold_cage(struct, cage_plan, ENGINE_REFUSED, reason, not_extents, solver_dims)
             out_structures.append(struct)
             continue
 
