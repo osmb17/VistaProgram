@@ -71,6 +71,7 @@ SHAPE_TOKENS: Dict[str, str] = {
 # 3. Missing or unsupported geometry
 GEOMETRY_TOKENS: Dict[str, str] = {
     "shop_default_not_on_drawing": "the row exists only because of a shop default",
+    "engine_refused": "the engine refused the structure: the row lists what was read, never a cut",
     "ring_lap_unconfirmed": "the ring lap is a placeholder, not on the drawing",
     "shop_rule_unconfirmed": "the row is built under a shop rule the estimator has not confirmed in writing",
     "tie_length_inconsistent_with_section": "the tie length does not fit the section it wraps",

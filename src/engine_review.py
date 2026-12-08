@@ -266,3 +266,124 @@ def describe(items: List[Dict[str, Any]], has_bars: bool = False) -> str:
             + ". Approval: not approval-ready.")
     parts.append("Details: engine_review.csv / engine_review.json.")
     return " ".join(parts)
+
+
+
+# ── held rows for refused structures (2026-12-02) ─────────────────────────────
+# A structure the engine refused used to give the estimator NOTHING. Now every bar family
+# whose size was read becomes a held row: size, a printed count or none, shape and spacing as
+# read, never a cut length, restricted by ``engine_refused`` with the refusal as the question.
+
+REFUSAL_HELD_TOKEN = "engine_refused"
+_NO_ROWS_STATUSES = {"REINFORCEMENT_NOT_SHOWN", "TRANSVERSE_WITHHELD"}   # an absence / already partly listed
+_CUT_FIELDS = ("length", "cut_length", "cut_length_raw", "cut_length_final", "estimated_cut_length",
+               "fabricator_cut_length")
+
+
+def _held_bar(size: str, qty: Any, shape: str, spacing: Any, location: str, evidence: str, reason: str) -> Dict[str, Any]:
+    bar = {"quantity": qty, "bar_size": size, "bar_type": "fixed_qty", "bar_mark": "auto",
+           "bar_shape": shape, "bend_type": shape, "spacing": spacing or None,
+           "location": location, "description": f"{location} (held: the engine refused this structure)".strip(),
+           "evidence_text": evidence, "hook_left": "none", "hook_right": "none",
+           "needs_review": True, "needs_review_reason": f"{REFUSAL_HELD_TOKEN}: {reason}"}
+    for f in _CUT_FIELDS:
+        bar[f] = None
+    return bar
+
+
+def _bars_from_callouts(item: Dict[str, Any], reason: str) -> List[Dict[str, Any]]:
+    from .rebar_calculator import _SIZED_RE, _is_non_rebar_hardware_callout
+    out = []
+    for c in item.get("withheld_callouts") or []:
+        size = str(c.get("bar_size") or "").replace(" ", "")
+        if not isinstance(c, dict) or not _SIZED_RE.fullmatch(size) or _is_non_rebar_hardware_callout(c):
+            continue
+        try:
+            qty = int(c["quantity"]) if str(c.get("quantity") or "").strip() else None
+        except (TypeError, ValueError):
+            qty = None
+        out.append(_held_bar(size, qty, str(c.get("shape_type") or c.get("bar_shape") or "straight"),
+                             c.get("spacing"), str(c.get("location") or ""),
+                             str(c.get("evidence_text") or c.get("verbatim") or ""), reason))
+    return out
+
+
+def _bars_from_cage_params(item: Dict[str, Any], reason: str) -> List[Dict[str, Any]]:
+    from .param_solver_bridge import _first_mat, _size_field, _stated_count
+    from .rebar_calculator import _SIZED_RE
+    cp = item.get("cage_params") if isinstance(item.get("cage_params"), dict) else {}
+    out = []
+    for key, shape, label in (("vertical_bars", "straight", "verticals"), ("longitudinal_bars", "straight", "longitudinals"),
+                              ("rings", "ring", "hoops / spiral"), ("ties", "closed_tie", "ties")):
+        fam = _first_mat(cp.get(key))
+        if not fam:
+            continue
+        size = str(_size_field(fam) or "").replace(" ", "")
+        if not _SIZED_RE.fullmatch(size):
+            continue
+        qty = _stated_count(fam) if key in ("vertical_bars", "longitudinal_bars") else None
+        verb = str(fam.get("verbatim") or "")
+        if key == "rings" and "SPIRAL" in verb.upper():
+            shape = "spiral"
+        out.append(_held_bar(size, qty, shape, fam.get("spacing"), label, verb, reason))
+    return out
+
+
+_TRANSVERSE_SHAPES = {"ring", "spiral", "closed_tie", "circular_hoop", "rectangular_hoop", "tie", "stirrup", "hoop"}
+
+
+def _family_key(page: Any, size: Any, shape: Any) -> tuple:
+    s = str(shape or "").strip().lower()
+    kind = "transverse" if s in _TRANSVERSE_SHAPES else "u_bar" if s == "u_bar" else "long"
+    try:
+        page = int(float(page))
+    except (TypeError, ValueError):
+        page = str(page or "")
+    return (page, str(size or "").replace(" ", "").upper(), kind)
+
+
+def add_refusal_held_rows(bars: List[Any], items: List[Dict[str, Any]], job_id: str) -> List[Any]:
+    """bars + one held row per bar family read on each refused structure that has no rows.
+
+    Sources: the reader's own callouts kept on the refusal, else the refused cage read.
+    Skipped: absence records, partly listed cages, structures that already have rows (any
+    pass), and families with no bar size read. Sets ``held_rows`` on each item it fills."""
+    from .bar_takeoff import convert_barlist_to_records
+    out = list(bars)
+
+    def g(b, k):
+        return b.get(k) if isinstance(b, dict) else getattr(b, k, None)
+
+    seen = {_family_key(g(b, "page_number"), g(b, "bar_size"), g(b, "bar_shape")) for b in out}
+    for it in items or []:
+        if it.get("status") in _NO_ROWS_STATUSES or it.get("withholds_bars", True) is False:
+            continue
+        page = it.get("page_number")
+        if any(same_structure(it, (getattr(b, "page_number", None) if not isinstance(b, dict) else b.get("page_number")),
+                              (getattr(b, "structure_ref", None) if not isinstance(b, dict) else b.get("structure_ref")),
+                              (getattr(b, "structure_label", None) if not isinstance(b, dict) else b.get("structure_label")))
+               for b in out):
+            continue
+        reason = str(it.get("reason") or it.get("status") or "refused").strip()
+        held = _bars_from_callouts(it, reason) or _bars_from_cage_params(it, reason)
+        # One held row per bar family per page: another pass (or another refused read of the
+        # same bars, e.g. a pile table and a plan read as "cages") may already list it.
+        # Families within ONE read are all kept (a slab's two #4 directions); only a family
+        # already listed by another pass or another refused read is dropped.
+        held = [b for b in held if _family_key(page, b["bar_size"], b["bar_shape"]) not in seen]
+        seen.update(_family_key(page, b["bar_size"], b["bar_shape"]) for b in held)
+        if not held:
+            continue
+        entry = {"structure_ref": it.get("structure_ref"), "structure_label": it.get("structure_label"), "bars": held}
+        recs = convert_barlist_to_records([entry], job_id, int(page or 1))
+        for r in recs:            # never a cut, whatever the converter derived
+            for f in ("length", "cut_length", "cut_length_raw", "cut_length_final", "estimated_cut_length",
+                      "fabricator_cut_length"):
+                if hasattr(r, f):
+                    setattr(r, f, None)
+            if REFUSAL_HELD_TOKEN not in (r.needs_review_reason or ""):
+                r.needs_review_reason = f"{REFUSAL_HELD_TOKEN}: {reason}" + (f" | {r.needs_review_reason}" if r.needs_review_reason else "")
+            r.needs_review = True
+        out.extend(recs)
+        it["held_rows"] = len(recs)
+    return out
