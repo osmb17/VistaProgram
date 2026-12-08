@@ -195,6 +195,24 @@ def test_xlsx_and_pdf_exports_blank_restricted_cut_lengths(client, tmp_out, tmp_
         assert "EST 5-6" in text and text.count("5-6") == 3   # restricted: estimate only; valid row: DimB + cut
 
 
+def test_xlsx_shop_sheet_prints_the_released_cut_and_only_a_held_rows_estimate(client, tmp_out, tmp_db):
+    """The "Vista Steel" sheet named EstCutLength / FabCutLength, columns the barlist
+    does not have, so it printed no length on any row. A released row prints its
+    cut as FabCutLength; a held row prints no cut, only its estimate."""
+    import pytest
+    openpyxl = pytest.importorskip("openpyxl")
+    jid = "CN_TEST_gate_shop"
+    released = _row(NeedsReviewReason="placeholder_bar_mark", BarSize="#4", CutLength="7-2", CutLengthRaw="7-2",
+                    CutLengthFinal="7-2", FabricatorCutLength="7-2", EstimatedCutLength="7-3")
+    _seed(tmp_out, tmp_db, jid, [_row(), released])
+    r = client.get(f"/api/v1/jobs/{jid}/export/xlsx")
+    assert r.status_code == 200
+    vs = list(openpyxl.load_workbook(io.BytesIO(r.content))["Vista Steel"].iter_rows(values_only=True))
+    held, ok = (dict(zip(vs[0], v)) for v in vs[1:3])
+    assert held["FabCutLength"] in ("", None) and held["EstCutLength"] == "5-6"
+    assert ok["FabCutLength"] == "7-2" and ok["EstCutLength"] in ("", None)
+
+
 # ── 2026-11-12 release blockers: cage payload, legacy HTML, #36's token ──────
 
 def _cage_records():

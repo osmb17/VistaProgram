@@ -3501,8 +3501,14 @@ def create_app(
             cell = ws2.cell(row=1, column=ci, value=col)
             cell.fill = header_fill
             cell.font = header_font
-        for ri, r in enumerate(df.fillna("").itertuples(index=False), 2):
-            row_dict = df.fillna("").iloc[ri - 2].to_dict()
+        # The shop headers EstCutLength / FabCutLength are not barlist columns, so
+        # they are filled here: FabCutLength is the released cut (already blank on
+        # a restricted row), EstCutLength is a restricted row's estimate only — the
+        # same rule as the PDF's EST column, so a released row shows one length.
+        for ri, (row_dict, held) in enumerate(zip(df.fillna("").to_dict("records"), restricted), 2):
+            row_dict = {**row_dict,
+                        "FabCutLength": row_dict.get("CutLengthFinal", ""),
+                        "EstCutLength": row_dict.get("EstimatedCutLength", "") if held else ""}
             for ci, col in enumerate(vista_cols, 1):
                 ws2.cell(row=ri, column=ci, value=row_dict.get(col, ""))
         ws2.freeze_panes = "A2"
