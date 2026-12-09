@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from .. import pro_auth
 from .pro_takeoff import ProJobs, send_to_pro, with_pro_status
 from .workflow import (ROLE_APPROVER, ROLE_EDITOR, Actor, FrontDeskError,
-                       FrontDeskStore)
+                       FrontDeskStore, NearMatch)
 
 PREFIX = "/api/v1/admin/frontdesk"
 
@@ -112,6 +112,18 @@ class RejectIn(BaseModel):
 
 class VersionIn(BaseModel):
     expected_version: int
+
+
+class JobIn(BaseModel):
+    customer: Optional[str] = Field(default=None, max_length=120)
+    project: str = Field(max_length=200)
+    job_number: str = Field(max_length=60)
+    confirm_near_match: bool = False
+
+
+class JobDoneIn(BaseModel):
+    ok: bool
+    failure: Optional[str] = Field(default=None, max_length=300)
 
 
 def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
@@ -223,6 +235,48 @@ def build_router(store: FrontDeskStore, pro: Optional["ProJobs"] = None,
     # ── Send to PRO Takeoff ─────────────────────────────────────────────
     def _link_view(link: Dict[str, Any]) -> Dict[str, Any]:
         return {**with_pro_status(link, pro), "requested_by_label": actor_label(link.get("requested_by"))}
+
+    # ── Open job (one job, one record) ───────────────────────────────────────
+    # The browser opens the job in Caltrans Structures between claim and
+    # finish (the two stores are on two servers). Nothing here edits the
+    # order, approves, rejects or replies.
+    def _job_view(link):
+        return {**link, "requested_by_label": actor_label(link.get("requested_by"))}
+
+    @r.get("/orders/{order_id}/job")
+    def get_job(order_id: str, request: Request):
+        actor_for(request)
+        link = call(store.job_link, order_id)
+        if link is None:
+            raise HTTPException(status_code=404, detail="This order has not opened a job.")
+        return {"link": _job_view(link)}
+
+    @r.post("/orders/{order_id}/job")
+    def open_job(order_id: str, body: JobIn, request: Request):
+        """Claim this order's job. 409 ``near_match`` lists close jobs until
+        ``confirm_near_match``; a repeat returns the same link."""
+        actor = actor_for(request)
+        try:
+            res = store.claim_job(actor, order_id, customer=body.customer, project=body.project,
+                                  job_number=body.job_number, confirm_near_match=body.confirm_near_match)
+        except NearMatch as exc:
+            raise HTTPException(status_code=409, detail={"code": "near_match", "message": str(exc),
+                                                         "matches": exc.matches}) from None
+        except FrontDeskError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+        return {"link": _job_view(res["link"]), "existing": res["existing"], "job_existed": res["job_existed"]}
+
+    @r.post("/orders/{order_id}/job/done")
+    def finish_job(order_id: str, body: JobDoneIn, request: Request):
+        """Say whether the job roster was written in Caltrans Structures."""
+        actor = actor_for(request)
+        return {"link": _job_view(call(store.finish_job, actor, order_id, ok=body.ok, failure=body.failure))}
+
+    @r.get("/jobs/orders")
+    def job_orders(request: Request, project: str, job_number: str, customer: str = ""):
+        """Every order linked to one job (the reverse link)."""
+        actor_for(request)
+        return {"orders": [_job_view(x) for x in store.orders_for_job(customer, project, job_number)]}
 
     @r.get("/orders/{order_id}/pro-takeoffs")
     def pro_takeoffs(order_id: str, request: Request):
