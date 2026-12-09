@@ -233,3 +233,48 @@ def test_ingest_review_counts_extra_rows(tmp_path):
     summary = store.ingest_review("J1", orig, reviewed)
     assert summary["extra_reviewed_rows"] == 1
     assert summary["confirmations"] == 1
+
+
+# ── withheld cages (refusal / completion events) ─────────────────────────
+
+def _refusal(**over):
+    item = {
+        "job_id": "J1", "page_number": 3, "structure_ref": "Pier 1",
+        "status": "needs_input", "reason": "hoop size not stated",
+        "cage_params": {"vert_bar_size": {"verbatim": "#8", "authority": "CALLOUT",
+                                          "source_ref": "sec A"}},
+    }
+    item.update(over)
+    return item
+
+
+def test_refusal_is_banked_and_joined_with_completion(tmp_path):
+    store = TakeoffCaptureStore(tmp_path)
+    assert store.record_refusals("J1", [_refusal()]) == 1
+    key = next(e["row_key"] for e in store.events() if e["event"] == "refusal")
+
+    open_pairs = store.export_refusal_pairs()
+    assert open_pairs[0]["label"] == "open" and open_pairs[0]["inputs"] is None
+    assert open_pairs[0]["extracted"][0]["verbatim"] == "#8"
+
+    store.record_completion("J1", key, {"hoop_size": "#4"}, corrector="DR")
+    done = store.export_refusal_pairs()
+    assert done[0]["label"] == "completed" and done[0]["inputs"] == {"hoop_size": "#4"}
+
+
+def test_refusal_key_ignores_reason_text_and_duplicates_collapse(tmp_path):
+    store = TakeoffCaptureStore(tmp_path)
+    n = store.record_refusals("J1", [_refusal(), _refusal()])   # same cage, re-extracted
+    assert n == 1
+    store.record_refusals("J1", [_refusal(reason="reworded")])
+    keys = {e["row_key"] for e in store.events() if e["event"] == "refusal"}
+    assert len(keys) == 1                                        # reason is not identity
+
+
+def test_refusals_do_not_change_row_training_pairs(tmp_path):
+    store = TakeoffCaptureStore(tmp_path)
+    store.record_predictions("J1", [_row()])
+    store.record_refusals("J1", [_refusal()])
+    s = store.stats()
+    assert s["refusal"] == 1 and s["labeled_pairs"] == 0
+    assert store.export_training_pairs() == []
