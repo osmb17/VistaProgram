@@ -1007,6 +1007,9 @@ def run(pdf: Path, out_dir: Path, job_id: str,
             context={"out_dir": str(out_dir), "pdf": str(pdf)},
         )
         logger.info("Correction capture: banked %d predicted row(s) -> %s", _cap_n, _cap.bank_path)
+        _ref_n = _cap.record_refusals(job_id, engine_review)
+        if _ref_n:
+            logger.info("Correction capture: banked %d withheld cage(s)", _ref_n)
     except Exception as _cap_err:
         logger.warning("Correction capture failed (non-fatal): %s", _cap_err)
 

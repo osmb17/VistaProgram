@@ -115,6 +115,16 @@ def row_key(row: Dict[str, Any]) -> str:
     return hashlib.sha1(material.encode("utf-8")).hexdigest()
 
 
+def refusal_key(job_id: str, item: Dict[str, Any]) -> str:
+    """Stable identity for a withheld cage: job + page + structure + status.
+    The reason text is left out so a re-run with reworded text keeps the key."""
+    material = "\x1f".join(
+        [_canon(job_id), _canon(item.get("page_number")),
+         _canon(item.get("structure_ref")), _canon(item.get("status"))]
+    )
+    return hashlib.sha1(material.encode("utf-8")).hexdigest()
+
+
 def bar_record_to_capture_row(bar: Any) -> Dict[str, Any]:
     """
     Convert a BarRecord (src.schema) into the flat dict this store logs.
@@ -251,6 +261,55 @@ class TakeoffCaptureStore:
             }
         )
 
+    def record_refusals(self, job_id: str, items: Iterable[Dict[str, Any]]) -> int:
+        """
+        Log cages the engine WITHHELD (engine_review items). They produce no
+        barlist rows, so record_predictions never sees them; without this the
+        refused read, which is what a reviewer teaches most from, leaves no
+        trace. Returns events written.
+        """
+        from .engine_review import extracted_values, unique_items
+
+        n = 0
+        for item in unique_items(items):
+            self._append(
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "event": "refusal",
+                    "ts": datetime.now().isoformat(),
+                    "job_id": job_id,
+                    "row_key": refusal_key(job_id, item),
+                    "page_number": item.get("page_number"),
+                    "structure_ref": item.get("structure_ref"),
+                    "status": item.get("status"),
+                    "reason": item.get("reason"),
+                    "extracted": extracted_values(item),
+                }
+            )
+            n += 1
+        return n
+
+    def record_completion(
+        self,
+        job_id: str,
+        key: str,
+        inputs: Dict[str, Any],
+        *,
+        corrector: str = "",
+    ) -> None:
+        """Log the values a human supplied to finish a withheld cage (the label)."""
+        self._append(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "event": "completion",
+                "ts": datetime.now().isoformat(),
+                "job_id": job_id,
+                "row_key": key,
+                "inputs": inputs,
+                "corrector": corrector,
+            }
+        )
+
     # ── reading ──────────────────────────────────────────────────────────
 
     def events(self) -> Iterator[Dict[str, Any]]:
@@ -268,7 +327,8 @@ class TakeoffCaptureStore:
                     logger.warning("capture bank: skipping malformed line")
 
     def stats(self) -> Dict[str, int]:
-        counts = {"prediction": 0, "correction": 0, "confirmation": 0}
+        counts = {"prediction": 0, "correction": 0, "confirmation": 0,
+                  "refusal": 0, "completion": 0}
         jobs = set()
         for ev in self.events():
             kind = str(ev.get("event") or "")
@@ -348,6 +408,37 @@ class TakeoffCaptureStore:
                 for p in pairs:
                     f.write(json.dumps(p, ensure_ascii=False, sort_keys=True) + "\n")
         return pairs
+
+    def export_refusal_pairs(self) -> List[Dict[str, Any]]:
+        """Join each withheld cage with the latest human completion, if any.
+        Separate from export_training_pairs so its row-pair shape is unchanged.
+        Shape: {job_id, row_key, page_number, structure_ref, status, reason,
+        extracted, inputs | None, label: 'completed' | 'open'}."""
+        latest_ref: Dict[tuple, Dict[str, Any]] = {}
+        latest_done: Dict[tuple, Dict[str, Any]] = {}
+        for ev in self.events():
+            k = (str(ev.get("job_id")), str(ev.get("row_key")))
+            if ev.get("event") == "refusal":
+                latest_ref[k] = ev
+            elif ev.get("event") == "completion":
+                latest_done[k] = ev
+        out: List[Dict[str, Any]] = []
+        for k, ref in latest_ref.items():
+            done = latest_done.get(k)
+            out.append(
+                {
+                    "job_id": k[0],
+                    "row_key": k[1],
+                    "page_number": ref.get("page_number"),
+                    "structure_ref": ref.get("structure_ref"),
+                    "status": ref.get("status"),
+                    "reason": ref.get("reason"),
+                    "extracted": ref.get("extracted") or [],
+                    "inputs": (done or {}).get("inputs"),
+                    "label": "completed" if done else "open",
+                }
+            )
+        return out
 
     # ── retrieval (few-shot rung of the ladder) ──────────────────────────
 
