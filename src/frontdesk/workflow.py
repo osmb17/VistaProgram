@@ -70,6 +70,19 @@ class Conflict(FrontDeskError):
     status_code = 409
 
 
+class ValidationFailed(FrontDeskError):
+    status_code = 422
+
+
+class NearMatch(Conflict):
+    """The job asked for is close to one already open but not the same.
+    ``matches`` lists them; a person confirms before anything is written."""
+
+    def __init__(self, message: str, matches: List[Dict[str, Any]]):
+        super().__init__(message)
+        self.matches = matches
+
+
 @dataclass(frozen=True)
 class Actor:
     """An authenticated human (or service) with server-assigned roles."""
@@ -273,6 +286,41 @@ class FrontDeskStore:
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
                 CREATE TRIGGER IF NOT EXISTS fd_pro_links_no_delete BEFORE DELETE ON fd_pro_links
                     BEGIN SELECT RAISE(ABORT, 'PRO links are permanent'); END;
+            """)
+            # Which job an order belongs to (job_link.py). One row per attempt
+            # to open the job in Caltrans Structures: "pending" is claimed
+            # before the job roster is written there, "linked" once it was,
+            # "failed" is kept as history. An order has at most one active
+            # link; many orders may name the same job (same key) -- that is
+            # how a second request attaches to the job instead of making one.
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fd_job_links (
+                    link_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    customer TEXT NOT NULL,
+                    project TEXT NOT NULL,
+                    job_number TEXT NOT NULL,
+                    customer_key TEXT NOT NULL,
+                    project_key TEXT NOT NULL,
+                    job_number_key TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('pending','linked','failed')),
+                    requested_by TEXT NOT NULL,
+                    requested_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    failure TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS fd_job_links_active
+                    ON fd_job_links(order_id) WHERE status IN ('pending','linked');
+                CREATE INDEX IF NOT EXISTS fd_job_links_key
+                    ON fd_job_links(job_number_key, project_key, customer_key);
+                CREATE TRIGGER IF NOT EXISTS fd_job_links_final BEFORE UPDATE ON fd_job_links
+                    WHEN OLD.status <> 'pending' OR NEW.link_id <> OLD.link_id
+                      OR NEW.order_id <> OLD.order_id OR NEW.customer_key <> OLD.customer_key
+                      OR NEW.project_key <> OLD.project_key OR NEW.job_number_key <> OLD.job_number_key
+                      OR NEW.requested_by <> OLD.requested_by OR NEW.requested_at <> OLD.requested_at
+                    BEGIN SELECT RAISE(ABORT, 'job links are permanent'); END;
+                CREATE TRIGGER IF NOT EXISTS fd_job_links_no_delete BEFORE DELETE ON fd_job_links
+                    BEGIN SELECT RAISE(ABORT, 'job links are permanent'); END;
             """)
             # AI page reading. fd_page_reads: one stored reading per (file hash,
             # page, reading configuration), so the same page is never paid for
@@ -813,6 +861,109 @@ class FrontDeskStore:
                          **({} if ok else {"failure": failure})})
             return self._link_out(c.execute("SELECT * FROM fd_pro_links WHERE link_id=?",
                                             (link_id,)).fetchone())
+
+    # ── Open job: which Caltrans Structures job an order belongs to ──────────
+    _JOB_LINK_COLS = ("link_id", "order_id", "customer", "project", "job_number", "customer_key",
+                      "project_key", "job_number_key", "status", "requested_by", "requested_at",
+                      "finished_at", "failure")
+
+    @classmethod
+    def _job_link_out(cls, r: sqlite3.Row) -> Dict[str, Any]:
+        return {k: r[k] for k in cls._JOB_LINK_COLS}
+
+    def job_link(self, order_id: str) -> Optional[Dict[str, Any]]:
+        """This order's active job link (pending or linked), or None."""
+        with self._conn() as c:
+            self._row(c, order_id)
+            r = c.execute("SELECT * FROM fd_job_links WHERE order_id=? AND status IN ('pending','linked')",
+                          (order_id,)).fetchone()
+        return self._job_link_out(r) if r else None
+
+    def orders_for_job(self, customer: Optional[str], project: Optional[str],
+                       job_number: Optional[str]) -> List[Dict[str, Any]]:
+        """Every order linked to this job (same key), oldest first: the
+        reverse link Caltrans Structures and Bar Entry show."""
+        from .job_link import job_key
+        k = job_key(customer, project, job_number)
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM fd_job_links WHERE status='linked' AND job_number_key=? "
+                             "AND project_key=? AND customer_key=? ORDER BY requested_at, rowid",
+                             (k["job_number_key"], k["project_key"], k["customer_key"])).fetchall()
+        return [self._job_link_out(r) for r in rows]
+
+    def claim_job(self, actor: Actor, order_id: str, *, customer: Optional[str], project: Optional[str],
+                  job_number: Optional[str], confirm_near_match: bool = False) -> Dict[str, Any]:
+        """Reserve this order's job before the job roster is written.
+
+        A repeat for an order that already has an active link returns it
+        (``existing: True``) whatever was typed: an order never moves to a
+        second job here. ``job_existed`` says another order already opened
+        the same job, so this one attaches to it. A near match (job_link.near)
+        is refused with NearMatch until ``confirm_near_match``."""
+        from .job_link import job_key, near_matches
+        actor.require(ROLE_EDITOR, "Opening a job")
+        if not actor.is_human:
+            raise Forbidden("Opening a job must be started by a signed-in person.")
+        customer = (customer or "").strip()[:120]
+        project = (project or "").strip()[:200]
+        job_number = (job_number or "").strip()[:60]
+        if not project or not job_number:
+            raise ValidationFailed("A job needs both a Project and a Job #.")
+        k = job_key(customer, project, job_number)
+        with self._conn(write=True) as c:
+            row = self._row(c, order_id)
+            if row["status"] == OrderStatus.REJECTED.value:
+                raise Conflict("A rejected order cannot open a job.")
+            cur = c.execute("SELECT * FROM fd_job_links WHERE order_id=? AND status IN ('pending','linked')",
+                            (order_id,)).fetchone()
+            if cur is not None:
+                return {"link": self._job_link_out(cur), "existing": True, "job_existed": True}
+            others = [dict(r) for r in c.execute(
+                "SELECT customer, project, job_number, customer_key, project_key, job_number_key "
+                "FROM fd_job_links WHERE status='linked'").fetchall()]
+            job_existed = any(o["customer_key"] == k["customer_key"] and o["project_key"] == k["project_key"]
+                              and o["job_number_key"] == k["job_number_key"] for o in others)
+            close = [] if job_existed else near_matches(k, others)
+            if close and not confirm_near_match:
+                raise NearMatch("A similar job is already open. Check it is not the same job, "
+                                "then confirm.", [{x: m[x] for x in ("customer", "project", "job_number")}
+                                                  for m in close])
+            link_id = "jl_" + uuid.uuid4().hex[:16]
+            ts = now_iso()
+            c.execute("INSERT INTO fd_job_links(link_id,order_id,customer,project,job_number,customer_key,"
+                      "project_key,job_number_key,status,requested_by,requested_at) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (link_id, order_id, customer, project, job_number, k["customer_key"],
+                       k["project_key"], k["job_number_key"], "pending", actor.user_id, ts))
+            # ids and keys only: the audit log carries no customer text
+            self._audit(c, order_id, actor, "job_link_requested", row["status"], row["status"],
+                        {"link_id": link_id, "job_existed": job_existed,
+                         "near_match_confirmed": bool(close)})
+            link = self._job_link_out(c.execute("SELECT * FROM fd_job_links WHERE link_id=?",
+                                                (link_id,)).fetchone())
+        return {"link": link, "existing": False, "job_existed": job_existed}
+
+    def finish_job(self, actor: Actor, order_id: str, *, ok: bool,
+                   failure: Optional[str] = None) -> Dict[str, Any]:
+        """Close this order's pending job link once Caltrans Structures said
+        whether the job roster was written. A link already linked is
+        returned as is (a repeat confirm is harmless)."""
+        actor.require(ROLE_EDITOR, "Opening a job")
+        with self._conn(write=True) as c:
+            order = self._row(c, order_id)
+            r = c.execute("SELECT * FROM fd_job_links WHERE order_id=? AND status IN ('pending','linked')",
+                          (order_id,)).fetchone()
+            if r is None:
+                raise NotFound("This order has no job being opened.")
+            if r["status"] == "linked":
+                return self._job_link_out(r)
+            failure = None if ok else ((failure or "the job could not be opened").strip()[:300])
+            c.execute("UPDATE fd_job_links SET status=?, finished_at=?, failure=? WHERE link_id=?",
+                      ("linked" if ok else "failed", now_iso(), failure, r["link_id"]))
+            self._audit(c, order_id, actor, "job_linked" if ok else "job_link_failed",
+                        order["status"], order["status"], {"link_id": r["link_id"]})
+            return self._job_link_out(c.execute("SELECT * FROM fd_job_links WHERE link_id=?",
+                                                (r["link_id"],)).fetchone())
 
     # ── AI page reading: jobs, cache, budget (see read_jobs.py) ──────────────
     _JOB_COLS = ("job_id", "order_id", "status", "trigger", "requested_by", "force", "selection_json",
