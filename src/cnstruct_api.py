@@ -252,6 +252,15 @@ class TriageIn(BaseModel):
     status: str
 
 
+class CageCompletionIn(BaseModel):
+    """Values a detailer typed to finish a withheld cage (Classic form)."""
+    page_number: Optional[int] = None
+    structure_ref: Optional[str] = None
+    status: str = ""
+    inputs: Dict[str, Any] = {}
+    corrector: str = ""
+
+
 class JobFeedbackIn(BaseModel):
     low_confidence: bool = False
     comment: str = ""
@@ -2865,6 +2874,33 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found")
         return {"job_id": job_id, "engine_review": _engine_review_summary(row)}
 
+    @app.post("/api/v1/jobs/{job_id}/cage-completions")
+    def post_cage_completion(job_id: str, payload: CageCompletionIn) -> Dict[str, Any]:
+        """Bank the values a detailer typed to finish a withheld cage.
+
+        Pairs with the `refusal` event the pipeline banked for the same cage
+        (same refusal_key). It only records the label; it changes no row and
+        never marks the cage approved.
+        """
+        if not store.get_job(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        if not payload.inputs:
+            raise HTTPException(status_code=422, detail="inputs must not be empty")
+        from .correction_capture import TakeoffCaptureStore, refusal_key
+
+        key = refusal_key(job_id, {
+            "page_number": payload.page_number,
+            "structure_ref": payload.structure_ref,
+            "status": payload.status,
+        })
+        try:
+            TakeoffCaptureStore().record_completion(
+                job_id, key, payload.inputs, corrector=payload.corrector)
+        except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
+            _api_logger.warning("cage completion bank write failed for %s: %s", job_id, exc)
+            raise HTTPException(status_code=500, detail="Could not record the completion")
+        return {"ok": True, "row_key": key}
+
     # ── 12a. Engineering clearance approvals ─────────────────────────────────
     def _clearance_payload(job: Dict[str, Any], request: Request) -> Dict[str, Any]:
         reviewer = pro_auth.clearance_reviewer(pro_auth.current_principal(request), auth_cfg)
@@ -3184,7 +3220,7 @@ def create_app(
             banked = not is_revision
         except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
             bank_error = str(exc)
-            logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
+            _api_logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
 
         review = store.set_row_review(
             job_id, row_idx,
