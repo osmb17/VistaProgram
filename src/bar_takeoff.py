@@ -1174,6 +1174,13 @@ def _match_structure_index(
     ref_slug = _slug_text(ref_hint)
     fallback_slug = _slug_text(fallback_text)
 
+    # Hints match whole words only. As substrings, ref "B" matched the "b" of "ground box" and
+    # the "1" of "NOTE 1" matched "Item 1", filing a pier's ties under a ground box.
+    def has_phrase(words: str, phrase: str) -> bool:
+        return f" {phrase} " in f" {words} "
+
+    fallback_tokens = [tok for tok in fallback_slug.split() if len(tok) >= 3]
+
     best_idx: Optional[int] = None
     best_score = 0
     for idx, struct in enumerate(structures):
@@ -1183,12 +1190,13 @@ def _match_structure_index(
                 for key in ("structure_label", "structure_ref", "element_type")
             )
         )
+        struct_words = set(struct_text.split())
         score = 0
-        if label_slug and label_slug in struct_text:
+        if label_slug and has_phrase(struct_text, label_slug):
             score += 8
-        if ref_slug and ref_slug in struct_text:
+        if ref_slug and has_phrase(struct_text, ref_slug):
             score += 6
-        if fallback_slug and any(tok and tok in struct_text for tok in fallback_slug.split()):
+        if any(tok in struct_words for tok in fallback_tokens):
             score += 1
         if score > best_score:
             best_idx = idx
