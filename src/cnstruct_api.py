@@ -2897,7 +2897,7 @@ def create_app(
             TakeoffCaptureStore().record_completion(
                 job_id, key, payload.inputs, corrector=payload.corrector)
         except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
-            logger.warning("cage completion bank write failed for %s: %s", job_id, exc)
+            _api_logger.warning("cage completion bank write failed for %s: %s", job_id, exc)
             raise HTTPException(status_code=500, detail="Could not record the completion")
         return {"ok": True, "row_key": key}
 
@@ -3220,7 +3220,7 @@ def create_app(
             banked = not is_revision
         except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
             bank_error = str(exc)
-            logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
+            _api_logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
 
         review = store.set_row_review(
             job_id, row_idx,
