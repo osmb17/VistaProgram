@@ -3184,7 +3184,7 @@ def create_app(
             banked = not is_revision
         except Exception as exc:                      # noqa: BLE001 - reported, not swallowed
             bank_error = str(exc)
-            logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
+            _api_logger.warning("correction bank write failed for %s row %s: %s", job_id, row_idx, exc)
 
         review = store.set_row_review(
             job_id, row_idx,
@@ -3259,6 +3259,26 @@ def create_app(
     # job's overall sentiment. Triage each edit (gold / bug / dismissed), then
     # rebuild the retrieval corpus — only gold-triaged edits teach.
 
+    def _rebuild_corpus() -> Dict[str, Any]:
+        """Rebuild the structure-archetype retrieval corpus from gold-triaged
+        edits (plus gold CSVs if VISTA_GOLD_DIR is set). Writes where the
+        takeoff strategy reads: VISTA_MEMORY_CORPUS_PATH or the default path."""
+        from .retrieval_memory import (
+            DEFAULT_CORPUS_PATH,
+            build_structure_archetype_corpus,
+            write_structure_archetype_corpus,
+        )
+
+        gold_dir_env = os.getenv("VISTA_GOLD_DIR", "").strip()
+        corpus_env = os.getenv("VISTA_MEMORY_CORPUS_PATH", "").strip()
+        corpus_path = Path(corpus_env) if corpus_env else DEFAULT_CORPUS_PATH
+        entries = build_structure_archetype_corpus(
+            db_path=store.db_path,
+            gold_dir=Path(gold_dir_env) if gold_dir_env else None,
+        )
+        write_structure_archetype_corpus(entries, corpus_path)
+        return {"ok": True, "entries": len(entries), "corpus_path": str(corpus_path)}
+
     @app.get("/api/v1/feedback/corrections")
     def list_feedback_corrections(only_gold: bool = False) -> Dict[str, Any]:
         corrections = store.list_feedback_corrections(only_gold=only_gold)
@@ -3281,7 +3301,18 @@ def create_app(
             updated += store.set_triage_status(
                 item.job_id, item.row_idx, item.field, payload.status
             )
-        return {"ok": True, "updated": updated, "status": payload.status}
+        out: Dict[str, Any] = {"ok": True, "updated": updated, "status": payload.status}
+        # Only gold-triaged edits teach the retrieval memory, so a gold triage
+        # is the moment the corpus goes stale. Rebuild now instead of waiting
+        # for someone to call /corpus/rebuild. Best-effort: the triage itself
+        # is already saved, and the failure is reported, not hidden.
+        if payload.status == "gold" and updated:
+            try:
+                out["corpus"] = _rebuild_corpus()
+            except Exception as exc:                  # noqa: BLE001 - reported, not swallowed
+                _api_logger.warning("corpus rebuild after gold triage failed: %s", exc)
+                out["corpus"] = {"ok": False, "error": "rebuild failed; run /feedback/corpus/rebuild"}
+        return out
 
     # ── Plan workspace: markups (the PDF itself is never modified) ───────────
     @app.get("/api/v1/jobs/{job_id}/markups")
@@ -3375,25 +3406,8 @@ def create_app(
 
     @app.post("/api/v1/feedback/corpus/rebuild")
     def rebuild_feedback_corpus() -> Dict[str, Any]:
-        """Rebuild the structure-archetype retrieval corpus from this store's
-        gold-triaged edits (plus gold CSVs if VISTA_GOLD_DIR is set). Writes
-        where the takeoff strategy reads: VISTA_MEMORY_CORPUS_PATH or the
-        default out/retrieval path."""
-        from .retrieval_memory import (
-            DEFAULT_CORPUS_PATH,
-            build_structure_archetype_corpus,
-            write_structure_archetype_corpus,
-        )
-
-        gold_dir_env = os.getenv("VISTA_GOLD_DIR", "").strip()
-        corpus_env = os.getenv("VISTA_MEMORY_CORPUS_PATH", "").strip()
-        corpus_path = Path(corpus_env) if corpus_env else DEFAULT_CORPUS_PATH
-        entries = build_structure_archetype_corpus(
-            db_path=store.db_path,
-            gold_dir=Path(gold_dir_env) if gold_dir_env else None,
-        )
-        write_structure_archetype_corpus(entries, corpus_path)
-        return {"ok": True, "entries": len(entries), "corpus_path": str(corpus_path)}
+        """Rebuild the retrieval corpus now (also runs after a gold triage)."""
+        return _rebuild_corpus()
 
     # ── 12c. Bug list (engine issues from 'bug'-triaged edits) ────────────────
     # Edits triaged 'bug' in the weekly review become engine issues to fix. The
