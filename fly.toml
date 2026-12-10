@@ -20,6 +20,10 @@ primary_region = 'sjc'
   # Persist the gold-triaged retrieval corpus on the volume so learning from the
   # weekly review survives redeploys (the takeoff strategy reads this path).
   VISTA_MEMORY_CORPUS_PATH = '/data/retrieval/structure_archetype_corpus.jsonl'
+  # The correction bank (bank.jsonl: predicted rows, reviewer edits, confirmations)
+  # must live on the volume too. Unset, it defaults to /app/data/corrections,
+  # which is the image layer and is wiped on every deploy.
+  VISTA_CAPTURE_DIR = '/data/corrections'
 
 # SECRETS (never in this file) — set with `fly secrets set`:
 #   ANTHROPIC_API_KEY   required — Vision extraction; uploads fail without it
