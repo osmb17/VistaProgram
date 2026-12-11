@@ -79,11 +79,20 @@ def test_identical_inlets_on_two_pages_group_with_a_count_that_names_the_pages(t
     assert "page(s) 2, 3" in p["count_evidence"] and s["page_number"] == 2
 
 
-def test_at_most_four_inlet_pages_are_read_and_the_rest_are_named(tmp_path):
-    replies = [_ok(_inlet(mark=f"DI-{n}")) for n in range(2, 6)]
-    out, client = _read(tmp_path, [2, 3, 4, 5, 6], *replies)
-    assert len(client.calls) == 4 and out["pages"] == [2, 3, 4, 5]
-    assert any("page(s) 6" in n and "not read" in n and "4" in n for n in out["notes"])
+def test_every_inlet_page_is_read_with_no_fixed_page_limit(tmp_path):
+    replies = [_ok(_inlet(mark=f"DI-{n}")) for n in range(2, 10)]
+    out, client = _read(tmp_path, list(range(2, 10)), *replies)
+    assert len(client.calls) == 8 and out["pages"] == list(range(2, 10))
+    assert not any("not read" in n for n in out["notes"])
+
+
+def test_pages_left_when_the_budget_runs_out_are_named_not_read(tmp_path):
+    client = _Pages(*[_ok(_inlet(mark=f"DI-{n}")) for n in range(2, 7)])
+    left = iter([True, True, False])
+    out = ir.read_inlets(client, "m", *_job(tmp_path, [2, 3, 4, 5, 6]), None, can_read=lambda: next(left))
+    assert len(client.calls) == 2 and out["pages"] == [2, 3]
+    note = next(n for n in out["notes"] if "not read" in n)
+    assert "page(s) 4, 5, 6" in note and "budget" in note
 
 
 def test_a_page_that_fails_reads_nothing_and_the_others_still_count(tmp_path):
@@ -129,9 +138,19 @@ def test_a_broken_page_image_is_named_and_the_other_pages_still_count(tmp_path):
     assert any("page 2" in n and "could not be read" in n for n in out["notes"])
 
 
-def test_failed_and_capped_page_notes_become_review_items_on_their_own_page(tmp_path):
-    replies = [None] + [_ok(_inlet(mark=f"DI-{n}")) for n in range(3, 6)]
-    out, _ = _read(tmp_path, [2, 3, 4, 5, 6], *replies)
+def test_failed_and_unread_page_notes_become_review_items_on_their_own_page(tmp_path):
+    client = _Pages(None, _ok(_inlet(mark="DI-3")))
+    left = iter([True, True, False])
+    out = ir.read_inlets(client, "m", *_job(tmp_path, [2, 3, 4]), None, can_read=lambda: next(left))
     _, items = pipeline._inlet_bars(out, "J1")
     page_of = {i["reason"].split(":", 1)[0]: i["page_number"] for i in items}
-    assert page_of["page 2"] == 2 and page_of["inlet wording also on page(s) 6"] == 6
+    assert page_of["page 2"] == 2 and page_of["inlet wording also on page(s) 4"] == 4
+
+
+def test_the_prepass_stops_reading_pages_when_the_job_budget_is_spent(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    ex = SimpleNamespace(_token_budget=1000, _tokens_used=0)
+    assert pipeline._inlet_budget_left(ex)()
+    ex._tokens_used = 1000
+    assert not pipeline._inlet_budget_left(ex)()
+    assert pipeline._inlet_budget_left(SimpleNamespace())()          # no budget set: no stop

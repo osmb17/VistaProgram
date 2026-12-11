@@ -61,7 +61,7 @@ def _extractor(**kw):
 
 def test_prepass_calls_the_read_once_and_counts_tokens(tmp_path, monkeypatch):
     words = _words("TYPE", "G1", "INLET") * 20
-    def fake(client, model, imgs, w, debug_dir, on_usage=None):
+    def fake(client, model, imgs, w, debug_dir, on_usage=None, can_read=None):
         on_usage({"context": "inlet_read", "input_tokens": 700, "output_tokens": 50})
         return {"structures": [], "notes": ["x"], "page": 1}
     monkeypatch.setattr(ir, "read_inlets", fake)

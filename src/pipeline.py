@@ -95,6 +95,14 @@ def _inlet_read_enabled() -> bool:
     return str(os.getenv("VISTA_INLET_READ", "")).strip().lower() in {"1", "true", "yes"}
 
 
+def _inlet_budget_left(extractor):
+    """Asked before each inlet page: False once the job's token budget is spent (no budget, no stop)."""
+    def left() -> bool:
+        budget = getattr(extractor, "_token_budget", None)
+        return not (budget and int(getattr(extractor, "_tokens_used", 0) or 0) >= budget)
+    return left
+
+
 def _inlet_prepass(page_artifacts, extractor, debug_dir) -> dict:
     """One inlet read per job (src/inlet_read.py). Any failure reads nothing."""
     from . import inlet_read as ir
@@ -105,7 +113,7 @@ def _inlet_prepass(page_artifacts, extractor, debug_dir) -> dict:
     client, page_images, page_words, on_usage = inputs
     try:
         out = ir.read_inlets(client, getattr(extractor, "model", None), page_images, page_words, debug_dir,
-                             on_usage=on_usage)
+                             on_usage=on_usage, can_read=_inlet_budget_left(extractor))
     except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
         logger.warning("inlet read failed (non-fatal): %s", exc)
         return empty

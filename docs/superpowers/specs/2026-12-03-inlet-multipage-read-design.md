@@ -7,9 +7,11 @@ Owner pick 2026-12-03: "Read every inlet page" (option A).
 - Today only the best inlet page is read. Other pages get "not read (one sheet per job for now)".
 
 ## What changes
-- Every page that passes the inlet page test is read, best first, up to 4 pages.
+- Every page that passes the inlet page test is read, best first. No fixed page limit
+  (owner 2026-12-10: a 4-page cap would leave inlets out of a real multi-sheet job).
 - One model call per page (about 4–5 cents a page).
-- Pages past 4 keep a "not read" note, with the limit named.
+- The job's AI budget is checked before each page. Pages left when it is spent get a
+  "not read (the job's AI budget is spent)" note.
 - A page whose read fails reads nothing and says so. The other pages still count.
 
 ## Same inlet on two pages
@@ -32,6 +34,7 @@ Owner pick 2026-12-03: "Read every inlet page" (option A).
 - Two pages, different inlets: both solved, each with its page.
 - Same mark on two pages, same values: counted once.
 - Same mark, different heights: not solved, note names both pages.
-- 5 inlet pages: 4 calls, page 5 noted as not read.
+- 8 inlet pages: 8 calls, nothing left unread.
+- Budget spent after 2 pages: the rest are named as not read.
 - One page fails: the other page's inlets still solved; failed page noted.
 - Rows and review items carry their own page; the double-count hold covers every read page.

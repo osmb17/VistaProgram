@@ -25,7 +25,6 @@ GRATE_TYPES = ("Type 24", "Type 18")
 _H_TOL_IN = 0.5
 H_MIN_IN, H_MAX_IN = 24.0, 144.0          # the G Inlet calculator's own input range (2 to 12 ft)
 FIXED_BOX_MAX_H_IN = 78.0                 # 6'-6": standard maximum for G1 / G3 / G5 (D72B)
-MAX_INLET_PAGES = 4                       # inlet pages read per job, best first (one call each)
 
 # ── schema ───────────────────────────────────────────────────────────────
 
@@ -365,9 +364,11 @@ def call_inlet_model(client: Any, model: str, full: Any, debug_dir: Any, on_usag
 
 
 def read_inlets(client: Any, model: str, page_images: Dict[int, Any], page_words: Dict[int, List[Dict[str, Any]]],
-                debug_dir: Any, on_usage: Any = None) -> Dict[str, Any]:
-    """Read every inlet page (best first, at most MAX_INLET_PAGES, one call each), classify,
-    group across pages. A page whose read fails reads nothing and is named; the others count.
+                debug_dir: Any, on_usage: Any = None, can_read: Any = None) -> Dict[str, Any]:
+    """Read every inlet page (best first, one call each), classify, group across pages.
+    No fixed page limit: ``can_read()`` is asked before each page (the job's AI budget); the
+    pages left when it says no are named as not read. A page whose read fails reads nothing
+    and is named; the others count.
     Returns {"structures", "notes", "note_pages" (page per note), "pages" (pages read),
     "page" (first page read, or the first inlet page when none was read; None without one)}."""
     from PIL import Image
@@ -377,7 +378,11 @@ def read_inlets(client: Any, model: str, page_images: Dict[int, Any], page_words
     classified: List[Dict[str, Any]] = []
     read_pages: List[int] = []
     failed: List[Tuple[str, Optional[int]]] = []
-    for page_no in pages[:MAX_INLET_PAGES]:
+    unread: List[int] = []
+    for k, page_no in enumerate(pages):
+        if can_read is not None and not can_read():
+            unread = pages[k:]
+            break
         try:
             with Image.open(page_images[page_no]) as im:
                 full = im.convert("RGB")
@@ -391,10 +396,9 @@ def read_inlets(client: Any, model: str, page_images: Dict[int, Any], page_words
         for i in read["inlets"]:
             classified.append({**classify_inlet(i), "page": page_no})
     paged = unsolved_notes_paged(classified) + failed
-    rest = pages[MAX_INLET_PAGES:]
-    if rest:
-        paged.append((f"inlet wording also on page(s) {', '.join(str(p) for p in rest)}: not read "
-                       f"(at most {MAX_INLET_PAGES} inlet pages per job)", rest[0]))
+    if unread:
+        paged.append((f"inlet wording also on page(s) {', '.join(str(p) for p in unread)}: not read "
+                       "(the job's AI budget is spent)", unread[0]))
     return {"structures": inlet_structures(classified), "notes": [n for n, _ in paged],
             "note_pages": [p for _, p in paged], "pages": read_pages,
             "page": read_pages[0] if read_pages else pages[0]}
