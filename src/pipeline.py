@@ -95,28 +95,38 @@ def _inlet_read_enabled() -> bool:
     return str(os.getenv("VISTA_INLET_READ", "")).strip().lower() in {"1", "true", "yes"}
 
 
+def _inlet_budget_left(extractor):
+    """Asked before each inlet page: False once the job's token budget is spent (no budget, no stop)."""
+    def left() -> bool:
+        budget = getattr(extractor, "_token_budget", None)
+        return not (budget and int(getattr(extractor, "_tokens_used", 0) or 0) >= budget)
+    return left
+
+
 def _inlet_prepass(page_artifacts, extractor, debug_dir) -> dict:
     """One inlet read per job (src/inlet_read.py). Any failure reads nothing."""
     from . import inlet_read as ir
-    empty = {"structures": [], "notes": [], "page": None}
+    empty = {"structures": [], "notes": [], "note_pages": [], "pages": [], "page": None}
     inputs = _job_read_inputs(page_artifacts, extractor, "inlet read")
     if inputs is None:
         return empty
     client, page_images, page_words, on_usage = inputs
     try:
         out = ir.read_inlets(client, getattr(extractor, "model", None), page_images, page_words, debug_dir,
-                             on_usage=on_usage)
+                             on_usage=on_usage, can_read=_inlet_budget_left(extractor))
     except Exception as exc:  # noqa: BLE001 — never lose the job over the inlet read
         logger.warning("inlet read failed (non-fatal): %s", exc)
         return empty
-    logger.info("inlet read: %d structure(s), %d unsolved", len(out.get("structures") or []), len(out.get("notes") or []))
+    logger.info("inlet read: %d structure(s), %d note(s), page(s) read %s", len(out.get("structures") or []),
+                len(out.get("notes") or []), out.get("pages"))
     return out
 
 
 def _inlet_bars(read: dict, job_id: str):
     """(bar records, review items) for the inlet read's structures: solved by the Classic
     G Inlet engine through the normal dispatcher; an inlet that could not be solved becomes
-    one review item with its reason, never a silent gap."""
+    one review item with its reason, never a silent gap. Rows and items carry the page their
+    inlet was read from (multi-page reads); the read's first page is the fallback."""
     from .bar_takeoff import convert_barlist_to_records
     from .parametric_dispatcher import apply_parametric_solvers
     from .rebar_calculator import generate_full_barlist
@@ -127,11 +137,13 @@ def _inlet_bars(read: dict, job_id: str):
         ex = apply_parametric_solvers({"job_id": job_id, "structures": structs}, None, param_extractor=None)
         for s in ex.get("structures") or []:
             if isinstance(s.get("engine_refusal"), dict):
-                items.append({"job_id": job_id, "page_number": page, **s["engine_refusal"]})
+                items.append({"job_id": job_id, "page_number": int(s.get("page_number") or page),
+                              **s["engine_refusal"]})
         for s in ex.get("structures") or []:
             if not isinstance(s.get("engine_refusal"), dict) and not s.get("rebar_callouts"):
                 # The calculator refused the inputs (e.g. a height past its range): say so.
-                items.append({"job_id": job_id, "page_number": page, "status": "INLET_NOT_SOLVED",
+                items.append({"job_id": job_id, "page_number": int(s.get("page_number") or page),
+                              "status": "INLET_NOT_SOLVED",
                               "plan_code": "VISTA_G_INLET", "structure_ref": s.get("structure_ref"),
                               "structure_label": s.get("structure_label"), "problems": [],
                               "reason": "the G Inlet calculator did not accept the read inputs "
@@ -139,9 +151,16 @@ def _inlet_bars(read: dict, job_id: str):
                               "cage_params": None, "param_extraction": None, "withheld_callouts": [],
                               "fabrication_rows": 0, "approval_ready": False})
         solved = [s for s in ex.get("structures") or [] if not isinstance(s.get("engine_refusal"), dict)]
-        bars = list(convert_barlist_to_records(generate_full_barlist({**ex, "structures": solved}), job_id, page))
-    for note in read.get("notes") or []:
-        items.append({"job_id": job_id, "page_number": page, "status": "INLET_NOT_SOLVED", "plan_code": "VISTA_G_INLET",
+        by_page: dict = {}
+        for s in solved:
+            by_page.setdefault(int(s.get("page_number") or page), []).append(s)
+        for p_no, group in sorted(by_page.items()):
+            bars.extend(convert_barlist_to_records(generate_full_barlist({**ex, "structures": group}), job_id, p_no))
+    notes = list(read.get("notes") or [])
+    note_pages = list(read.get("note_pages") or [])
+    for i, note in enumerate(notes):
+        n_page = int(note_pages[i]) if i < len(note_pages) and note_pages[i] is not None else page
+        items.append({"job_id": job_id, "page_number": n_page, "status": "INLET_NOT_SOLVED", "plan_code": "VISTA_G_INLET",
                       "structure_ref": str(note).split(":", 1)[0], "structure_label": "Drainage inlet",
                       "reason": str(note), "problems": [], "cage_params": None, "param_extraction": None,
                       "withheld_callouts": [], "fabrication_rows": 0, "approval_ready": False})
@@ -156,7 +175,7 @@ def _hold_inlet_repeats(bars: list, read: dict) -> list:
     """Hold the page read's rows that may describe an inlet the G Inlet engine already lists.
 
     A row is a possible repeat when its ref, label or evidence names one of the read inlet
-    marks (any page), or names an inlet on the inlet page. Repeats are kept and flagged
+    marks (any page), or names an inlet on a page the inlet read read. Repeats are kept and flagged
     ``possible_inlet_duplicate`` (never cut-ready), never deleted: a wrongly dropped bar is
     worse than a flagged one. Nothing changes when the engine solved no inlet."""
     structs = [s for s in (read.get("structures") or []) if isinstance(s, dict)]
@@ -166,12 +185,12 @@ def _hold_inlet_repeats(bars: list, read: dict) -> list:
                     if str(m).strip()}, key=len, reverse=True)
     mark_re = re.compile(r"(?<![A-Za-z0-9-])(" + "|".join(re.escape(m) for m in marks) + r")(?![A-Za-z0-9-])",
                          re.I) if marks else None
-    page = read.get("page")
+    read_pages = {int(p) for p in (read.get("pages") or ([read["page"]] if read.get("page") is not None else []))}
     for b in bars:
         text = " ".join(str(getattr(b, f, "") or "") for f in ("structure_ref", "structure_label", "evidence_text"))
         hit = mark_re.search(text) if mark_re else None
         why = f"names inlet {hit.group(1)}" if hit else None
-        if why is None and page is not None and getattr(b, "page_number", None) == page \
+        if why is None and getattr(b, "page_number", None) in read_pages \
                 and _INLET_WORD_RE.search(text) and not _NOT_AN_INLET_RE.search(text):
             why = "names an inlet on the inlet page"
         if why and "possible_inlet_duplicate" not in (b.needs_review_reason or ""):

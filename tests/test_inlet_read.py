@@ -258,11 +258,15 @@ def test_a_mark_read_once_well_and_once_unreadably_is_not_solved():
     assert ir.inlet_structures(cs, page=1) == [] and any("DI-1" in n and "twice" in n for n in ir.unsolved_notes(cs))
 
 
-def test_other_inlet_pages_are_named_as_not_read(tmp_path):
+def test_every_inlet_page_is_read_best_first(tmp_path):
+    # Was "other inlet pages are named as not read" (one sheet per job). Every inlet page is
+    # read now; the page cap and its note are in tests/test_inlet_multipage.py.
     imgs, words = _page(tmp_path)
     imgs[2], words[2] = imgs[1], _words("TYPE", "G3", "INLET")
-    out = ir.read_inlets(_Client(_Resp([_Block("tool_use", name="inlet_data", input=_READ)])), "m", imgs, words, None)
-    assert any("page(s) 2" in n and "not read" in n for n in out["notes"])
+    client = _Client(_Resp([_Block("tool_use", name="inlet_data", input=_READ)]))
+    out = ir.read_inlets(client, "m", imgs, words, None)
+    assert len(client.calls) == 2 and out["pages"] == [1, 2]
+    assert not any("not read" in n for n in out["notes"])
 
 
 @pytest.mark.parametrize("text,inches", [("4'-6\"", 54.0), ("4'-6", 54.0), ("4' 6 1/2\"", 54.5), ("4'", 48.0), ("54\"", 54.0),
